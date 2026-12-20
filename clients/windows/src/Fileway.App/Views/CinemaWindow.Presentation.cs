@@ -34,7 +34,7 @@ public sealed partial class CinemaWindow
         _hovered = false;
     }
 
-    private void LoadVisibleArtwork(Image target, CinemaArtwork? artwork, CancellationToken token)
+    private void LoadVisibleArtwork(Image target, CinemaArtwork? artwork, CancellationToken token, bool decorative = false)
     {
         if (artwork is null) return;
         // A horizontal rail can contain hundreds of episodes. Loaded fires on every
@@ -47,7 +47,7 @@ public sealed partial class CinemaWindow
                 var bounds = args.EffectiveViewport;
                 if (bounds.Width <= 0 || bounds.Height <= 0 || bounds.Right <= 0 || bounds.Bottom <= 0 ||
                     bounds.Left >= sender.ActualWidth || bounds.Top >= sender.ActualHeight) return;
-                _ = SetArtworkAsync(target, artwork, token);
+                _ = SetArtworkAsync(target, artwork, decorative, token);
             }
             sender.EffectiveViewportChanged -= OnViewportChanged;
         }
@@ -133,20 +133,24 @@ public sealed partial class CinemaWindow
         AutomationProperties.SetAutomationId(target, name);
     }
 
-    private async Task SetArtworkAsync(Image target, CinemaArtwork artwork, CancellationToken token)
+    private async Task SetArtworkAsync(Image target, CinemaArtwork artwork, bool decorative, CancellationToken token)
     {
         try
         {
             var result = await DecodeArtworkAsync(target, artwork, token);
             if (result == null || token.IsCancellationRequested || _closed || artwork.Scope != _scope) return;
             target.Source = result.Image;
-            MarkReady(target, "CinemaArtworkReady");
+            if (!decorative) MarkReady(target, "CinemaArtworkReady");
         }
         catch (Exception) { /* The tile keeps its local placeholder if artwork is unavailable. */ }
     }
 
     private static readonly SolidColorBrush ContinueRailFillBrush = new(Color.FromArgb(255, 21, 129, 255));
     private static readonly SolidColorBrush ContinueRailTrackBrush = new(Color.FromArgb(88, 230, 234, 242));
+    // The recent-watch artwork palette is fixed across ordinary themes, like the other cinema overlay brushes.
+    private static readonly SolidColorBrush RecentWatchProgressFillBrush = new(Color.FromArgb(255, 130, 185, 255));
+    private static readonly SolidColorBrush RecentWatchProgressEdgeBrush = new(Color.FromArgb(255, 9, 16, 26));
+    private static readonly SolidColorBrush RecentWatchProgressTrackBrush = new(Color.FromArgb(20, 9, 16, 26));
     private static readonly SolidColorBrush CinemaNavSelectedSurface = new(Color.FromArgb(59, 125, 148, 174));
     private static readonly SolidColorBrush CinemaNavSelectedStroke = new(Color.FromArgb(45, 153, 177, 201));
     private static readonly SolidColorBrush CinemaNavSurface = new(Color.FromArgb(138, 10, 17, 28));
@@ -302,7 +306,7 @@ public sealed partial class CinemaWindow
     private async Task SetDetailBackdropAsync(CinemaCard card, CancellationToken token)
     {
         DecodedArtwork? frame = null;
-        try { frame = await DecodeArtworkAsync(Backdrop, card.Backdrop ?? card.Poster, token); }
+        try { frame = await DecodeArtworkAsync(Backdrop, card.Backdrop, token); }
         catch (Exception) { /* Details remain available without a backdrop. */ }
         if (!_closed && !token.IsCancellationRequested && card.Ref.Scope == _scope) ApplyBackdrop(frame);
     }
@@ -316,6 +320,17 @@ public sealed partial class CinemaWindow
         card.Duration is { } duration && duration.TotalMinutes >= 1 ? $"{(int)duration.TotalMinutes} 分钟" : null,
     }.Where(x => !string.IsNullOrWhiteSpace(x)));
 
+    private static string? FeaturedDotDistinctName(IReadOnlyList<CinemaCard> featured, int count, int index)
+    {
+        var title = featured[index].Title;
+        if (string.IsNullOrWhiteSpace(title)) return null;
+        var normalized = title.Trim();
+        for (int other = 0; other < count; other++)
+            if (other != index && string.Equals(normalized, featured[other].Title?.Trim(), StringComparison.OrdinalIgnoreCase))
+                return $"切换到 {title} · 第 {index + 1} 项";
+        return null;
+    }
+
     private void ShowFeatured(IReadOnlyList<CinemaCard> featured, CancellationToken token)
     {
         int count = Math.Min(featured.Count, 5);
@@ -323,15 +338,18 @@ public sealed partial class CinemaWindow
         // Reserve the selector column on the action line. It is a sibling of the
         // scene content so a slide swap never drops keyboard focus.
         var box = new Grid();
+        box.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        box.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var hero = new Grid { VerticalAlignment = VerticalAlignment.Center };
         var dots = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
             Orientation = Orientation.Horizontal };
         AutomationProperties.SetName(dots, "切换精选作品");
         box.Children.Add(hero);
         box.Children.Add(dots);
-        int current = -1;
+        int current = -1, backdropIndex = -1;
         var extras = new Dictionary<CinemaItemRef, HeroExtras>();
         HeroContent? active = null;
+        double? measuredHeight = null;
         bool compactEmpty = count == 1 && featured[0] is { Backdrop: null, Poster: null };
         for (int i = 0; count > 1 && i < count; i++)
         {
@@ -339,22 +357,27 @@ public sealed partial class CinemaWindow
             var dot = new Button
             {
                 Content = new Border { Width = 6, Height = 6, CornerRadius = new CornerRadius(3),
-                    Background = _access.HighContrast
-                        ? new SolidColorBrush(_ui.UIElementColor(Windows.UI.ViewManagement.UIElementType.WindowText)) : HeroAccentBrush },
-                Style = (Style)Application.Current.Resources["FwIconButtonStyle"], Width = 28, Height = 30,
+                    Style = (Style)Root.Resources["CinemaHeroDotMarkStyle"] },
+                Style = (Style)Root.Resources["CinemaHeroDotButtonStyle"], Width = 28, Height = 30,
             };
             Hint(dot, "切换到 " + featured[i].Title);
+            if (FeaturedDotDistinctName(featured, count, i) is { } distinctName)
+                AutomationProperties.SetName(dot, distinctName);
             dot.Click += (_, _) => _ = ShowAsync(index, automatic: false);
             dots.Children.Add(dot);
         }
         void Present(int index)
         {
             var card = featured[index];
-            active = BuildHero(card, token);
+            var content = BuildHero(card, token);
+            active = content;
             Resize(ContentWidth);
             hero.Children.Clear();
-            hero.Children.Add(active.Panel);
-            _ = ShowHeroExtrasAsync(card, active, extras, token);
+            hero.Children.Add(content.Panel);
+            bool OwnsSlide() => !_closed && !token.IsCancellationRequested && card.Ref.Scope == _scope &&
+                ReferenceEquals(active, content) && ReferenceEquals(VisualTreeHelper.GetParent(content.Panel), hero) &&
+                ReferenceEquals(VisualTreeHelper.GetParent(box), Sections);
+            _ = ShowHeroExtrasAsync(card, content, extras, OwnsSlide, token);
             current = index;
             for (int i = 0; i < dots.Children.Count; i++)
             {
@@ -362,13 +385,19 @@ public sealed partial class CinemaWindow
                 var mark = (Border)button.Content;
                 mark.Width = i == index ? 18 : 4;
                 mark.Height = i == index ? 4 : 5;
-                mark.Opacity = i == index || _access.HighContrast ? 1 : .80;
+                if (i == index) mark.Opacity = 1;
+                else mark.ClearValue(UIElement.OpacityProperty);
                 AutomationProperties.SetItemStatus(button, i == index ? "当前推荐" : "");
             }
         }
-        bool CanAdvance() => MotionEnabled && !_hovered && !_starting && Scroll.VerticalOffset < 10 &&
+        // A native flyout has its own visual tree. Its focus and pointer can
+        // leave the hero while the menu still needs the current slide's anchor.
+        bool IsHeroMenuOpen() => active?.Actions.Children.OfType<Button>()
+            .Any(static button => button.Flyout?.IsOpen == true) == true;
+        bool CanAdvance() => _rotationWindowActive && MotionEnabled && !_hovered && !_starting && Scroll.VerticalOffset < 10 &&
             AppWindow.IsVisible && AppWindow.Presenter is not Microsoft.UI.Windowing.OverlappedPresenter
-                { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized } && !IsKeyboardInside(box);
+                { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized } &&
+            !IsKeyboardInside(box) && !IsHeroMenuOpen();
         async Task ShowAsync(int index, bool automatic)
         {
             if (_closed || token.IsCancellationRequested) return;
@@ -379,6 +408,11 @@ public sealed partial class CinemaWindow
             try
             {
                 var card = featured[index];
+                // Clicking the displayed recommendation can cancel another slide's
+                // pending load, but must not re-fetch or restart its ready artwork.
+                // A failed first image or a contrast/route change still needs the normal path.
+                if (!automatic && current == index && backdropIndex == index && card.Ref.Scope == _scope &&
+                    _homeScene && _immersiveBackdrop && !_access.HighContrast && HomeBackdrop.Source is not null) return;
                 // Never pair one film's buttons with another film's artwork. Keep the
                 // displayed slide interactive until the new image (or fallback) is ready.
                 if (current < 0) Present(index);
@@ -389,10 +423,20 @@ public sealed partial class CinemaWindow
                     card.Ref.Scope != _scope || automatic && !CanAdvance()) return;
                 if (current != index)
                 {
-                    if (IsKeyboardInside(hero)) return;
+                    if (IsKeyboardInside(hero) || IsHeroMenuOpen()) return;
+                    if (frame is null && featured[current].Ref != card.Ref)
+                    {
+                        // A text-only recommendation must not inherit the other item's photo.
+                        var outgoing = _backdropTransition;
+                        _backdropTransition = null;
+                        outgoing?.Stop();
+                        ResetBackdropArtwork();
+                    }
                     Present(index);
                 }
+                backdropIndex = -1;
                 ApplyBackdrop(frame);
+                if (frame is not null && _immersiveBackdrop && HomeBackdrop.Source is not null) backdropIndex = index;
                 dots.Background = _brightBackdrop && !_access.HighContrast ? BrightSelectorBrush : null;
                 dots.CornerRadius = new CornerRadius(15);
             }
@@ -407,19 +451,27 @@ public sealed partial class CinemaWindow
         }
         box.PointerEntered += (_, _) => _hovered = true;
         box.PointerExited += (_, _) => _hovered = false;
+        void UpdateSceneHeight()
+        {
+            // Equal-size slides keep their measurement. Existing layout and
+            // slide callbacks still sample the current route and contrast offset.
+            var height = FeaturedSceneHeight(measuredHeight ?? box.MinHeight);
+            if (Scene.Height != height) Scene.Height = height;
+        }
         void Resize(double width)
         {
             var height = Root.ActualHeight;
             if (!double.IsFinite(height) || height <= 1) height = 820;
             var compact = width < 760 || height < 705;
-            bool wrapSelectors = width < 460 || _ui.TextScaleFactor > 1.35;
+            bool wrapSelectors = count > 1 && (width < 460 || _ui.TextScaleFactor > 1.35);
             box.MinHeight = compactEmpty ? 142 : Math.Clamp(height * .36 - 22, 206, 350);
-            box.Padding = new Thickness(0, 0, 0, wrapSelectors && count > 1 ? 30 : 0);
             hero.HorizontalAlignment = HorizontalAlignment.Left;
             hero.MinWidth = 0;
-            dots.RenderTransform = wrapSelectors ? new TranslateTransform { Y = 30 } : null;
-            dots.Margin = new Thickness(0, 0, 0, compact ? 15 : 20);
-            Scene.Height = FeaturedSceneHeight(box.MinHeight);
+            // Keep the real buttons inside a measured selector row, not translated
+            // across the next section. A wide row still shares the artwork's right rail.
+            Grid.SetRow(dots, wrapSelectors ? 1 : 0);
+            dots.Margin = wrapSelectors ? new Thickness(0, 6, 0, 4) : new Thickness(0, 0, 0, compact ? 15 : 20);
+            UpdateSceneHeight();
             if (active is not { } content) return;
             var contentMax = Math.Clamp(width * .54, 410, 672);
             var reserved = wrapSelectors || count == 1 ? 8 : count * 28 + 16;
@@ -438,11 +490,14 @@ public sealed partial class CinemaWindow
             // Text-size changes and two-line content can exceed the design floor.
             // Extend the fade to the actual measured hero instead of cutting across it.
             if (box.Parent is not null && !token.IsCancellationRequested && args.NewSize.Height > 0)
-                Scene.Height = FeaturedSceneHeight(args.NewSize.Height);
+            {
+                measuredHeight = args.NewSize.Height;
+                UpdateSceneHeight();
+            }
         };
         Resize(ContentWidth);
         _measure.Add(Resize);
-        Sections.Children.Add(box);
+        Sections.Children.Insert(0, box);
         if (count > 1 && _preferences.Rotate)
         {
             _advance = (_, _) =>
@@ -469,9 +524,10 @@ public sealed partial class CinemaWindow
     }
 
     private FrameworkElement Tile(CinemaCard card, bool landscape, CancellationToken token, CinemaEpisodeSequence? queue = null,
-        bool showResume = false, bool catalog = false)
+        bool showResume = false, bool catalog = false, bool homeRail = false, bool continueGallery = false)
     {
-        bool continuing = landscape && queue is null && card.ContinueVersion != null;
+        // A full Continue list uses the same watch semantics even with poster-shaped artwork.
+        bool continuing = (landscape || continueGallery) && queue is null && card.ContinueVersion != null;
         var image = new Image { Stretch = Stretch.UniformToFill };
         var visual = new Grid { CornerRadius = new CornerRadius(10), UseLayoutRounding = true };
         if (!_access.HighContrast) visual.Background = FilmPlaceholderBrush;
@@ -508,26 +564,46 @@ public sealed partial class CinemaWindow
             {
                 Height = 4, Maximum = 1, Value = card.Progress.Value,
                 VerticalAlignment = VerticalAlignment.Bottom,
-                Margin = edgeTrack ? new Thickness(0) : new Thickness(10, 0, 10, 8),
                 IsHitTestVisible = false,
             };
+            if (continuing) progress.Style = (Style)Root.Resources["CinemaRecentWatchNativeProgressStyle"];
+            else progress.Margin = edgeTrack ? new Thickness(0) : new Thickness(10, 0, 10, 8);
             AutomationProperties.SetName(progress, card.Title + " · 观看进度");
-            if (!_access.HighContrast)
+            if (continuing || !_access.HighContrast)
             {
-                progress.Opacity = 0;
+                // A continuing tile keeps a single native value and switches painter
+                // in place through the theme without rebuilding its playback affordances.
+                if (!continuing) progress.Opacity = 0;
                 // Keep the native UIA value. Resume cards paint to the edge of the
                 // same rounded artwork host, not as a second pill above its bottom.
                 var fill = new Grid
                 {
-                    Height = progress.Height, Margin = progress.Margin,
-                    CornerRadius = edgeTrack ? new CornerRadius(0) : new CornerRadius(2),
-                    Background = edgeTrack ? ContinueRailTrackBrush : FilmTrackBrush,
+                    Height = progress.Height, Margin = continuing ? new Thickness(0) : progress.Margin,
+                    CornerRadius = continuing || edgeTrack ? new CornerRadius(0) : new CornerRadius(2),
+                    Background = continuing ? RecentWatchProgressTrackBrush : edgeTrack ? ContinueRailTrackBrush : FilmTrackBrush,
                     VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false,
                 };
-                if (edgeTrack) AutomationProperties.SetAccessibilityView(fill, AccessibilityView.Raw);
+                if (continuing)
+                    fill.Style = (Style)Root.Resources["CinemaRecentWatchArtworkProgressStyle"];
+                if (continuing || edgeTrack) AutomationProperties.SetAccessibilityView(fill, AccessibilityView.Raw);
                 fill.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(card.Progress.Value, GridUnitType.Star) });
                 fill.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1 - card.Progress.Value, GridUnitType.Star) });
-                fill.Children.Add(new Border { Background = edgeTrack ? ContinueRailFillBrush : HeroAccentBrush });
+                if (continuing)
+                {
+                    // One fill border shares the 4-DIP track and exact progress endpoint.
+                    // Its bottom edge takes 1 DIP from the fill, rather than adding height.
+                    var completed = new Border
+                    {
+                        Background = RecentWatchProgressFillBrush,
+                        BackgroundSizing = BackgroundSizing.InnerBorderEdge,
+                        BorderBrush = RecentWatchProgressEdgeBrush,
+                        BorderThickness = new Thickness(0, 0, 0, 1),
+                        IsHitTestVisible = false,
+                    };
+                    AutomationProperties.SetAccessibilityView(completed, AccessibilityView.Raw);
+                    fill.Children.Add(completed);
+                }
+                else fill.Children.Add(new Border { Background = edgeTrack ? ContinueRailFillBrush : HeroAccentBrush });
                 visual.Children.Add(fill);
             }
             visual.Children.Add(progress);
@@ -545,6 +621,7 @@ public sealed partial class CinemaWindow
                 HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false });
         }
         var title = continuing ? card.ContinueCaption?.SeriesTitle ?? card.Title :
+            card.UsesEpisodeOrdinalTitle ? EpisodeDisplayOrdinal(card, Localization.IsEnglish) :
             card.EpisodeNumber is { } number ? $"第 {number} 集  {card.Title}" : card.Title;
         var accessibleTitle = continuing ? card.Title : title;
         var tile = new StackPanel { Spacing = 3 };
@@ -552,8 +629,14 @@ public sealed partial class CinemaWindow
         var caption = Label(title, 15, true, lines: isEpisode ? 2 : 1);
         caption.Margin = new Thickness(1, 3, 1, 0);
         tile.Children.Add(caption);
-        string info = card.Position is { } position && card.Duration is { } duration && duration > position
-            ? $"剩余 {Math.Ceiling((duration - position).TotalMinutes)} 分钟" : Description(card with { Rating = null, EpisodeNumber = null, SeasonNumber = null });
+        TimeSpan? remaining = card.Position is { } position && card.Duration is { } duration && duration > position
+            ? duration - position : null;
+        string info = remaining is { } left ? $"剩余 {Math.Ceiling(left.TotalMinutes)} 分钟" :
+            ContinueTileWatchTime(card, continuing, Localization.IsEnglish) ??
+            Description(card with { Rating = null, EpisodeNumber = null, SeasonNumber = null });
+        // Preserve the complete button name; supplement the readable metadata
+        // without adding the separately rendered episode prefix.
+        string supplementary = info;
         if (continuing && (card.ContinueCaption?.Number ?? card.EpisodeNumber) is > 0 and int episode)
             info = $"第 {episode} 集" + (info.Length == 0 ? "" : "  ·  " + info);
         if (queue != null) info = EpisodeMetadata(card, showResume);
@@ -566,7 +649,14 @@ public sealed partial class CinemaWindow
             VerticalContentAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Stretch,
             CornerRadius = new CornerRadius(10) };
         if (catalog) button.Style = (Style)Root.Resources["CinemaEpisodeArtworkButtonStyle"];
-        Hint(button, (queue == null ? "查看详情 · " : card.CanPlay ? "播放 · " : "暂无可用片源 · ") + accessibleTitle);
+        var detailsName = (queue == null ? "查看详情 · " : card.CanPlay ? "播放 · " : "暂无可用片源 · ") + accessibleTitle;
+        Hint(button, detailsName);
+        if ((homeRail || continueGallery) && continuing && !string.IsNullOrWhiteSpace(supplementary)
+            && (remaining is null || card.Position is { Ticks: > 0 }))
+        {
+            AutomationProperties.SetHelpText(button, supplementary);
+            ToolTipService.SetToolTip(button, detailsName + "\n" + supplementary);
+        }
         if (queue != null) button.IsEnabled = card.CanPlay;
         if (queue != null) button.Click += (_, _) => _ = PlayCardAsync(card, token, queue: queue);
         else button.Click += (_, _) => Go(new(Card: card));
@@ -581,13 +671,124 @@ public sealed partial class CinemaWindow
             region.Children.Add(button);
             play.Margin = new Thickness(0, 0, 0, 48);
             region.Children.Add(play);
-            region.PointerEntered += (_, _) => play.Visibility = Visibility.Visible;
-            region.PointerExited += (_, _) => { if (!IsKeyboardInside(region)) play.Visibility = Visibility.Collapsed; };
-            region.GotFocus += (_, _) => play.Visibility = Visibility.Visible;
-            region.LostFocus += (_, _) => { if (!IsKeyboardInside(region)) play.Visibility = Visibility.Collapsed; };
+            if (continuing && (homeRail || continueGallery)) BindContinueArtworkShortcut(region, visual, play, token);
+            if (homeRail || (continueGallery && continuing)) BindHomeRailShortcut(region, button, play, token);
+            else
+            {
+                region.PointerEntered += (_, _) => play.Visibility = Visibility.Visible;
+                region.PointerExited += (_, _) => { if (!IsKeyboardInside(region)) play.Visibility = Visibility.Collapsed; };
+                region.GotFocus += (_, _) => play.Visibility = Visibility.Visible;
+                region.LostFocus += (_, _) => { if (!IsKeyboardInside(region)) play.Visibility = Visibility.Collapsed; };
+            }
             return region;
         }
         return button;
+    }
+
+    private static void BindContinueArtworkShortcut(Grid region, FrameworkElement artwork, Button play, CancellationToken token)
+    {
+        var shift = new TranslateTransform();
+        play.RenderTransform = shift;
+        bool observing = false;
+        long? visibilityWatch = null;
+
+        void Observe(bool enabled)
+        {
+            if (observing == enabled) return;
+            observing = enabled;
+            if (enabled) region.LayoutUpdated += Align;
+            else region.LayoutUpdated -= Align;
+        }
+
+        void Align(object? sender, object args)
+        {
+            if (token.IsCancellationRequested || !region.IsLoaded || play.Visibility != Visibility.Visible)
+            {
+                Observe(false);
+                return;
+            }
+            if (artwork.ActualHeight <= 0 || play.ActualHeight <= 0) return;
+            // Keep both native sibling buttons and their original measure slots.
+            // ActualOffset is from arrange, so this read never includes the last render shift.
+            double y = 0;
+            if (artwork.ActualHeight >= play.ActualHeight + 8 && artwork.ActualWidth >= play.ActualWidth + 8)
+            {
+                var center = artwork.TransformToVisual(region).TransformPoint(
+                    new Windows.Foundation.Point(artwork.ActualWidth / 2, artwork.ActualHeight / 2));
+                y = center.Y - (play.ActualOffset.Y + play.ActualHeight / 2);
+            }
+            if (double.IsFinite(y) && Math.Abs(y - shift.Y) >= .25) shift.Y = y;
+        }
+
+        void UpdateWatch() => Observe(region.IsLoaded && !token.IsCancellationRequested &&
+            play.Visibility == Visibility.Visible);
+
+        region.Loaded += (_, _) =>
+        {
+            visibilityWatch ??= play.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => UpdateWatch());
+            UpdateWatch();
+        };
+        region.Unloaded += (_, _) =>
+        {
+            Observe(false);
+            if (visibilityWatch is { } watch) play.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, watch);
+            visibilityWatch = null;
+            shift.Y = 0;
+        };
+    }
+
+    private static void BindHomeRailShortcut(Grid region, Button details, Button play, CancellationToken token)
+    {
+        bool mouseInside = false;
+        void Refresh()
+        {
+            if (!region.IsLoaded || region.XamlRoot is not { } root || token.IsCancellationRequested) return;
+            bool show = mouseInside;
+            // GotFocus/LostFocus may run after another focus change. Read the live
+            // target, and never collapse the shortcut while it actually has focus.
+            for (var target = FocusManager.GetFocusedElement(root) as DependencyObject;
+                 !show && target is not null && !ReferenceEquals(target, region);
+                 target = VisualTreeHelper.GetParent(target))
+            {
+                if (ReferenceEquals(target, play) ||
+                    ReferenceEquals(target, details) && details.FocusState == FocusState.Keyboard)
+                    show = true;
+            }
+            var visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (play.Visibility != visibility) play.Visibility = visibility;
+        }
+
+        void ChangeMouse(PointerRoutedEventArgs args, bool inside)
+        {
+            if (args.Pointer.PointerDeviceType != Microsoft.UI.Input.PointerDeviceType.Mouse ||
+                !region.IsLoaded || token.IsCancellationRequested) return;
+            mouseInside = inside;
+            Refresh();
+        }
+        region.PointerEntered += (_, args) => ChangeMouse(args, true);
+        region.PointerExited += (_, args) => ChangeMouse(args, false);
+        region.PointerCanceled += (_, args) => ChangeMouse(args, false);
+        region.GotFocus += (_, _) => Refresh();
+        region.LostFocus += (_, _) => Refresh();
+        region.Loaded += (_, _) => Refresh();
+        region.Unloaded += (_, _) =>
+        {
+            mouseInside = false;
+            play.Visibility = Visibility.Collapsed;
+        };
+    }
+
+    private static string? ContinueTileWatchTime(CinemaCard card, bool continuing, bool english)
+    {
+        // The server may know the exact resume position without yet knowing
+        // the duration. Keep that verified time rather than inventing a ratio.
+        if (continuing && card.Duration is null && card.Progress is null &&
+            card.Position is { TotalSeconds: >= 1 } watched &&
+            card.ContinueVersion is { Duration: null, Position: { } verified } version &&
+            version.Item == card.Ref && watched == verified)
+            return english ? $"Watched {(int)watched.TotalMinutes}:{watched.Seconds:00}"
+                : $"已看 {(int)watched.TotalMinutes}:{watched.Seconds:00}";
+        return null;
     }
 
     private static string EpisodeResumeText => Localization.IsEnglish ? "Last watched" : "上次观看";
@@ -611,11 +812,12 @@ public sealed partial class CinemaWindow
         return string.Join("  ·  ", new[] { duration, progress }.Where(value => value.Length > 0));
     }
 
-    private StackPanel RailSection(string title, IReadOnlyList<CinemaCard> cards, bool landscape, Action viewAll, CancellationToken token)
+    private StackPanel RailSection(string title, IReadOnlyList<CinemaCard> cards, bool landscape, Action viewAll,
+        CancellationToken token, bool homeRail = false)
     {
         var section = new StackPanel { Spacing = 8 };
         var strip = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
-        foreach (var card in cards.Take(12)) strip.Children.Add(Tile(card, landscape, token));
+        foreach (var card in cards.Take(12)) strip.Children.Add(Tile(card, landscape, token, homeRail: homeRail));
         var viewer = new ScrollViewer { Content = strip, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, HorizontalScrollMode = ScrollMode.Enabled,
             VerticalScrollMode = ScrollMode.Disabled };
@@ -670,12 +872,14 @@ public sealed partial class CinemaWindow
         var header = BuildCatalogHeader(route, token);
         if (route.Kind != SearchKind.Works)
         {
-            await AppendSubjectsAsync(route, null, token);
+            await AppendSubjectsAsync(route, token);
             return;
         }
 
         var grid = new Grid { RowSpacing = 20, ColumnSpacing = 16, Visibility = Visibility.Collapsed };
-        var state = new StackPanel { Spacing = 10, Margin = new Thickness(0, 24, 0, 0) };
+        var state = new StackPanel { Spacing = 10, Margin = new Thickness(0, 24, 0, 0), Visibility = Visibility.Collapsed };
+        const int initialStatusDelayMilliseconds = 250;
+        var scope = _scope;
         string? cursor = null;
         bool loading = false;
         var more = new Button
@@ -734,10 +938,17 @@ public sealed partial class CinemaWindow
             _ => null,
         };
 
+        bool OwnsInitialStatus() => !_closed && !token.IsCancellationRequested && ReferenceEquals(route, _page) &&
+            scope == _scope && Sections.Children.Contains(state) && CanVisit(route);
+
         async Task LoadPageAsync(string? next)
         {
-            if (loading || token.IsCancellationRequested) return;
+            if (loading || token.IsCancellationRequested || !CanVisit(route)) return;
             loading = true;
+            // This synchronous first-page path replaces only the centered visual,
+            // not RenderAsync's window-wide Busy.IsActive or cleanup.
+            bool firstPageStatus = next == null && OwnsInitialStatus();
+            if (firstPageStatus) Busy.Visibility = Visibility.Collapsed;
             if (next != null)
             {
                 more.Content = "正在加载…";
@@ -745,9 +956,25 @@ public sealed partial class CinemaWindow
             }
             try
             {
-                var page = await CatalogPageAsync(route, next, token);
+                var read = ReadCatalogPageAsync(route, () => CatalogPageAsync(route, next, token), token);
+                if (firstPageStatus && !read.IsCompleted)
+                {
+                    using var delayCancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    var delay = Task.Delay(initialStatusDelayMilliseconds, delayCancellation.Token);
+                    if (await Task.WhenAny(read, delay) == read) delayCancellation.Cancel();
+                    else if (!read.IsCompleted && OwnsInitialStatus())
+                    {
+                        var pending = Label("正在读取影视内容…", 19, true, lines: 2);
+                        AutomationProperties.SetAutomationId(pending, "CinemaCatalogInitialStatus");
+                        AutomationProperties.SetLiveSetting(pending, AutomationLiveSetting.Polite);
+                        state.Children.Add(pending);
+                        state.Visibility = Visibility.Visible;
+                    }
+                }
+                var page = await read;
                 token.ThrowIfCancellationRequested();
-                var cards = page.Items.Select(card => Tile(card, false, token, catalog: true)).ToArray();
+                var cards = page.Items.Select(card => Tile(card, false, token, catalog: true,
+                    continueGallery: route.Row == "continue")).ToArray();
                 foreach (var card in cards) grid.Children.Add(card);
                 Arrange(ContentWidth);
                 loaded = grid.Children.Count;
@@ -782,6 +1009,11 @@ public sealed partial class CinemaWindow
             catch (Exception error)
             {
                 if (token.IsCancellationRequested) return;
+                if (route.RequiresSearch && !CanVisit(route))
+                {
+                    ShowSearchRecovery();
+                    return;
+                }
                 if (next == null)
                 {
                     ShowState("暂时无法读取影视内容", Explain(error),

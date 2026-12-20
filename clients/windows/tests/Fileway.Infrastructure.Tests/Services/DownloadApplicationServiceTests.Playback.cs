@@ -8,6 +8,68 @@ namespace Fileway.Infrastructure.Tests.Services;
 public sealed partial class DownloadApplicationServiceTests
 {
     [Fact]
+    public async Task PlaybackRejectsOldActionAtFirstDurableReadButNewActionAdmitsResumedGeneration()
+    {
+        await using var fixture = new PlaybackFixture();
+        var task = await fixture.StartAsync();
+        var shown = Assert.IsType<TransferTaskRecord>(await fixture.Store.Inner.GetTransferAsync(task, Token));
+        var claimed = await fixture.Store.Inner.ClaimTransferAsync(task, shown.Revision, Guid.NewGuid(), recovery: true, Token);
+        var active = await fixture.Store.Inner.SaveTransferCheckpointAsync(claimed.Run!.Value, claimed.Revision,
+            shown.Checkpoint, releaseRun: false, Token);
+        Assert.Equal(shown.Plan, active.Plan);
+        Assert.Equal(shown.Generation + 1, active.Generation);
+
+        await FailureAsync(ErrorCode.SourceChanged,
+            () => fixture.Playback.AcquirePlaybackAsync(fixture.Context, task, Token, shown.Generation));
+        Assert.Equal(0, fixture.Runner.Acquisitions);
+
+        var source = await fixture.Playback.AcquirePlaybackAsync(fixture.Context, task, Token, active.Generation);
+        await using var reader = source.Reader;
+        Assert.Equal(active.Run, reader.Run);
+        Assert.Equal(active.Generation, source.Item.Snapshot.Generation);
+        Assert.Equal(1, fixture.Runner.Acquisitions);
+        Assert.Equal(0, fixture.Runner.Inner.Cancels);
+    }
+
+    [Fact]
+    public async Task PlaybackActionAllowsLaterProgressRevisionWithinShownGeneration()
+    {
+        await using var fixture = new PlaybackFixture();
+        var task = await fixture.StartAsync();
+        var shown = Assert.IsType<TransferTaskRecord>(await fixture.Store.Inner.GetTransferAsync(task, Token));
+        var progressed = await fixture.Store.Inner.SaveTransferCheckpointAsync(shown.Run!.Value, shown.Revision,
+            shown.Checkpoint with { ConfirmedOffset = 4 }, releaseRun: false, Token);
+        Assert.True(progressed.Revision > shown.Revision);
+
+        var source = await fixture.Playback.AcquirePlaybackAsync(fixture.Context, task, Token, shown.Generation);
+        await using var reader = source.Reader;
+        Assert.Equal(progressed.Run, reader.Run);
+        Assert.Equal(progressed.Revision, source.Item.Snapshot.Revision);
+        Assert.Equal(4, source.Item.Snapshot.ConfirmedOffset);
+        Assert.Equal(1, fixture.Runner.Acquisitions);
+    }
+
+    [Fact]
+    public async Task CompletedPlaybackRejectsOlderActionBeforeTouchingThePublishedPath()
+    {
+        await using var fixture = new PlaybackFixture();
+        var task = await fixture.StartAsync();
+        var shown = Assert.IsType<TransferTaskRecord>(await fixture.Store.Inner.GetTransferAsync(task, Token));
+        var claimed = await fixture.Store.Inner.ClaimTransferAsync(task, shown.Revision, Guid.NewGuid(), recovery: true, Token);
+        _ = await fixture.Store.Inner.SaveTransferCheckpointAsync(claimed.Run!.Value, claimed.Revision,
+            shown.Checkpoint, releaseRun: false, Token);
+        var completed = await fixture.Runner.Inner.CompleteAsync(task, Token);
+        Assert.Equal(shown.Generation + 1, completed.Generation);
+        Assert.NotNull(completed.Checkpoint.Files!.PublishedFileIdentity);
+
+        // The fixture's published path is intentionally not materialized. The
+        // result must be an action-generation refusal, before any file open.
+        await FailureAsync(ErrorCode.SourceChanged,
+            () => fixture.Playback.ReopenCompletedPlaybackAsync(fixture.Context, task, Token, shown.Generation));
+        Assert.Equal(0, fixture.Runner.Acquisitions);
+    }
+
+    [Fact]
     public async Task PlaybackAdmitsOnlyOriginalActiveTaskAndDoesNotStartOrCancelWriter()
     {
         await using var fixture = new PlaybackFixture();

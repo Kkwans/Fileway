@@ -17,7 +17,7 @@ using Windows.Storage.Pickers;
 namespace Fileway.App.MediaSurfaces;
 
 /// <summary>Native video owner and lifecycle; a separate owned WinUI window hosts the HUD.</summary>
-internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlaybackWindowControl
+internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IHostOwnedPlaybackFullscreen
 {
     private readonly IPlaybackSession _session;
     private readonly ICinemaEpisodeSession? _cinemaEpisodes;
@@ -835,7 +835,12 @@ internal sealed partial class PlayerWindow : Window, IPlaybackSurface, IPlayback
         CancelVideoGestures();
         if (args.Key == VirtualKey.F10) { args.Handled = true; await RunCommandAsync(() => ShowControlsAsync(_watchCancellation.Token).AsTask()); }
         else if (args.Key == VirtualKey.Escape && FullscreenGeometry) { args.Handled = true; await RunCommandAsync(() => SetFullscreenAsync(false, _watchCancellation.Token).AsTask()); }
-        else if (args.Key == VirtualKey.F11) { args.Handled = true; await RunCommandAsync(() => SetFullscreenAsync(!DesiredFullscreen, _watchCancellation.Token).AsTask()); }
+        else if (args.Key == VirtualKey.F11)
+        {
+            args.Handled = true;
+            if (args.KeyStatus.WasKeyDown) return;
+            await RunCommandAsync(() => SetFullscreenAsync(!DesiredFullscreen, _watchCancellation.Token).AsTask());
+        }
         else if (args.Key == VirtualKey.Space && !_showingState) { args.Handled = true; await RunCommandAsync(TogglePausedAsync); }
         else if (args.Key == VirtualKey.Left) { args.Handled = true; await RunCommandAsync(() => SeekRelativeAsync(-10)); }
         else if (args.Key == VirtualKey.Right) { args.Handled = true; await RunCommandAsync(() => SeekRelativeAsync(10)); }

@@ -3,7 +3,9 @@ using Fileway.Core.Contracts;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Data;
 
 namespace Fileway.App.Controls.Playback;
 
@@ -70,21 +72,22 @@ public sealed partial class ScreenboxTrackPicker : UserControl
             if (revealExternal) QueueRevealConfirmedTrack();
             return;
         }
+        bool english = Localization.IsEnglish;
         _populated = true;
         _previous = filtered; _updating = true;
         Tracks.Items.Clear(); _confirmed = null;
         if (_kind == MediaTrackKind.Subtitle)
         {
-            var off = MakeItem("关闭字幕", null, null);
+            var off = MakeItem("关闭字幕", null, null, english);
             Tracks.Items.Add(off);
             if (!filtered.Any(track => track.Selected)) _confirmed = off;
         }
-        foreach (var track in filtered)
+        var labels = PlaybackTrackLabelPolicy.DescribeMenu(filtered, english);
+        for (int i = 0; i < filtered.Length; i++)
         {
-            var name = !string.IsNullOrWhiteSpace(track.Title) ? track.Title : track.Language ?? $"轨道 {track.Id}";
-            var metadata = string.Join(" · ", new[] { track.Language, track.Codec, track.External ? "外挂" : null }
-                .Where(value => !string.IsNullOrWhiteSpace(value) && !string.Equals(value, name, StringComparison.OrdinalIgnoreCase)));
-            var item = MakeItem(name, metadata, track.Id);
+            var track = filtered[i];
+            var (name, metadata) = labels[i];
+            var item = MakeItem(name, metadata, track.Id, english);
             Tracks.Items.Add(item);
             if (track.Selected) _confirmed = item;
         }
@@ -104,14 +107,45 @@ public sealed partial class ScreenboxTrackPicker : UserControl
         });
     }
 
-    private static ListViewItem MakeItem(string title, string? detail, long? id)
+    private ListViewItem MakeItem(string title, string? detail, long? id, bool english)
     {
         var panel = new StackPanel { Spacing = 4, Margin = new Thickness(0, 6, 0, 6) };
         panel.Children.Add(new TextBlock { Text = title, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 14 });
-        if (!string.IsNullOrWhiteSpace(detail)) panel.Children.Add(new TextBlock { Text = detail, FontSize = 12, Opacity = 0.7, TextTrimming = TextTrimming.CharacterEllipsis });
-        var item = new ListViewItem { Content = panel, Tag = id, MinHeight = 48, HorizontalContentAlignment = HorizontalAlignment.Stretch };
-        ToolTipService.SetToolTip(item, title + (string.IsNullOrWhiteSpace(detail) ? "" : " · " + detail));
-        AutomationProperties.SetName(item, title + " " + detail);
+        if (!string.IsNullOrWhiteSpace(detail))
+            panel.Children.Add(new TextBlock
+            {
+                Text = detail,
+                FontSize = 12,
+                Style = (Style)Tracks.Resources["TrackMetadataStyle"],
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+        var row = new Grid { ColumnSpacing = 8 };
+        row.ColumnDefinitions.Add(new ColumnDefinition());
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
+        row.Children.Add(panel);
+        var item = new ListViewItem { Content = row, Tag = id, MinHeight = 48, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        var mark = new FontIcon
+        {
+            Glyph = "\uE73E",
+            FontSize = 12,
+            Style = (Style)Tracks.Resources["TrackSelectionGlyphStyle"],
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false,
+            IsTabStop = false
+        };
+        mark.SetBinding(UIElement.VisibilityProperty, new Binding
+        {
+            Source = item,
+            Path = new PropertyPath(nameof(ListViewItem.IsSelected)),
+            Mode = BindingMode.OneWay,
+            Converter = new FwBoolToVisibilityConverter()
+        });
+        AutomationProperties.SetAccessibilityView(mark, AccessibilityView.Raw);
+        Grid.SetColumn(mark, 1);
+        row.Children.Add(mark);
+        ToolTipService.SetToolTip(item, PlaybackTrackLabelPolicy.ToolTip(title, detail));
+        AutomationProperties.SetName(item, PlaybackTrackLabelPolicy.AutomationName(title, detail, english));
         return item;
     }
 

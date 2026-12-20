@@ -209,7 +209,15 @@ public sealed partial class MainPage
     {
         if (_disposed) return false;
         var hasLayout = _noticeLayouts.TryGetValue(bar, out var layout);
-        var compact = hasLayout && _compactNoticeLayer is not null;
+        var refined = ReferenceEquals(bar, Notice) || ReferenceEquals(bar, ReceiptWarning) || ReferenceEquals(bar, LoginNotice);
+        var message = refined && !string.IsNullOrWhiteSpace(bar.Message);
+        var action = refined && (HasNoticeContent(bar.ActionButton) || HasNoticeContent(bar.Content));
+        var routine = bar.Severity is InfoBarSeverity.Informational or InfoBarSeverity.Success;
+        var keepOpen = refined && (!routine || message || action);
+        // Transfer-progress and result queues retain their existing compact
+        // actions, tooltip, lifetime and deduplication behavior.
+        var compact = hasLayout && _compactNoticeLayer is not null &&
+            (!refined || routine && !message && !action && CompactNoticeTitleFits(bar));
         if (compact && _noticeLayouts.Keys.Any(other =>
                 other != bar && other.IsOpen && Controls.FloatingNotice.IsCompact(other) &&
                 Controls.FloatingNotice.IsInteracting(other)))
@@ -219,7 +227,7 @@ public sealed partial class MainPage
         }
         if (hasLayout)
         {
-            if (compact)
+            if (compact && !refined)
             {
                 AutomationProperties.SetHelpText(bar, bar.Message);
                 ToolTipService.SetToolTip(bar, string.IsNullOrWhiteSpace(bar.Message) ? null : bar.Message);
@@ -229,7 +237,7 @@ public sealed partial class MainPage
             if (bar.Parent is Panel parent && !ReferenceEquals(parent, destination))
             {
                 parent.Children.Remove(bar);
-                if (compact) bar.Template = (ControlTemplate)Resources["CompactNoticeTemplate"];
+                if (compact) bar.Template = (ControlTemplate)Resources[refined ? "RefinedCompactNoticeTemplate" : "CompactNoticeTemplate"];
                 else bar.ClearValue(Control.TemplateProperty);
                 destination.Children.Add(bar);
             }
@@ -241,13 +249,41 @@ public sealed partial class MainPage
         }
         // Transfer snapshots refresh their bytes frequently. A dismissed toast
         // must not reappear on every tick; only a new task/stage opens it again.
-        var shown = Controls.FloatingNotice.Show(bar, key, repeat, compact);
+        var shown = refined
+            ? Controls.FloatingNotice.ShowRefined(bar, key, repeat, compact, keepOpen)
+            : Controls.FloatingNotice.Show(bar, key, repeat, compact);
         if (shown && compact)
             foreach (var other in _noticeLayouts.Keys)
                 if (other != bar && other.IsOpen && Controls.FloatingNotice.IsCompact(other))
                     other.IsOpen = false;
         if (hasLayout) PlaceCompactNotice();
         return shown;
+    }
+
+    private static bool HasNoticeContent(object? value) =>
+        value is not null && value is not FrameworkElement { Visibility: Visibility.Collapsed };
+
+    private bool CompactNoticeTitleFits(InfoBar bar)
+    {
+        if (_compactNoticeLayer is not { ActualWidth: >= 232, ActualHeight: > 0 } layer ||
+            _applicationTitleBar is not { } titleBar || _browserTextSettings.TextScaleFactor > 1.15 ||
+            string.IsNullOrWhiteSpace(bar.Title) || bar.Title.Contains('\n') || bar.Title.Contains('\r'))
+            return false;
+        var slot = titleBar.GetNoticeSlot(layer);
+        // Budget against the minimum centered width, not today's wider slot:
+        // border, padding, icon, text margins and a real 32-DIP close target.
+        var titleRoom = Math.Min(232, slot.Width) - 84;
+        if (titleRoom <= 0) return false;
+        var text = new TextBlock
+        {
+            Text = bar.Title,
+            FontFamily = bar.FontFamily,
+            FontSize = 13,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            TextWrapping = TextWrapping.NoWrap,
+        };
+        text.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        return text.DesiredSize.Width <= titleRoom && text.DesiredSize.Height <= 26;
     }
 
     private void CompactNoticeLayoutUpdated(object? sender, object args) => PlaceCompactNotice();

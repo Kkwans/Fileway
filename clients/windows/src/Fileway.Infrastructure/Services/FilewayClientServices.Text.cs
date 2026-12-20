@@ -88,6 +88,10 @@ public sealed partial class FilewayClientServices : ITextContentService
         ArgumentNullException.ThrowIfNull(newText);
         ValidateWirePath(resource.WirePath);
         var state = GetResourceState(resource);
+        // In BOM-less UTF-8, a leading U+FEFF would be read back as a preamble,
+        // not as a character. Do not silently strip it or change the encoding.
+        if (expected.EncodingName == "UTF-8" && newText.Length > 0 && newText[0] == '\uFEFF')
+            throw Safe(ErrorCode.InvalidRequest, "无 BOM 的 UTF-8 无法区分文件开头的不可见字符（U+FEFF）与签名。未保存，请移除首字符后重试。");
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, state.LifetimeToken);
         byte[] bytes;
         try { bytes = EncodeText(newText, expected.EncodingName); }

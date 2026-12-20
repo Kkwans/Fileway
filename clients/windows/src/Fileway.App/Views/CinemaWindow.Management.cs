@@ -511,6 +511,7 @@ public sealed partial class CinemaWindow
         {
             if (!currentPage() || _managementOperationActive || refreshingAccess) return;
             _managementOperationActive = working = true;
+            _playbackNotice = null;
             Notice.IsOpen = false;
             libraryList.IsEnabled = picker.IsEnabled = create.IsEnabled = false;
             try { await action(); }
@@ -625,6 +626,7 @@ public sealed partial class CinemaWindow
 
     private void ManagementFeedback(string message)
     {
+        _playbackNotice = null;
         Notice.Severity = InfoBarSeverity.Informational;
         Notice.Title = message;
         FloatingNotice.Show(Notice);
@@ -717,7 +719,7 @@ public sealed partial class CinemaWindow
             var page = await service.ListSourceDirectoriesAsync(scope, trail.TryPeek(out var current) ? current : null, token);
             var content = ManagementPanel();
             content.Children.Add(Label(page.Directory.DisplayPath, 15, true, lines: 4));
-            var list = new ListView { MaxHeight = 256, SelectionMode = ListViewSelectionMode.Single };
+            var list = (ListView)((DataTemplate)Root.Resources["CinemaManagementDirectoryList"]).LoadContent();
             AutomationProperties.SetName(list, "当前账号的子目录");
             foreach (var row in page.Items) list.Items.Add(row.Resource.DisplayName);
             content.Children.Add(list);

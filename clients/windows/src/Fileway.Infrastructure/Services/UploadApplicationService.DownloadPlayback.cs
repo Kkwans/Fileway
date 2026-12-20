@@ -12,7 +12,7 @@ public sealed partial class UploadApplicationService
     private readonly HashSet<PlaybackReadLease> _downloadPlaybackReaders = [];
 
     async Task<DownloadPlaybackSource> IDownloadPlaybackSourceProvider.AcquirePlaybackAsync(
-        DownloadContext context, TransferTaskRef task, CancellationToken cancellationToken)
+        DownloadContext context, TransferTaskRef task, CancellationToken cancellationToken, long? expectedGeneration)
     {
         object? admission = null;
         IDownloadReadLease? acquired = null;
@@ -46,6 +46,7 @@ public sealed partial class UploadApplicationService
             {
                 var presentation = RequirePlaybackWorkLocked(binding, context, work);
                 stop.Token.ThrowIfCancellationRequested();
+                RequirePlaybackGeneration(original, expectedGeneration);
                 ValidatePlaybackRecord(presentation, task, original);
             }
             acquired = await provider.AcquireReadLeaseAsync(task, stop.Token).ConfigureAwait(false)
@@ -112,7 +113,7 @@ public sealed partial class UploadApplicationService
     /// remote capability, write or delete authority is involved.
     /// </summary>
     async Task<DownloadPlaybackSource> IDownloadPlaybackSourceProvider.ReopenCompletedPlaybackAsync(
-        DownloadContext context, TransferTaskRef task, CancellationToken cancellationToken)
+        DownloadContext context, TransferTaskRef task, CancellationToken cancellationToken, long? expectedGeneration)
     {
         Binding binding;
         lock (_gate)
@@ -129,6 +130,7 @@ public sealed partial class UploadApplicationService
             RequireDownloadContext(context, task);
             RequireDownloadPermission(binding);
         }
+        RequirePlaybackGeneration(original, expectedGeneration);
         var checkpoint = original.Checkpoint;
         if (original.Plan.Reference != task || original.Plan.Direction != TransferDirection.Download ||
             original.Generation <= 0 || checkpoint.Phase != TransferPhase.Completed ||
@@ -297,6 +299,13 @@ public sealed partial class UploadApplicationService
             !binding.DownloadItems.TryGetValue(work.Task, out var item) || !item.Scheduled || item.Control is not null)
             throw DownloadSafe(ErrorCode.SourceChanged);
         return item;
+    }
+
+    private static void RequirePlaybackGeneration(TransferTaskRecord record, long? expectedGeneration)
+    {
+        if (expectedGeneration is <= 0) throw DownloadSafe(ErrorCode.InvalidRequest);
+        if (expectedGeneration is { } expected && record.Generation != expected)
+            throw DownloadSafe(ErrorCode.SourceChanged);
     }
 
     private static void ValidatePlaybackRecord(DownloadPresentation item, TransferTaskRef task, TransferTaskRecord record)

@@ -13,7 +13,18 @@
   <StackPanel Spacing="12">
    <ui:FwPageHeader Title="最近访问" Subtitle="当前账号的服务器访问记录，最多 100 条。观看进度和本机历史单独管理。">
     <ui:FwPageHeader.Actions>
-     <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"><Button x:Name="OpenSelectedButton" Content="打开" IsEnabled="False" Click="Open_Click" Style="{StaticResource FwSecondaryButtonStyle}" ToolTipService.ToolTip="打开选中资源 (Enter)" AutomationProperties.Name="打开选中的最近访问资源"/><ProgressRing x:Name="RecentLoadingRing" Width="20" Height="20" IsActive="False" AutomationProperties.Name="正在读取最近访问"/><Button x:Name="RecentRefreshButton" Click="Refresh_Click" Style="{StaticResource FwIconButtonStyle}" Width="36" Height="36" AutomationProperties.Name="刷新最近访问" ToolTipService.ToolTip="刷新最近访问 (F5)"><ui:LucideIcon IconName="arrows-clockwise" Width="16" Height="16"/></Button><Button Content="返回文件" VerticalAlignment="Center" Click="Close_Click" Style="{StaticResource FwSecondaryButtonStyle}" AutomationProperties.Name="离开最近访问，返回文件"/></StackPanel>
+     <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+      <Button x:Name="OpenSelectedButton" Content="打开" IsEnabled="False" Click="Open_Click" Style="{StaticResource FwSecondaryButtonStyle}" ToolTipService.ToolTip="打开选中资源 (Enter)" AutomationProperties.Name="打开选中的最近访问资源"/>
+      <Grid Width="36" Height="36" VerticalAlignment="Center">
+       <Button x:Name="RecentRefreshButton" Click="Refresh_Click" Style="{StaticResource FwIconButtonStyle}" Width="36" Height="36" AutomationProperties.Name="刷新最近访问" ToolTipService.ToolTip="刷新最近访问 (F5)">
+        <ui:LucideIcon x:Name="RecentRefreshGlyph" IconName="arrows-clockwise" Width="16" Height="16"/>
+       </Button>
+       <ProgressRing x:Name="RecentLoadingRing" Width="16" Height="16" IsActive="False" Visibility="Collapsed"
+                     IsHitTestVisible="False" IsTabStop="False" HorizontalAlignment="Center" VerticalAlignment="Center"
+                     AutomationProperties.Name="正在读取最近访问"/>
+      </Grid>
+      <Button Content="返回文件" VerticalAlignment="Center" Click="Close_Click" Style="{StaticResource FwSecondaryButtonStyle}" AutomationProperties.Name="离开最近访问，返回文件"/>
+     </StackPanel>
     </ui:FwPageHeader.Actions>
    </ui:FwPageHeader>
    <TextBox x:Name="RecentSearch" PlaceholderText="搜索文件名或所在目录" MaxWidth="400" HorizontalAlignment="Stretch"

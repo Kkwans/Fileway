@@ -264,7 +264,7 @@ namespace Fileway.PlayerSmoke {
             SubtitlePickerConfigurationFailed, SubtitlePickerOpenFailed, SubtitleFileInspectFailed,
             SubtitleLoadFailed, SeekDispatched, SeekCommandAccepted, SeekPositionObserved,
             HudMoveDuration, HudResizeDuration, VideoChildResizeDuration, OverlaySyncDuration,
-            SettingsCreateStage
+            SettingsCreateStage, FullscreenTransitionFailure
         }
 
         static bool ValidValue(AppEvent kind,long value) {
@@ -295,6 +295,7 @@ namespace Fileway.PlayerSmoke {
                 case AppEvent.SubtitlePickerOpenFailed: case AppEvent.SubtitleFileInspectFailed: case AppEvent.SubtitleLoadFailed:
                     return value>=int.MinValue && value<=int.MaxValue; // signed HRESULT, not a duration
                 case AppEvent.SettingsCreateStage: return value>=1 && value<=6;
+                case AppEvent.FullscreenTransitionFailure: return value>=0 && value<=5;
                 default: return false;
             }
         }
@@ -415,6 +416,9 @@ namespace Fileway.PlayerSmoke {
                         if(fullscreenUi.State!=0) fullscreenInput.State=-1;
                         else if(fullscreenInput.State==1) fullscreenInput.Value=(int)row[3];
                         fullscreenUi.Begin(row); break;
+                    case AppEvent.FullscreenTransitionFailure:
+                        fullscreenInput.State=fullscreenUi.State=0;
+                        break;
                     case AppEvent.FullscreenPresenterEnd:
                         fullscreenInput.End(result,row,2,true);
                         fullscreenUi.End(result,row,3,true);

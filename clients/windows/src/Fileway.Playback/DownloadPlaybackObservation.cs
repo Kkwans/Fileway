@@ -38,7 +38,8 @@ internal sealed class DownloadPlaybackObservation : IAsyncDisposable
         var run = source.Reader.Run;
         if (!MatchesInput(item) || item.Source.Account != _input.Context.Account ||
             run.Task != _input.Task || run.Id == Guid.Empty || run.Generation <= 0 ||
-            item.Snapshot.Generation != run.Generation || item.Snapshot.Revision < 0 || item.PresentationRevision < 0 ||
+            run.Generation != _input.Generation || item.Snapshot.Generation != run.Generation ||
+            item.Snapshot.Revision < 0 || item.PresentationRevision < 0 ||
             item.Snapshot.TotalBytes != source.Reader.TotalBytes || source.Reader.TotalBytes < 0 ||
             item.Progress is { } progress && progress.Run != run)
             throw new FilewayException(new ErrorInfo(ErrorCode.ProtocolMismatch, "下载播放来源与当前任务不一致。"));

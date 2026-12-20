@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Text;
 using Fileway.Core.Contracts;
+using Fileway.Core.Integration;
 
 namespace Fileway.App;
 
@@ -169,6 +170,111 @@ internal static class DownloadPresentationPolicy
         var value = (double)Math.Max(0, bytes); var units = new[] { "B", "KB", "MB", "GB", "TB" }; var index = 0;
         while (value >= 1024 && index < units.Length - 1) { value /= 1024; ++index; }
         return $"{value:0.##} {units[index]}";
+    }
+}
+
+/// <summary>Row-local estimates from two actual body observations in the same execution.</summary>
+internal sealed class DownloadTransferRate(TimeProvider? clock = null)
+{
+    private static readonly TimeSpan s_freshFor = TimeSpan.FromSeconds(3);
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    private DownloadTaskProgress? _seen, _baseline;
+    private long _lastBodyObservation;
+    private double _speed;
+
+    internal (double Speed, long? Remaining) Current =>
+        IsFresh && _speed >= 1 && _baseline is { } sample ? (_speed, (long?)(sample.TotalBytes - sample.ReceivedBytes)) : (0, null);
+
+    private bool IsFresh => _baseline is not null && _clock.GetElapsedTime(_lastBodyObservation) < s_freshFor;
+
+    internal void Observe(DownloadItem item)
+    {
+        var snapshot = item.Snapshot;
+        if (DownloadPresentationPolicy.EffectiveStatus(item) != DownloadStatus.Downloading ||
+            snapshot.Phase != TransferPhase.Running || snapshot.Intent != TransferIntent.Run ||
+            snapshot.Uncertainty != TransferUncertainty.None)
+        {
+            ResetWindow();
+            // A presentation-only pause/resume may project the same immutable
+            // progress object. Mark a valid observation seen without sampling it.
+            if (TryObserveProgress(item) is { } paused) _seen = paused;
+            return;
+        }
+
+        if (TryObserveProgress(item) is not { } progress) return;
+        _seen = progress;
+        var received = progress.ReceivedBytes;
+        // After a durable resume the runner can first report ReceivedBytes == 0
+        // although it already holds a nonempty durable prefix. Do not sample that
+        // placeholder (or a delayed valid-zero sample replaced by a newer checkpoint).
+        var confirmed = progress.ConfirmedOffset;
+        if (confirmed is { } offset && (offset < 0 || offset > received) ||
+            received == 0 && (confirmed != 0 || snapshot.ConfirmedOffset is > 0))
+        {
+            ResetWindow();
+            return;
+        }
+
+        var now = _clock.GetTimestamp();
+        if (_baseline is not { } previous || previous.Run != progress.Run || previous.TotalBytes != progress.TotalBytes ||
+            !IsFresh)
+        {
+            _baseline = progress;
+            _lastBodyObservation = now;
+            _speed = 0;
+            return;
+        }
+        if (progress.Elapsed == previous.Elapsed)
+        {
+            if (received > previous.ReceivedBytes)
+            {
+                // The newer byte count has no positive interval. Use it only as
+                // a baseline, never with the old speed or old remaining count.
+                _baseline = progress;
+                _speed = 0;
+            }
+            return;
+        }
+        _baseline = progress;
+        if (received == previous.ReceivedBytes) return; // Checkpoint only; cannot extend the speed lifetime.
+
+        var rate = (received - previous.ReceivedBytes) / (progress.Elapsed - previous.Elapsed).TotalSeconds;
+        if (rate >= long.MaxValue)
+        {
+            _speed = 0;
+            return;
+        }
+        _speed = _speed <= 0 ? rate : _speed * 0.6 + rate * 0.4;
+        _lastBodyObservation = now;
+    }
+
+    private DownloadTaskProgress? TryObserveProgress(DownloadItem item)
+    {
+        var snapshot = item.Snapshot;
+        if (item.Progress is not { } progress || progress.Run.Task != snapshot.Task ||
+            progress.Run.Generation != snapshot.Generation || progress.Run.Id == Guid.Empty ||
+            progress.TotalBytes != snapshot.TotalBytes || progress.TotalBytes <= 0 || progress.Elapsed < TimeSpan.Zero ||
+            progress.ReceivedBytes < 0 || progress.ReceivedBytes > progress.TotalBytes)
+        {
+            ResetWindow();
+            return null;
+        }
+
+        if (_seen == progress) return null;
+        if (_seen is { } seen && seen.Run == progress.Run &&
+            (progress.Elapsed < seen.Elapsed || progress.ReceivedBytes < seen.ReceivedBytes))
+        {
+            // Keep the same owner's watermark; a late lower value is not a new baseline.
+            ResetWindow();
+            return null;
+        }
+        return progress;
+    }
+
+    private void ResetWindow()
+    {
+        _baseline = null;
+        _speed = 0;
     }
 }
 

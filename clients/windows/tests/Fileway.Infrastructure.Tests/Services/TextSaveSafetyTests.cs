@@ -72,6 +72,69 @@ public sealed class TextSaveSafetyTests
             CoreReadHost.Endpoint(put));
     }
 
+    [Fact]
+    public async Task LeadingInvisibleCharacterCannotChangeBomlessUtf8DuringSave()
+    {
+        byte[] bytes = "before"u8.ToArray();
+        await using var raw = new HttpFixture(_ => new FixtureResponse(200, bytes));
+        await using var host = TextHost(raw, () => bytes, written => bytes = written);
+        await using var services = new FilewayClientServices(host);
+        ITextContentService service = services;
+        var resource = await ConnectAsync(services);
+        var before = await service.OpenAsync(resource, Token);
+        var expected = Assert.IsType<TextEditExpectation>(before.Edit);
+        Assert.Equal("UTF-8", expected.EncodingName);
+        var failure = await Assert.ThrowsAsync<FilewayException>(() => service.SaveAsync(resource, expected, "\uFEFFedited", Token));
+        Assert.Equal(ErrorCode.InvalidRequest, failure.Error.Code);
+        Assert.Contains("未保存", failure.Error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(host.Calls, call => call.Safety == HostCallSafety.Mutation);
+        Assert.Equal("before"u8.ToArray(), bytes);
+        var unchanged = await service.OpenAsync(resource, Token);
+        Assert.Equal(before.Text, unchanged.Text);
+        Assert.Equal(expected, unchanged.Edit);
+
+        var saved = await service.SaveAsync(resource, expected, "edited", Token);
+        Assert.Equal("edited"u8.ToArray(), bytes);
+        Assert.Equal(bytes.LongLength, saved.SavedSize);
+        Assert.Equal("UTF-8", saved.NextExpectation?.EncodingName);
+        Assert.Single(host.Calls, call => call.Safety == HostCallSafety.Mutation);
+    }
+
+    [Theory]
+    [InlineData(true, "EFBBBFEFBBBF6F6E65", "EFBBBFEFBBBF74776F")]
+    [InlineData(false, "6F6E65EFBBBF", "74776FEFBBBF")]
+    public async Task UnambiguousInvisibleTextSurvivesTwoConditionalWrites(bool bom, string firstHex, string secondHex)
+    {
+        byte[] bytes = Convert.FromHexString(bom ? "EFBBBF6265666F7265" : "6265666F7265");
+        string originalEncoding = bom ? "UTF-8 BOM" : "UTF-8";
+        string firstText = bom ? "\uFEFFone" : "one\uFEFF";
+        string secondText = bom ? "\uFEFFtwo" : "two\uFEFF";
+        int revision = 1;
+        string Version() => $"2026-10-11T11:00:00.{revision:D9}Z";
+        await using var raw = new HttpFixture(_ => new FixtureResponse(200, bytes));
+        await using var host = TextHost(raw, () => bytes, written => { bytes = written; revision++; }, Version);
+        await using var services = new FilewayClientServices(host);
+        ITextContentService service = services;
+        var resource = await ConnectAsync(services);
+        var initial = await service.OpenAsync(resource, Token);
+        var expected = Assert.IsType<TextEditExpectation>(initial.Edit);
+        var first = await service.SaveAsync(resource, expected, firstText, Token);
+        Assert.Equal(Convert.FromHexString(firstHex), bytes);
+        Assert.Equal(bytes.LongLength, first.SavedSize);
+        var next = Assert.IsType<TextEditExpectation>(first.NextExpectation);
+        Assert.NotEqual(expected.ModifiedRaw, next.ModifiedRaw);
+        Assert.Equal(originalEncoding, next.EncodingName);
+
+        var second = await service.SaveAsync(resource, next, secondText, Token);
+        Assert.Equal(Convert.FromHexString(secondHex), bytes);
+        Assert.Equal(bytes.LongLength, second.SavedSize);
+        Assert.Equal(originalEncoding, second.NextExpectation?.EncodingName);
+        var opened = await service.OpenAsync(resource, Token);
+        Assert.Equal(secondText, opened.Text);
+        Assert.Equal(originalEncoding, opened.EncodingName);
+        Assert.Equal(2, host.Calls.Count(call => call.Safety == HostCallSafety.Mutation));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

@@ -18,7 +18,7 @@ public sealed partial class CinemaWindow
     {
         if (home.Libraries.Count == 0)
         {
-            ShowMessage("没有可访问的绿联媒体库", "请检查当前影视来源的配置与授权。", () => _ = RenderAsync());
+            ShowHomeEmptyState(home, token);
             return;
         }
         // Keep the order in the source response. Each section completes and retries independently.
@@ -38,13 +38,12 @@ public sealed partial class CinemaWindow
                 if (!showingHero && !RowHidden("hero") && items.Items.Any(c => c.Backdrop != null))
                 {
                     showingHero = true;
-                    foreach (var entry in slots) Sections.Children.Remove(entry.slot);
+                    // Already-visible shelves keep their membership (and their ScrollViewer).
                     ShowFeatured(items.Items.Where(c => c.Backdrop != null).Take(5).ToArray(), token);
-                    foreach (var entry in slots) Sections.Children.Add(entry.slot);
                 }
                 slot.Content = items.Items.Count == 0
                     ? Label(library.Name + " · 暂无作品", muted: true)
-                    : RailSection(library.Name, items.Items, false, () => Go(new(Library: library)), token);
+                    : RailSection(library.Name, items.Items, false, () => Go(new(Library: library)), token, homeRail: true);
             }
             catch (Exception error)
             {
@@ -101,7 +100,13 @@ public sealed partial class CinemaWindow
             var tabs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             void Tab(SearchKind mode, string name)
             {
-                var option = Command(name, () => Go(route with { Kind = mode, Offset = 0 }), primary: mode == route.Kind);
+                bool selected = mode == route.Kind;
+                var option = Command(name, () =>
+                {
+                    if (selected || _closed || token.IsCancellationRequested || !ReferenceEquals(route, _page)) return;
+                    Go(route with { Kind = mode, Offset = 0 });
+                }, primary: selected);
+                if (selected) AutomationProperties.SetItemStatus(option, "当前搜索类型");
                 tabs.Children.Add(option);
             }
             Tab(SearchKind.Works, "作品");
@@ -163,7 +168,7 @@ public sealed partial class CinemaWindow
     private bool _filterOpen;
     private async Task EditFiltersAsync(ICinemaDiscoveryService discovery, Destination route, Button opener, CancellationToken token)
     {
-        if (_filterOpen || token.IsCancellationRequested) return;
+        if (_filterOpen || token.IsCancellationRequested || !CanVisit(route)) return;
         _filterOpen = true;
         bool applied = false;
         var returnFocus = opener.FocusState == FocusState.Pointer ? FocusState.Pointer : FocusState.Keyboard;
@@ -183,8 +188,8 @@ public sealed partial class CinemaWindow
                 string? cursor = null;
                 do
                 {
-                    var page = await discovery.GetFacetsAsync(WithoutFacets(original), cursor, token);
-                    token.ThrowIfCancellationRequested();
+                    var page = await ReadCatalogFacetsAsync(discovery, route, original, cursor, token);
+                    if (token.IsCancellationRequested || !ReferenceEquals(route, _page) || !CanVisit(route)) return;
                     genres.AddRange(page.Genres);
                     countries.AddRange(page.Countries);
                     cursor = page.NextCursor;
@@ -337,13 +342,27 @@ public sealed partial class CinemaWindow
             GoCatalogFilter(route with { Filter = query, FacetLabels = labels, Offset = 0 },
                 opener, keyboardApply, token);
         }
-        catch (Exception error) { if (!token.IsCancellationRequested) Warn(Explain(error)); }
+        catch (Exception error)
+        {
+            HandleCatalogFacetsFailure(route, error, token);
+        }
         finally
         {
             _filterOpen = false;
             if (!applied && !token.IsCancellationRequested && !_closed && opener.IsLoaded)
                 opener.Focus(returnFocus);
         }
+    }
+
+    private Task<CinemaFacets> ReadCatalogFacetsAsync(ICinemaDiscoveryService discovery, Destination route,
+        CinemaQuery filter, string? cursor, CancellationToken token) => ReadCatalogPageAsync(route,
+            () => discovery.GetFacetsAsync(WithoutFacets(filter), cursor, token), token);
+
+    private void HandleCatalogFacetsFailure(Destination route, Exception error, CancellationToken token)
+    {
+        if (token.IsCancellationRequested || !ReferenceEquals(route, _page)) return;
+        if (route.RequiresSearch && !CanVisit(route)) ShowSearchRecovery();
+        else Warn(Explain(error));
     }
 
     private void GoCatalogFilter(Destination next, Button origin, bool keyboard, CancellationToken token)
@@ -372,47 +391,125 @@ public sealed partial class CinemaWindow
             _service.SearchAsync(_scope, route.Query!, cursor, token);
     }
 
-    private async Task AppendSubjectsAsync(Destination route, string? cursor, CancellationToken token)
+    private async Task AppendSubjectsAsync(Destination route, CancellationToken token)
     {
-        if (_service is not ICinemaDiscoveryService discovery || route.Query == null) return;
-        string? next;
-        var list = new StackPanel { Spacing = 8 };
-        if (route.Kind == SearchKind.People)
+        if (_service is not ICinemaDiscoveryService discovery || route.Query == null || !CanVisit(route)) return;
+        var scope = _scope;
+        var more = new Button { Content = "加载更多" };
+        AutomationProperties.SetName(more, "加载更多");
+        AutomationProperties.SetAutomationId(more, "CinemaSubjectLoadMore");
+        StackPanel? emptyState = null;
+        bool hasResults = false, loading = false;
+        string? currentCursor = null;
+
+        bool OwnsPage(string? requestedCursor) =>
+            !_closed && !token.IsCancellationRequested && ReferenceEquals(route, _page) && scope == _scope &&
+            (requestedCursor == null || Sections.Children.IndexOf(more) >= 0);
+
+        bool MayShowPage(string? requestedCursor)
         {
-            var people = await discovery.SearchPeopleAsync(_scope, route.Query, route.Library?.Id, cursor, token);
             token.ThrowIfCancellationRequested();
-            foreach (var person in people.Items)
-            {
-                var label = person.Name + (person.Roles.Count > 0 ? "  ·  " + string.Join(" / ", person.Roles.Take(3)) : "");
-                list.Children.Add(Command(label, () => Go(new(Person: person))));
-            }
-            next = people.NextCursor;
+            if (!OwnsPage(requestedCursor)) return false;
+            if (CanVisit(route)) return true;
+            if (route.RequiresSearch) ShowSearchRecovery();
+            return false;
         }
-        else
+
+        void PlaceAboveFooter(UIElement element)
         {
-            var groups = await discovery.SearchCollectionsAsync(_scope, route.Query, route.Library?.Id, cursor, token);
-            token.ThrowIfCancellationRequested();
-            foreach (var group in groups.Items)
-            {
-                var item = Command(group.Name, () => Go(new(Collection: group)), "film-strip");
-                list.Children.Add(item);
-                if (group.Preview.Count != 0) list.Children.Add(RailSection("作品预览", group.Preview, false, () => Go(new(Collection: group)), token));
-            }
-            next = groups.NextCursor;
+            int index = Sections.Children.IndexOf(more);
+            if (index >= 0) Sections.Children.Insert(index, element);
+            else Sections.Children.Add(element);
         }
-        if (list.Children.Count == 0 && cursor == null) ShowMessage("未找到匹配项", "请尝试其他名称。");
-        Sections.Children.Add(list);
-        if (next != null)
+
+        more.Click += (_, _) =>
         {
-            var more = new Button { Content = "加载更多" };
-            more.Click += async (_, _) =>
+            if (currentCursor is { } next) _ = LoadPageAsync(next);
+        };
+        await LoadPageAsync(null);
+
+        async Task LoadPageAsync(string? requestedCursor)
+        {
+            if (loading || !OwnsPage(requestedCursor) || !CanVisit(route)) return;
+            loading = true;
+            if (requestedCursor != null)
             {
-                if (!more.IsEnabled || token.IsCancellationRequested) return;
-                more.IsEnabled = false;
-                try { await AppendSubjectsAsync(route, next, token); if (!token.IsCancellationRequested) Sections.Children.Remove(more); }
-                catch (Exception e) { if (!token.IsCancellationRequested) { Warn(Explain(e)); more.IsEnabled = true; } }
-            };
-            Sections.Children.Add(more);
+                // Keep the button enabled so loading and retry do not clear keyboard focus.
+                more.Content = "正在加载…";
+                AutomationProperties.SetItemStatus(more, "正在加载");
+            }
+            try
+            {
+                string? next;
+                var list = new StackPanel { Spacing = 8 };
+                if (route.Kind == SearchKind.People)
+                {
+                    var people = await ReadCatalogPageAsync(route,
+                        () => discovery.SearchPeopleAsync(scope, route.Query, route.Library?.Id, requestedCursor, token), token);
+                    if (!MayShowPage(requestedCursor)) return;
+                    foreach (var person in people.Items)
+                    {
+                        var label = person.Name + (person.Roles.Count > 0 ? "  ·  " + string.Join(" / ", person.Roles.Take(3)) : "");
+                        list.Children.Add(Command(label, () => Go(new(Person: person))));
+                    }
+                    next = people.NextCursor;
+                }
+                else
+                {
+                    var groups = await ReadCatalogPageAsync(route,
+                        () => discovery.SearchCollectionsAsync(scope, route.Query, route.Library?.Id, requestedCursor, token), token);
+                    if (!MayShowPage(requestedCursor)) return;
+                    foreach (var group in groups.Items)
+                    {
+                        var item = Command(group.Name, () => Go(new(Collection: group)), "film-strip");
+                        list.Children.Add(item);
+                        if (group.Preview.Count != 0) list.Children.Add(RailSection("作品预览", group.Preview, false, () => Go(new(Collection: group)), token));
+                    }
+                    next = groups.NextCursor;
+                }
+                hasResults |= list.Children.Count != 0;
+                if (hasResults)
+                {
+                    if (emptyState != null) emptyState.Visibility = Visibility.Collapsed;
+                    if (list.Children.Count != 0) PlaceAboveFooter(list);
+                }
+                else
+                {
+                    // A visibility-filtered or budget-limited page can be empty but still
+                    // return a cursor. Reuse one notice until results arrive or search ends.
+                    if (emptyState == null)
+                    {
+                        emptyState = new StackPanel { Spacing = 10, Margin = new Thickness(0, 24, 0, 0) };
+                        PlaceAboveFooter(emptyState);
+                    }
+                    emptyState.Children.Clear();
+                    var heading = Label(next != null ? "暂未加载到匹配项" : "未找到匹配项", 19, true, lines: 2);
+                    AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level2);
+                    emptyState.Children.Add(heading);
+                    emptyState.Children.Add(Label(next != null ? "可继续加载下一页。" : "请尝试其他名称，或切换搜索类型。",
+                        muted: true, lines: 4));
+                }
+                currentCursor = next;
+                if (currentCursor == null && requestedCursor != null)
+                    Sections.Children.Remove(more);
+                else if (currentCursor != null && requestedCursor == null)
+                    Sections.Children.Add(more);
+            }
+            catch (Exception error) when (requestedCursor != null)
+            {
+                if (!OwnsPage(requestedCursor)) return;
+                if (route.RequiresSearch && !CanVisit(route)) ShowSearchRecovery();
+                else Warn(Explain(error));
+            }
+            finally
+            {
+                loading = false;
+                if (requestedCursor != null && OwnsPage(requestedCursor))
+                {
+                    more.Content = "加载更多";
+                    AutomationProperties.SetItemStatus(more, "");
+                }
+            }
         }
     }
 

@@ -93,18 +93,41 @@ public sealed partial class CinemaWindow
                     : "没有获得原画下载授权的片源。");
                 return;
             }
-            var list = new ListView
-            {
-                SelectionMode = season == null ? ListViewSelectionMode.Single : ListViewSelectionMode.Multiple,
-                MaxHeight = 324, MinWidth = 340, MaxWidth = 510,
-            };
+            // Single titles share playback's selected row; season downloads keep
+            // the platform's multi-selection checkboxes and their native template.
+            var list = season == null
+                ? (ListView)((DataTemplate)Root.Resources["CinemaDetailSourceList"]).LoadContent()
+                : new ListView { SelectionMode = ListViewSelectionMode.Multiple };
+            list.MaxHeight = 324;
+            list.MinWidth = 340;
+            list.MaxWidth = 510;
+            List<FontIcon>? marks = season == null ? [] : null;
             foreach (var option in available)
             {
                 var fields = new StackPanel { Spacing = 4, Padding = new Thickness(4, 6, 4, 6) };
                 fields.Children.Add(Label(option.DisplayName, strong: true, lines: 2));
-                fields.Children.Add(Label(string.Join("  ·  ", new[] { option.EditionName, option.Resolution,
-                    option.Size is long bytes ? DownloadPresentationPolicy.FormatBytes(bytes) : null }.Where(x => !string.IsNullOrEmpty(x))), 12, muted: true));
-                list.Items.Add(new ListViewItem { Content = fields, Tag = option });
+                var facts = string.Join("  ·  ", new[] { option.EditionName, option.Resolution,
+                    option.Size is long bytes ? DownloadPresentationPolicy.FormatBytes(bytes) : null }.Where(x => !string.IsNullOrEmpty(x)));
+                fields.Children.Add(Label(facts, 12, muted: true));
+                var item = new ListViewItem { Content = fields, Tag = option };
+                if (marks != null)
+                {
+                    item.Style = (Style)Root.Resources["CinemaDetailSourceItemStyle"];
+                    fields.Padding = new Thickness(6);
+                    var face = new Grid { ColumnSpacing = 16 };
+                    face.ColumnDefinitions.Add(new ColumnDefinition());
+                    face.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
+                    face.Children.Add(fields);
+                    var mark = new FontIcon { Glyph = "\uE73E", FontSize = 12, Opacity = 0,
+                        VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+                    Grid.SetColumn(mark, 1);
+                    AutomationProperties.SetAccessibilityView(mark, AccessibilityView.Raw);
+                    face.Children.Add(mark);
+                    item.Content = face;
+                    AutomationProperties.SetName(item, facts.Length == 0 ? option.DisplayName : option.DisplayName + " · " + facts);
+                    marks.Add(mark);
+                }
+                list.Items.Add(item);
             }
             var note = Label("", 13, muted: true, lines: 3);
             var panel = new StackPanel { Spacing = 10 };
@@ -122,6 +145,9 @@ public sealed partial class CinemaWindow
             CinemaVersion[] Selected() => list.SelectedItems.Cast<ListViewItem>().Select(x => (CinemaVersion)x.Tag).ToArray();
             void Update()
             {
+                if (marks != null)
+                    for (int i = 0; i < marks.Count; i++)
+                        marks[i].Opacity = i == list.SelectedIndex ? 1 : 0;
                 var chosen = Selected();
                 dialog.IsPrimaryButtonEnabled = chosen.Length != 0;
                 var bytes = chosen.Sum(x => (decimal)(x.Size ?? 0));
@@ -203,14 +229,13 @@ public sealed partial class CinemaWindow
                 await service.DownloadOriginalAsync(version, paths[i], progress, download.Token);
                 completed++;
                 if (_closed) return;
-                var file = new FileInfo(paths[i]);
-                var copy = new OfflineCopy(work, title, season, paths[i], file.Length, file.LastWriteTimeUtc.Ticks);
-                if (!UiPreferences.TryRecordOfflineCopy(_preferencesKey, copy, out var recorded))
+                if (!OfflineCopy.TryReadPublishedFile(work, title, season, paths[i], out var copy) ||
+                    !UiPreferences.TryRecordOfflineCopy(_preferencesKey, copy, out var recorded))
                 {
                     // The file was published. Never describe it as missing, silently claim an
                     // indexed copy, or use a later download to replay this failed update.
                     _transferStatus = $"已保存 {completed} / {versions.Length} 项 · 下载记录未保存";
-                    _transferDetail = "请从所选目录打开已保存的原画。为避免记录遗漏，未继续下载后续文件。";
+                    _transferDetail = "原画已保存，但未能记录本机副本。请核对所选目录。为避免记录遗漏，未继续下载后续文件。";
                     return;
                 }
                 _copies.Clear();

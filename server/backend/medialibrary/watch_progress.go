@@ -65,6 +65,19 @@ func validateWatchAccess(ctx context.Context, tx *sql.Tx, access *PlaybackAccess
 // BeginWatchProgress transfers write ownership of an edition to the new
 // session. It preserves the checkpoint only if the native timeline matches.
 func (store *Store) BeginWatchProgress(ctx context.Context, access *PlaybackAccess, stamp, session string, fromStart bool, continueRevision string) (WatchProgress, error) {
+	return store.beginWatchProgress(ctx, access, stamp, session, fromStart, continueRevision, nil)
+}
+
+// BeginSeriesWatchProgress transfers the same write ownership as ordinary
+// playback only if the exact observed single-episode structure is still live.
+func (store *Store) BeginSeriesWatchProgress(ctx context.Context, access *PlaybackAccess, stamp, session string, fromStart bool, continueRevision string, order SeriesPlaybackOrder) (WatchProgress, error) {
+	if access == nil || !order.ValidForEpisode(access.ItemID) || continueRevision == "" {
+		return WatchProgress{}, ErrInvalid
+	}
+	return store.beginWatchProgress(ctx, access, stamp, session, fromStart, continueRevision, &order)
+}
+
+func (store *Store) beginWatchProgress(ctx context.Context, access *PlaybackAccess, stamp, session string, fromStart bool, continueRevision string, order *SeriesPlaybackOrder) (WatchProgress, error) {
 	progress := WatchProgress{}
 	if access == nil || access.IdentityKind != "native" || stamp == "" || session == "" {
 		return progress, ErrInvalid
@@ -80,6 +93,11 @@ func (store *Store) BeginWatchProgress(ctx context.Context, access *PlaybackAcce
 		}
 		if continueRevision != "" && (err != nil || !record.canContinue(access, stamp, state, continueRevision)) {
 			return ErrRevisionConflict
+		}
+		if order != nil {
+			if err := verifySeriesPlaybackOrder(ctx, tx, access, *order); err != nil {
+				return err
+			}
 		}
 		switch {
 		case err == nil && !fromStart && !record.hidden && record.sameTimeline(access, stamp, state.WatchResetRevision):

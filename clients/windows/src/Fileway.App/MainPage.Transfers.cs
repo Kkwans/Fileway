@@ -17,6 +17,7 @@ public sealed partial class MainPage
     private readonly Dictionary<Guid, UploadBatchRows> _transferUploadBatches = [];
     private UploadContext? _transferUploadContext;
     private DownloadContext? _transferDownloadContext;
+    private DownloadPageMerge? _downloadPageMerge;
     private readonly HashSet<TransferTaskRef> _removedDownloadTasks = [];
 
     private sealed class UploadBatchRows(UploadBatchInfo batch)
@@ -104,6 +105,7 @@ public sealed partial class MainPage
     }
     private void ClearTransferDownloadPresentation()
     {
+        _downloadPageMerge = null;
         _transferDownloadContext = null; _transferDownloads.Reset(); _transferDownloadRows.Clear(); _transferDownloadRowIndex.Clear(); RenderTransferCenter();
     }
 
@@ -119,6 +121,7 @@ public sealed partial class MainPage
         }
         if (_transferDownloadContext != download)
         {
+            _downloadPageMerge = null;
             _transferDownloadContext = download; _transferDownloads.Reset(); _transferDownloadRows.Clear(); _transferDownloadRowIndex.Clear();
         }
         TransfersPanel.SetAvailability(upload is not null, download is not null);
@@ -142,8 +145,14 @@ public sealed partial class MainPage
     {
         if (!IsCurrentDownloadContext(item.Context)) return;
         UpdateTransferCenterContext(); _transferDownloads.Upsert(item);
+        var task = item.Snapshot.Task;
+        var winner = _transferDownloads.GetItem(task);
+        if (!ReferenceEquals(winner, item)) _downloadItems[task] = winner;
+        if (_transferDownloads.IsLoading && _downloadPageMerge is { } merge && merge.LoadToken == _transferDownloads.Generation &&
+            ReferenceEquals(winner, item))
+            merge.Observe(item);
         if (TransfersPanel.Visibility == Visibility.Visible && TransfersPanel.Direction == TransferDirection.Download)
-        { ApplyTransferDownloadRow(item); RenderTransferCenter(synchronizeRows: false); }
+        { ApplyTransferDownloadRow(winner); RenderTransferCenter(synchronizeRows: false); }
     }
 
     private async Task LoadTransferPageAsync()
@@ -172,19 +181,22 @@ public sealed partial class MainPage
         {
             if (_downloads is not { } service || ActiveDownloadContext is not { } context
                 || !_transferDownloads.TryBeginLoad(out var token, out var cursor)) return;
+            var merge = new DownloadPageMerge(context, token);
+            _downloadPageMerge = merge;
             RenderTransferCenter(synchronizeRows: false);
             try
             {
                 var page = await service.ListAsync(context, cursor, 30, _lifetime.Token);
-                if (!IsCurrentDownloadContext(context) || !ReferenceEquals(service, _downloads)) return;
-                var items = page.Items.Where(item => item.Context == context && item.Snapshot.Task.Account == context.Account && !_removedDownloadTasks.Contains(item.Snapshot.Task)).ToArray();
-                if (!_transferDownloads.CompleteLoad(token, items, page.NextCursor)) return;
-                foreach (var item in items)
-                    _downloadItems[item.Snapshot.Task] = _downloadItems.TryGetValue(item.Snapshot.Task, out var current)
-                        ? DownloadPresentationPolicy.Prefer(current, item) : item;
+                if (!IsCurrentDownloadContext(context) || !ReferenceEquals(service, _downloads) ||
+                    !ReferenceEquals(_downloadPageMerge, merge)) return;
+                var staged = merge.Stage(page.Items, _downloadItems, _removedDownloadTasks);
+                if (!_transferDownloads.CompleteLoad(token, staged.Values, page.NextCursor)) return;
+                foreach (var task in staged.Keys)
+                    _downloadItems[task] = _transferDownloads.GetItem(task);
             }
             catch (OperationCanceledException) { _transferDownloads.FailLoad(token, "记录读取已停止，可以重试。"); }
             catch (Exception error) { if (IsCurrentDownloadContext(context)) _transferDownloads.FailLoad(token, TransferErrorPresentation.Describe(DescribeError(error), TransferErrorSurface.History)); }
+            finally { if (ReferenceEquals(_downloadPageMerge, merge)) _downloadPageMerge = null; }
         }
         if (!_disposed) { RenderTransferCenter(); UpdateDownloadContext(); }
     }

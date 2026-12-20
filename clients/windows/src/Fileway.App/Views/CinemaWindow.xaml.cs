@@ -30,9 +30,11 @@ public sealed partial class CinemaWindow : Window, IDisposable
     private readonly Stack<Destination> _next = [];
     private readonly DispatcherTimer _carousel = new() { Interval = TimeSpan.FromSeconds(10) };
     private readonly SemaphoreSlim _images = new(5);
+    private readonly Microsoft.UI.Dispatching.DispatcherQueue _cinemaDispatcher;
     private readonly UISettings _ui = new();
     private readonly AccessibilitySettings _access = new();
     private readonly List<Action<double>> _measure = [];
+    private Button? _homeNavigationButton;
     private readonly string _preferencesKey;
     private CinemaPreferences _preferences;
     private int? _previewPosterWidth;
@@ -40,13 +42,21 @@ public sealed partial class CinemaWindow : Window, IDisposable
     private bool? _changedSource;
     private WindowBounds? _bounds;
     private CinemaScope _scope;
+    private CinemaScope? _searchAuthorizedScope;
+    private bool SearchIsAuthorized => !_closed && CinemaSearchCopy.CanSearch(_scope, _searchAuthorizedScope);
     private CancellationTokenSource? _current;
     private Destination _page = new();
     private bool _ready, _closed, _starting, _hovered;
+    private bool _rotationWindowActive;
     private sealed record Destination(CinemaCard? Card = null, CinemaLibrary? Library = null, string? Query = null,
         string? Row = null, string? Season = null, double Offset = 0,
         CinemaQuery? Filter = null, CinemaPerson? Person = null, CinemaCollectionRef? Collection = null,
-        SearchKind Kind = SearchKind.Works, CatalogFacetLabels? FacetLabels = null);
+        SearchKind Kind = SearchKind.Works, CatalogFacetLabels? FacetLabels = null)
+    {
+        internal bool RequiresSearch => Card is null && Row is null && Person is null && Collection is null &&
+            (Kind != SearchKind.Works ? Query is not null : Filter is { } filter ? filter.Text is not null :
+                Library is null && Query is not null);
+    }
 
     internal CinemaWindow(ConnectionSession session, ICinemaService service, IPlaybackService player)
     {
@@ -62,6 +72,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
         }
         _scope = new(session.Account, session.Id, session.Permissions.Admin && _preferences.Green ? CinemaSource.UGreen : CinemaSource.Fileway);
         InitializeComponent();
+        _cinemaDispatcher = DispatcherQueue;
         Title = "栖卷影视";
         Root.Children.Remove(CaptionContent);
         Chrome.SetBrowserMenu(CaptionContent, [HistoryBar, SearchRegion, DisplaySettings]);
@@ -84,11 +95,18 @@ public sealed partial class CinemaWindow : Window, IDisposable
         Sources.SelectedIndex = _scope.Source == CinemaSource.UGreen ? 1 : 0;
         Sources.IsEnabled = Sources.Items.Count > 1;
         var searchKey = new KeyboardAccelerator { Key = VirtualKey.K, Modifiers = VirtualKeyModifiers.Control };
-        searchKey.Invoked += (_, args) => { Search.Focus(FocusState.Keyboard); args.Handled = true; };
+        searchKey.Invoked += (_, args) =>
+        {
+            if (!SearchIsAuthorized) return;
+            Search.Focus(FocusState.Keyboard);
+            args.Handled = true;
+        };
         Root.KeyboardAccelerators.Add(searchKey);
         _chrome.ExitRequested += (_, _) => RequestClose();
         AppWindow.Closing += HandleClosing;
         AppWindow.Changed += OnWindowChanged;
+        Activated += OnCinemaActivated;
+        _ui.TextScaleFactorChanged += OnCinemaTextScaleChanged;
         UiPreferences.CinemaNumbersChanged += OnCinemaNumbersChanged;
         Closed += (_, _) => Dispose();
         Root.Loaded += (_, _) =>
@@ -141,6 +159,9 @@ public sealed partial class CinemaWindow : Window, IDisposable
         finally { _closePrompt = false; }
     }
 
+    private void OnCinemaActivated(object sender, WindowActivatedEventArgs args) =>
+        _rotationWindowActive = args.WindowActivationState != WindowActivationState.Deactivated;
+
     private void OnWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
         if (_closed || sender.Presenter is not OverlappedPresenter presenter) return;
@@ -173,8 +194,11 @@ public sealed partial class CinemaWindow : Window, IDisposable
         _unlistedManagementReceipts.Clear();
         _retireDetailSeason?.Invoke();
         _retireDetailSeason = _refreshDetailEpisodeMode = null;
+        _playbackNotice = null;
         FloatingNotice.Detach(Notice);
         AppWindow.Changed -= OnWindowChanged;
+        Activated -= OnCinemaActivated;
+        _ui.TextScaleFactorChanged -= OnCinemaTextScaleChanged;
         AppWindow.Closing -= HandleClosing;
         UiPreferences.CinemaNumbersChanged -= OnCinemaNumbersChanged;
         StopCarousel();
@@ -197,7 +221,20 @@ public sealed partial class CinemaWindow : Window, IDisposable
         BrandColumn.Width = new GridLength(Rail.Width.Value);
         SearchRegion.Width = Math.Clamp(Math.Min(width * .37, width - Rail.Width.Value - 408), 166, 560);
         UpdateSearchHint();
-        foreach (var measure in _measure) measure(ContentWidth);
+        MeasureCinemaContent();
+    }
+
+    private void OnCinemaTextScaleChanged(UISettings sender, object args) =>
+        _cinemaDispatcher.TryEnqueue(() =>
+        {
+            if (_closed || !_ready) return;
+            MeasureCinemaContent();
+        });
+
+    private void MeasureCinemaContent()
+    {
+        var width = ContentWidth;
+        foreach (var measure in _measure) measure(width);
     }
 
     private void SearchTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args) => UpdateSearchHint();
@@ -205,7 +242,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
     private void UpdateSearchHint()
     {
         if (SearchKey is null || SearchRegion is null || Search is null) return;
-        SearchKey.Visibility = SearchRegion.Width >= 288 && Search.Text.Length == 0
+        SearchKey.Visibility = SearchIsAuthorized && SearchRegion.Width >= 288 && Search.Text.Length == 0
             ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -220,8 +257,15 @@ public sealed partial class CinemaWindow : Window, IDisposable
         if (!_ready || _closed) return;
         _preferences = _preferences with { Green = _session.Permissions.Admin && Sources.SelectedIndex == 1 };
         if (_session.Permissions.Admin) _changedSource = _preferences.Green;
-        _scope = new(_session.Account, _session.Id, _preferences.Green ? CinemaSource.UGreen : CinemaSource.Fileway);
+        var nextScope = new CinemaScope(_session.Account, _session.Id, _preferences.Green ? CinemaSource.UGreen : CinemaSource.Fileway);
+        if (_scope != nextScope)
+        {
+            _scope = nextScope;
+            SetSearchAuthorization(false);
+        }
+        _homeNavigationButton = null;
         _back.Clear(); _next.Clear(); Navigation.Children.Clear(); Utilities.Children.Clear();
+        UpdateSearchLabel(CinemaSearchCopy.Default);
         Search.Text = "";
         _page = new();
         _ = RenderAsync();
@@ -229,18 +273,37 @@ public sealed partial class CinemaWindow : Window, IDisposable
 
     private void Go(Destination page, Button? catalogFocusAnchor = null)
     {
-        if (_closed) return;
-        _back.Push(_page with { Offset = Scroll.VerticalOffset });
+        if (_closed || !CanVisit(page)) return;
+        RememberVisit(_back);
         _next.Clear();
         _page = page;
         _ = RenderAsync(catalogFocusAnchor);
     }
+    private bool CanVisit(Destination page) => !page.RequiresSearch || SearchIsAuthorized;
+
+    private void RememberVisit(Stack<Destination> history)
+    {
+        if (CanVisit(_page)) history.Push(_page with { Offset = Scroll.VerticalOffset });
+    }
+
+    private void UpdateHistoryCommands()
+    {
+        Back.IsEnabled = _back.Any(CanVisit);
+        Forward.IsEnabled = _next.Any(CanVisit);
+    }
+
     private void Traverse(Stack<Destination> source, Stack<Destination> destination)
     {
-        if (!source.TryPop(out var target)) return;
-        destination.Push(_page with { Offset = Scroll.VerticalOffset });
-        _page = target;
-        _ = RenderAsync();
+        if (_closed) return;
+        while (source.TryPop(out var target))
+        {
+            if (!CanVisit(target)) continue;
+            RememberVisit(destination);
+            _page = target;
+            _ = RenderAsync();
+            return;
+        }
+        UpdateHistoryCommands();
     }
     private void Back_Click(object sender, RoutedEventArgs args) => Traverse(_back, _next);
     private void Forward_Click(object sender, RoutedEventArgs args) => Traverse(_next, _back);
@@ -251,10 +314,11 @@ public sealed partial class CinemaWindow : Window, IDisposable
     }
     private void SubmitSearch(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
     {
-        if (!string.IsNullOrWhiteSpace(args.QueryText)) Go(new(Query: args.QueryText.Trim()));
+        if (SearchIsAuthorized && !string.IsNullOrWhiteSpace(args.QueryText)) Go(new(Query: args.QueryText.Trim()));
     }
     private void SearchClick(object sender, RoutedEventArgs args)
     {
+        if (!SearchIsAuthorized) return;
         if (string.IsNullOrWhiteSpace(Search.Text)) Search.Focus(FocusState.Keyboard);
         else Go(new(Query: Search.Text.Trim()));
     }
@@ -274,11 +338,11 @@ public sealed partial class CinemaWindow : Window, IDisposable
         _measure.Clear();
         Sections.Children.Clear();
         Scene.Opacity = 1;
+        _playbackNotice = null;
         Notice.IsOpen = false;
         Busy.Visibility = Visibility.Visible;
         Busy.IsActive = true;
-        Back.IsEnabled = _back.Count > 0;
-        Forward.IsEnabled = _next.Count > 0;
+        UpdateHistoryCommands();
         Search.Text = page.Query ?? "";
         foreach (var item in Navigation.Children.Concat(Utilities.Children).OfType<Button>())
             SelectNavigation(item, page);
@@ -288,6 +352,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
             if (page.Row == LibraryManagementRow) await ShowLibraryManagementAsync(token);
             else if (page.Row == DownloadsRow && CanDownload) ShowDownloads();
             else if (page.Card is not null) await DetailAsync(page.Card, token);
+            else if (page.RequiresSearch && !CanVisit(page)) ShowSearchRecovery();
             else if (page.Library != null || page.Query != null || page.Row != null || page.Filter != null || page.Person != null || page.Collection != null)
             {
                 await ShowCatalogAsync(page, catalogFocusAnchor, token);
@@ -306,7 +371,8 @@ public sealed partial class CinemaWindow : Window, IDisposable
             _measure.Clear();
             ApplyBackdrop(null);
             Sections.Children.Clear();
-            ShowMessage("暂时无法读取影视内容", Explain(error), () => _ = RenderAsync());
+            if (page.RequiresSearch && !CanVisit(page)) ShowSearchRecovery();
+            else ShowMessage("暂时无法读取影视内容", Explain(error), () => _ = RenderAsync());
         }
         finally
         {
@@ -318,18 +384,54 @@ public sealed partial class CinemaWindow : Window, IDisposable
         }
     }
 
+    private void ShowSearchRecovery()
+    {
+        var page = _page;
+        var requested = _scope;
+        void Recover()
+        {
+            if (_closed || !ReferenceEquals(page, _page) || _scope != requested || SearchIsAuthorized) return;
+            // Replacement, not a new visit: keep the non-search Back/Forward entries.
+            _page = new();
+            _ = RenderAsync();
+        }
+
+        _measure.Clear();
+        Sections.Children.Clear();
+        ShowMessage("暂时无法搜索", "请返回首页核对当前影视来源的搜索权限。", Recover, "返回首页核对");
+    }
+
+    private async Task<T> ReadCatalogPageAsync<T>(Destination route, Func<Task<T>> read, CancellationToken token)
+    {
+        var requested = _scope;
+        try
+        {
+            return await read();
+        }
+        catch (FilewayException error) when (route.RequiresSearch && CinemaSearchCopy.WithdrawsSearch(error))
+        {
+            if (ReferenceEquals(route, _page) && CinemaSearchCopy.StateIsCurrent(requested, _scope, _closed, token.IsCancellationRequested))
+            {
+                SetSearchAuthorization(false);
+                UpdateSearchLabel(CinemaSearchCopy.Default);
+            }
+            throw;
+        }
+    }
+
     private static string Explain(Exception e) => e is FilewayException known ? known.Error.Message : "请检查连接后重试。";
-    private void ShowMessage(string title, string body, Action? retry = null)
+    private void ShowMessage(string title, string body, Action? retry = null, string retryLabel = "重新加载")
     {
         var panel = new StackPanel { Spacing = 12, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 108, 0, 0) };
         panel.Children.Add(Label(title, 22, true));
         panel.Children.Add(Label(body, 14, muted: true, lines: 4));
-        if (retry != null) panel.Children.Add(Command("重新加载", retry));
+        if (retry != null) panel.Children.Add(Command(retryLabel, retry));
         Sections.Children.Add(panel);
     }
 
     private void Warn(string message)
     {
+        _playbackNotice = null;
         Notice.Severity = InfoBarSeverity.Warning;
         Notice.Title = message;
         FloatingNotice.Show(Notice);
@@ -365,12 +467,42 @@ public sealed partial class CinemaWindow : Window, IDisposable
         return button;
     }
 
+    private void SetSearchAuthorization(bool allowed)
+    {
+        _searchAuthorizedScope = allowed ? _scope : null;
+        Search.IsEnabled = CinemaSearchSubmit.IsEnabled = SearchIsAuthorized;
+        if (!SearchIsAuthorized)
+        {
+            // Drop only routes that would replay a search. Restoring top order
+            // preserves scroll anchors and the user's neighboring non-search visits.
+            CinemaSearchCopy.RemoveVisits(_back, static visit => visit.RequiresSearch);
+            CinemaSearchCopy.RemoveVisits(_next, static visit => visit.RequiresSearch);
+        }
+        UpdateHistoryCommands();
+        UpdateSearchHint();
+    }
+
+    private void UpdateSearchLabel(string label)
+    {
+        if (Search.PlaceholderText != label) Search.PlaceholderText = label;
+        if (AutomationProperties.GetName(Search) != label) AutomationProperties.SetName(Search, label);
+    }
+
     private void ShowNavigation(CinemaHome home)
     {
         _managementHome = home;
-        Navigation.Children.Clear();
+        // Keep the mounted Home button through a same-source response. Replacing
+        // it would discard a keyboard focus even though its destination is unchanged.
+        bool keepHome = _homeNavigationButton is { } mountedHome && Navigation.Children.Count > 0 &&
+            ReferenceEquals(Navigation.Children[0], mountedHome);
+        if (keepHome)
+        {
+            for (int i = Navigation.Children.Count - 1; i > 0; i--)
+                Navigation.Children.RemoveAt(i);
+        }
+        else Navigation.Children.Clear();
         Utilities.Children.Clear();
-        void Add(string name, Destination? page, string icon, bool utility = false)
+        Button Add(string name, Destination? page, string icon, bool utility = false)
         {
             var button = Command(name, () =>
             {
@@ -400,23 +532,25 @@ public sealed partial class CinemaWindow : Window, IDisposable
             button.Content = line;
             SelectNavigation(button, _page);
             (utility ? Utilities : Navigation).Children.Add(button);
+            return button;
         }
-        Add("首页", new(), "home");
+        if (_homeNavigationButton is { } homeButton && keepHome) SelectNavigation(homeButton, _page);
+        else _homeNavigationButton = Add("首页", new(), "home");
         if (home.Rows.Any(x => x.Id == "continue"))
             Add("继续观看", new(Row: "continue"), "clock");
-        Search.PlaceholderText = "搜索影视作品";
+        CinemaDiscoveryCapabilities? searchCapabilities = null;
         if (_service is ICinemaDiscoveryService discovery)
         {
             var capabilities = discovery.GetDiscoveryCapabilities(home.Scope);
+            searchCapabilities = capabilities;
             if (capabilities.Favorites) Add("我的收藏", new(Filter: new CinemaQuery(home.Scope, FavoritesOnly: true)), "heart");
             if (capabilities.StructureKind)
             {
                 Add("电影", new(Filter: new CinemaQuery(home.Scope, StructureKind: "movie")), "film-strip");
                 Add("电视剧", new(Filter: new CinemaQuery(home.Scope, StructureKind: "series")), "list-video");
             }
-            if (capabilities.People)
-                Search.PlaceholderText = capabilities.Collections ? "搜索作品、人物或合集" : "搜索作品或人物";
         }
+        UpdateSearchLabel(CinemaSearchCopy.Label(_scope, home, searchCapabilities));
         if (CanDownload) Add("下载管理", new(Row: DownloadsRow), "download-simple", utility: true);
         if (CanManageLibraries) Add("媒体库管理", new(Row: LibraryManagementRow), "gear", utility: true);
         if (home.Libraries.Count > 0)
@@ -466,9 +600,28 @@ public sealed partial class CinemaWindow : Window, IDisposable
 
     private async Task HomeAsync(CancellationToken token)
     {
-        var home = await _service.GetHomeAsync(_scope, token);
-        token.ThrowIfCancellationRequested();
-        Search.IsEnabled = CinemaSearchSubmit.IsEnabled = home.CanSearch;
+        // Until this Home response is confirmed, don't advertise its previous discovery modes.
+        UpdateSearchLabel(CinemaSearchCopy.Default);
+        var requested = _scope;
+        CinemaHome home;
+        try
+        {
+            home = await _service.GetHomeAsync(requested, token);
+        }
+        catch (FilewayException error) when (CinemaSearchCopy.WithdrawsSearch(error))
+        {
+            // A delayed failure from an old scope cannot revoke the current authorization.
+            if (CinemaSearchCopy.StateIsCurrent(requested, _scope, _closed, token.IsCancellationRequested))
+                SetSearchAuthorization(false);
+            throw;
+        }
+        if (!CinemaSearchCopy.StateIsCurrent(requested, _scope, _closed, token.IsCancellationRequested)) return;
+        if (home.Scope != requested)
+        {
+            SetSearchAuthorization(false);
+            throw new FilewayException(new(ErrorCode.SourceChanged, "媒体来源已变化。"));
+        }
+        SetSearchAuthorization(home.CanSearch);
         ShowNavigation(home);
         if (_scope.Source == CinemaSource.UGreen)
         {
@@ -491,9 +644,55 @@ public sealed partial class CinemaWindow : Window, IDisposable
             if (data.Items.Count == 0) continue;
             var library = _scope.Source == CinemaSource.UGreen ? home.Libraries.FirstOrDefault(l => l.Id == row.Id) : null;
             Sections.Children.Add(RailSection(library?.Name ?? RowName(row.Id), data.Items, row.Id == "continue",
-                () => Go(library == null ? new(Row: row.Id) : new(Library: library)), token));
+                () => Go(library == null ? new(Row: row.Id) : new(Library: library)), token, homeRail: true));
         }
-        if (Sections.Children.Count == 0) ShowMessage("还没有可浏览的影视", home.Libraries.Count == 0
-            ? "当前来源暂无可见媒体库。请检查授权或先在服务端添加媒体库。" : "选择左侧媒体库，或在扫描完成后刷新。", () => _ = RenderAsync());
+        if (Sections.Children.Count == 0) ShowHomeEmptyState(home, token);
+    }
+
+    private void ShowHomeEmptyState(CinemaHome home, CancellationToken token)
+    {
+        bool IsCurrent() => CinemaSearchCopy.StateIsCurrent(home.Scope, _scope, _closed, token.IsCancellationRequested);
+
+        void Refresh()
+        {
+            if (IsCurrent()) _ = RenderAsync();
+        }
+
+        void OpenManagement()
+        {
+            if (IsCurrent() && CanManageLibraries) Go(new(Row: LibraryManagementRow));
+        }
+
+        if (!IsCurrent()) return;
+        if (home.Scope.Source == CinemaSource.UGreen)
+        {
+            if (home.State == "restricted")
+                ShowMessage("没有可访问的绿联媒体库", "请在绿联云核对当前影视来源账号的媒体库授权。");
+            else if (home.State == "no_libraries")
+                ShowMessage("绿联影视来源暂无媒体库", "在绿联云添加媒体库后，再回到这里刷新。", Refresh);
+            else
+                ShowMessage("没有可访问的绿联媒体库", "请检查当前影视来源的配置与授权。", Refresh);
+            return;
+        }
+
+        if (home.State == "restricted")
+        {
+            ShowMessage("暂无可浏览的作品", "当前账号没有足够的媒体库访问权限。");
+            return;
+        }
+
+        if (home.Libraries.Count == 0)
+        {
+            if (home.State == "no_libraries" && CanManageLibraries)
+                ShowMessage("还没有媒体库", "添加媒体库并关联影视目录后，扫描到的作品会显示在这里。", OpenManagement, "打开媒体库管理");
+            else
+                ShowMessage("没有可访问的媒体库", "请核对来源与账号授权，或请管理员添加媒体库。");
+            return;
+        }
+
+        if (home.State == "scanning")
+            ShowMessage("正在扫描影视目录", "扫描到的作品会显示在这里。稍后可刷新查看。", Refresh);
+        else
+            ShowMessage("还没有可浏览的影视", "可选择左侧媒体库查看，或刷新首页。", Refresh);
     }
 }

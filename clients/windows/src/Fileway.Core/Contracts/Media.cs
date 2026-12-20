@@ -9,8 +9,8 @@ public sealed record RemotePlaybackInput(RemoteResourceRef Resource) : PlaybackI
     public override string ToString() => "RemotePlaybackInput (source redacted)";
 }
 
-/// <summary>References an already-active download; no partial filename or implicit download start.</summary>
-public sealed record DownloadPlaybackInput(DownloadContext Context, TransferTaskRef Task) : PlaybackInput
+/// <summary>References the exact generation shown at activation, without any local filename or download start.</summary>
+public sealed record DownloadPlaybackInput(DownloadContext Context, TransferTaskRef Task, long Generation) : PlaybackInput
 {
     public override string ToString() => "DownloadPlaybackInput (task redacted)";
 }

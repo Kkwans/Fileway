@@ -20,6 +20,8 @@ public sealed partial class MainPage
     private WeakReference<Control>? _sidebarReturnFocus;
     private PathNavigationRequest? _pathNavigation;
     private long _navigationRevision;
+    private ScrollContentPresenter? _fileListViewport;
+    private bool _fileListViewportListening;
 
     private void SetConnectionView(bool visible) => ShowPane(visible ? MainPane.Connection : MainPane.Browser);
 
@@ -86,15 +88,67 @@ public sealed partial class MainPage
     private void Shell_SizeChanged(object sender, SizeChangedEventArgs args)
     {
         if (Sidebar is null) return;
-        var overlay = args.NewSize.Width < 960;
-        if (_sidebarOverlay != overlay)
-        {
-            _sidebarOverlay = overlay;
-            _sidebarOpen = false;
-            _sidebarReturnFocus = null;
-        }
         BrowserSearchSurface.MaxWidth = Math.Max(0, args.NewSize.Width - 32);
-        UpdateSidebarLayout();
+        UpdateSidebarLayout(args.NewSize.Width);
+    }
+
+    private void FileListViewport_Loaded(object sender, RoutedEventArgs args)
+    {
+        if (_disposed) return;
+        FileList.ApplyTemplate();
+        _fileListViewportListening = true;
+        UpdateBrowserDetailsLayout();
+    }
+
+    private void FileListViewport_Unloaded(object sender, RoutedEventArgs args) => DetachFileListViewport();
+
+    private void DetachFileListViewport()
+    {
+        if (_fileListViewport is not null) _fileListViewport.SizeChanged -= FileListViewport_SizeChanged;
+        _fileListViewport = null;
+        _fileListViewportListening = false;
+    }
+
+    private static ScrollContentPresenter? FindFileListViewport(DependencyObject root)
+    {
+        if (root is ScrollContentPresenter presenter) return presenter;
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+            if (FindFileListViewport(VisualTreeHelper.GetChild(root, i)) is { } found) return found;
+        return null;
+    }
+
+    private void FileListViewport_SizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        if (ReferenceEquals(sender, _fileListViewport) && args.PreviousSize.Width != args.NewSize.Width)
+            UpdateBrowserDetailsLayout();
+    }
+
+    private void UpdateBrowserDetailsLayout()
+    {
+        if (_disposed || FileList is null || ListHeader is null || FilesArea is null) return;
+        if (FileList.Visibility != Visibility.Visible)
+        {
+            ListHeader.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        // Use the actual list viewport rather than the window width: preview,
+        // rail and the realized scrollbar can each claim part of the space.
+        // If the first resize arrives before the presenter, give the name
+        // priority until the measured viewport paints the matching header.
+        if (_fileListViewportListening && _fileListViewport is null && FindFileListViewport(FileList) is { } presenter)
+        {
+            _fileListViewport = presenter;
+            presenter.SizeChanged += FileListViewport_SizeChanged;
+        }
+        var width = _fileListViewport?.ActualWidth ?? 0;
+        var layout = (BrowserDetailsLayout)Resources["BrowserDetailsColumns"];
+        layout.Update(width, _browserTextSettings.TextScaleFactor);
+        var gutter = width > 0 ? Math.Max(0, FileList.ActualWidth - width) : 0;
+        var margin = new Thickness(0, 8, gutter, 3);
+        if (!ListHeader.Margin.Equals(margin)) ListHeader.Margin = margin;
+        ListHeader.Visibility = _rows.Count > 0 && !LoadingRing.IsActive && layout.DetailVisibility == Visibility.Visible
+            ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private (Button Button, TextBlock Label, string Key)[] SidebarCommands() =>
@@ -125,9 +179,29 @@ public sealed partial class MainPage
         UpdateSidebarLayout();
     }
 
-    private void UpdateSidebarLayout()
+    private const double SidebarDockMinWidth = 960;
+
+    private double SidebarWidthFor(double width, bool compact) => compact ? 72 :
+        Math.Clamp(_sidebarWidth, 192, Math.Min(320, Math.Max(192, width - 480)));
+
+    private static bool ShouldOverlaySidebar(double shellWidth, bool wasOverlay, bool preservePreview,
+        bool modal, double projectedContentWidth)
     {
-        if (SidebarColumn is null || Sidebar is null || CinemaLaunchGlyph is null) return;
+        if (shellWidth <= 0) return wasOverlay;
+        if (shellWidth < SidebarDockMinWidth) return true;
+        // A docked sidebar is not displaced by turning on preview. Only defer
+        // a new docking transition that would take away a visible preview.
+        // Dismiss an existing modal through its normal focus-return path.
+        return wasOverlay && (modal || preservePreview && projectedContentWidth < WorkspacePreviewMinWidth);
+    }
+
+    private double ProjectedDockedContentWidth(double shellWidth) =>
+        shellWidth - Workspace.Padding.Left - Workspace.Padding.Right - SidebarWidthFor(shellWidth, _sidebarCollapsed);
+
+    private void UpdateSidebarLayout(double? shellWidth = null)
+    {
+        if (SidebarColumn is null || Sidebar is null || CinemaLaunchGlyph is null ||
+            Shell is null || Workspace is null || WorkspacePreviewPanel is null) return;
         if (_currentPane is MainPane.Settings or MainPane.StartupFailure || ConnectionPanel is { Visibility: Visibility.Visible })
         {
             ResetSidebarOverlayMode();
@@ -137,8 +211,20 @@ public sealed partial class MainPage
             SidebarDismiss.Visibility = Visibility.Collapsed;
             return;
         }
+        var widthAvailable = shellWidth ?? Shell.ActualWidth;
+        var projectedContentWidth = ProjectedDockedContentWidth(widthAvailable);
+        var preservePreview = _currentPane == MainPane.Browser && _workspacePreviewRequested &&
+            WorkspacePreviewPanel.Visibility == Visibility.Visible;
+        var overlay = ShouldOverlaySidebar(widthAvailable, _sidebarOverlay, preservePreview,
+            IsSidebarModal, projectedContentWidth);
+        if (overlay != _sidebarOverlay)
+        {
+            _sidebarOverlay = overlay;
+            _sidebarOpen = false;
+            _sidebarReturnFocus = null;
+        }
         var rail = !_sidebarOverlay && _sidebarCollapsed;
-        var width = rail ? 72 : Math.Clamp(_sidebarWidth, 192, Math.Min(320, Math.Max(192, ActualWidth - 480)));
+        var width = SidebarWidthFor(widthAvailable, rail);
         SidebarColumn.Width = new GridLength(_sidebarOverlay ? 0 : width);
         Sidebar.Width = _sidebarOverlay ? width : double.NaN;
         Sidebar.HorizontalAlignment = _sidebarOverlay ? HorizontalAlignment.Left : HorizontalAlignment.Stretch;
@@ -286,7 +372,10 @@ public sealed partial class MainPage
     }
     private void PathLocationHost_SizeChanged(object sender, SizeChangedEventArgs args)
     {
-        if (PathBreadcrumb is not null) PathBreadcrumb.MaxWidth = Math.Max(1, args.NewSize.Width - 46);
+        if (PathBreadcrumb is null || EditPathButton is null) return;
+        var insets = PathLocationHost.Padding.Left + PathLocationHost.Padding.Right +
+            PathLocationHost.BorderThickness.Left + PathLocationHost.BorderThickness.Right;
+        PathBreadcrumb.MaxWidth = Math.Max(1, args.NewSize.Width - insets - EditPathButton.Width - EditPathButton.Margin.Left);
     }
 
     private void EditPath_Click(object sender, RoutedEventArgs args) => BeginPathEdit();
@@ -464,5 +553,43 @@ public sealed partial class MainPage
         }
 
         public override string ToString() => Label;
+    }
+}
+
+// Page-local and non-static. Bindings are owned by the header and the
+// virtualized detail rows; neither list mode nor item identity is replaced.
+public sealed class BrowserDetailsLayout : INotifyPropertyChanged
+{
+    private int _mode;
+    private double _textScale = 1;
+
+    private static double KindColumnWidth(double scale) => 12 + 86 * scale;
+    private static double SizeColumnWidth(double scale) => 12 + 78 * scale;
+    private static double ModifiedColumnWidth(double scale) => 12 + 130 * scale;
+
+    public GridLength KindWidth => new(_mode == 2 ? KindColumnWidth(_textScale) : 0);
+    public GridLength SizeWidth => new(_mode != 0 ? SizeColumnWidth(_textScale) : 0);
+    public GridLength ModifiedWidth => new(_mode != 0 ? ModifiedColumnWidth(_textScale) : 0);
+    public Visibility KindVisibility => _mode == 2 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility DetailVisibility => _mode != 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility InlineKindVisibility => _mode == 1 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility SummaryVisibility => _mode == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    internal void Update(double viewportWidth, double textScale)
+    {
+        // 16 DIP insets, 44 DIP icon column and a 12 DIP gap in each metadata
+        // column. Give the name 152 DIP + 42 DIP per added scale unit of text.
+        var scale = Math.Max(1, textScale);
+        var nameFloor = 152 + 42 * (scale - 1);
+        var withDetails = 32 + 44 + nameFloor + SizeColumnWidth(scale) + ModifiedColumnWidth(scale);
+        var mode = viewportWidth >= withDetails + KindColumnWidth(scale) ? 2
+            : viewportWidth >= withDetails ? 1
+            : 0;
+        if (_mode == mode && _textScale == scale) return;
+        _mode = mode;
+        _textScale = scale;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(string.Empty));
     }
 }

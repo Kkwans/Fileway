@@ -118,11 +118,20 @@ public sealed partial class MainPage
 
             var result = await completion.Task.WaitAsync(_lifetime.Token);
             if (!CanOpen() || DownloadPresentationPolicy.EffectiveStatus(result) != DownloadStatus.Completed) return;
-            var verified = await control.VerifyLocalOpenAsync(context, task, _lifetime.Token);
+            bool verified;
+            try { verified = await control.VerifyLocalOpenAsync(context, task, _lifetime.Token); }
+            catch (FilewayException error) when (error.Error.Code == ErrorCode.OutcomeUnknown)
+            {
+                // Publication is already confirmed. This result describes only the later local open check.
+                verified = false;
+            }
             if (!CanOpen()) return;
             if (!verified)
             {
-                SetNotice("本机副本校验未通过", "未交给外部应用，请在传输中心核对文件。", InfoBarSeverity.Warning);
+                if (_downloadItems.TryGetValue(task, out var latest) && latest.Context == context &&
+                    latest.Snapshot.Generation == result.Snapshot.Generation &&
+                    DownloadPresentationPolicy.EffectiveStatus(latest) == DownloadStatus.Completed)
+                    SetNotice("无法确认本机副本", "下载已完成，但未交给外部应用。可在传输中心核对保存位置。", InfoBarSeverity.Warning);
                 return;
             }
             if (applicationPath is not null && !IsAvailableApplication(applicationPath))

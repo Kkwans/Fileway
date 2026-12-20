@@ -83,6 +83,7 @@ public sealed partial class RecentAccessControl : UserControl, IDisposable
         }
         RecentLoadingRing.IsActive = _controller.IsLoading || _controller.IsOpening;
         RecentLoadingRing.Visibility = RecentLoadingRing.IsActive ? Visibility.Visible : Visibility.Collapsed;
+        RecentRefreshGlyph.Visibility = RecentLoadingRing.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
         RecentRefreshButton.IsEnabled = !RecentLoadingRing.IsActive;
         RecentSearch.IsEnabled = !_controller.IsOpening;
         var viewError = _controller.ViewError;

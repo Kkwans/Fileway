@@ -100,6 +100,7 @@ public sealed partial class TransferCenterControl : UserControl, IDisposable
         var count = _sections.Sum(section => section.Count);
         HistoryLoadingRing.IsActive = loading;
         HistoryLoadingRing.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;
+        HistoryRefreshGlyph.Visibility = HistoryLoadingRing.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
         RefreshButton.IsEnabled = !loading;
         MoreButton.IsEnabled = !loading;
         MoreButton.Visibility = hasLoaded && (canLoadMore || loading) ? Visibility.Visible : Visibility.Collapsed;
@@ -302,7 +303,8 @@ public sealed class TransferCenterRow : INotifyPropertyChanged
     public Visibility DetailsButtonVisibility => Band == TransferBand.Attention ? Visibility.Collapsed : Visibility.Visible;
     public Visibility FolderVisibility => _download is not null && Band == TransferBand.Completed ? Visibility.Visible : Visibility.Collapsed;
     public Visibility RemoveVisibility => CanRemove ? Visibility.Visible : Visibility.Collapsed;
-    internal double Speed => _lastObservation != 0 && TimeProvider.System.GetElapsedTime(_lastObservation).TotalSeconds < 3 ? _rate : 0;
+    internal double Speed => _downloadRate is { } downloadRate ? downloadRate.Current.Speed : UploadSpeed;
+    private double UploadSpeed => _lastObservation != 0 && TimeProvider.System.GetElapsedTime(_lastObservation).TotalSeconds < 3 ? _rate : 0;
 
     private void SetBand(TransferBand value)
     {
@@ -342,6 +344,7 @@ public sealed class TransferCenterRow : INotifyPropertyChanged
     public string PauseLabel { get; private set; } = "暂停下载";
     public Visibility ActionsVisibility { get; }
     private DownloadItem? _download;
+    private DownloadTransferRate? _downloadRate;
     private long _generation;
     private long _lastBytes, _lastObservation;
     private TimeSpan _lastElapsed;
@@ -434,7 +437,7 @@ public sealed class TransferCenterRow : INotifyPropertyChanged
     }
     internal void Update(DownloadItem item)
     {
-        var previous = _download; _download = item;
+        _download = item;
         var status = DownloadPresentationPolicy.EffectiveStatus(item);
         SetBand(DownloadPresentationPolicy.Tone(item) == DownloadPresentationTone.Warning ? TransferBand.Attention :
             status == DownloadStatus.Completed ? TransferBand.Completed : status == DownloadStatus.Paused ? TransferBand.Paused :
@@ -445,9 +448,7 @@ public sealed class TransferCenterRow : INotifyPropertyChanged
             DownloadStatus.Conflict => "查看冲突", DownloadStatus.OutcomeUnknown => "查看核实方式", _ => "查看详情",
         };
         var p = DownloadPresentationPolicy.Progress(item);
-        if (previous?.Snapshot.Generation != item.Snapshot.Generation) { _lastBytes = 0; _lastElapsed = default; _rate = 0; }
-        if (status == DownloadStatus.Downloading && item.Progress is { } progress) Sample(progress.ReceivedBytes, progress.Elapsed);
-        else _rate = 0;
+        (_downloadRate ??= new()).Observe(item);
         var showReceived = status == DownloadStatus.Downloading;
         var showConfirmed = !showReceived && DownloadPresentationPolicy.HasRetainedProgress(item);
         ProgressVisibility = showReceived || showConfirmed ? Visibility.Visible : Visibility.Collapsed;
@@ -476,24 +477,24 @@ public sealed class TransferCenterRow : INotifyPropertyChanged
 
     internal void RefreshClock()
     {
-        var speed = Speed;
         if (_download is not { } item)
         {
-            if (speed == 0 && Metrics.Length != 0) SetMetrics("");
+            if (UploadSpeed == 0 && Metrics.Length != 0) SetMetrics("");
             return;
         }
         var status = DownloadPresentationPolicy.EffectiveStatus(item);
         var end = status == DownloadStatus.Completed ? item.Snapshot.UpdatedAt ?? DateTimeOffset.UtcNow : DateTimeOffset.UtcNow;
         var elapsed = item.Snapshot.CreatedAt is { } start ? end - start : item.Progress?.Elapsed ?? TimeSpan.Zero;
         var elapsedText = Duration(elapsed);
-        var remaining = Math.Max(0, (item.Snapshot.TotalBytes ?? 0) - (item.Progress?.ReceivedBytes ?? item.Snapshot.ConfirmedOffset ?? 0));
+        var (speed, remaining) = _downloadRate?.Current ?? default;
+        var rate = speed >= 1 ? $"{DownloadPresentationPolicy.FormatBytes((long)speed)}/s" : null;
         var metrics = status switch
         {
-            DownloadStatus.Downloading when speed > 0 && item.Snapshot.TotalBytes is > 0 =>
-                $"{DownloadPresentationPolicy.FormatBytes((long)speed)}/s  ·  剩余 " +
-                $"{Duration(TimeSpan.FromSeconds(Math.Min(remaining / speed, TimeSpan.MaxValue.TotalSeconds / 2)))}  ·  已用 {elapsedText}",
-            DownloadStatus.Downloading when speed > 0 => $"{DownloadPresentationPolicy.FormatBytes((long)speed)}/s  ·  已用 {elapsedText}",
-            DownloadStatus.Downloading => "已用 " + elapsedText,
+            DownloadStatus.Downloading when rate is not null && remaining is > 0 =>
+                $"{rate}  ·  剩余 " +
+                $"{Duration(TimeSpan.FromSeconds(Math.Min(remaining.Value / speed, TimeSpan.MaxValue.TotalSeconds / 2)))}  ·  已用 {elapsedText}",
+            DownloadStatus.Downloading when rate is not null => $"{rate}  ·  已用 {elapsedText}",
+            DownloadStatus.Downloading => "速度 —  ·  已用 " + elapsedText,
             DownloadStatus.Completed when item.Snapshot.UpdatedAt is not null && item.Snapshot.CreatedAt is not null => "总耗时 " + elapsedText,
             _ => string.Empty,
         };

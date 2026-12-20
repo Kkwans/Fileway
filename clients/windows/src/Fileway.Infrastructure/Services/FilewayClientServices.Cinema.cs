@@ -17,7 +17,9 @@ public sealed partial class FilewayClientServices : ICinemaService
     private sealed record CinemaContinuation(CinemaScope Scope, string Route, string Value, long? Revision);
     private abstract record CinemaBinding;
     private sealed record LocalBinding(string Edition, string Binding, string File, long Revision, long Epoch,
-        bool Weak, string? Checkpoint) : CinemaBinding;
+        bool Weak, string? Checkpoint, SeriesOrderBinding? SeriesOrder = null) : CinemaBinding;
+    private sealed record SeriesOrderBinding(string seriesId, string seasonId, string episodeId, string orderId,
+        long orderRevision, long seriesStructureRevision, int seasonNumber, int episodeNumber);
     private sealed record GreenBinding(long FileId, long Revision, string Version, bool ProgressWrite) : CinemaBinding;
 
     private SessionState CinemaState(CinemaScope scope)

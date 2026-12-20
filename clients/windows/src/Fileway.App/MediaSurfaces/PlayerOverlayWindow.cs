@@ -302,14 +302,14 @@ internal sealed class PlayerOverlayWindow : Window, IDisposable
         else _lastDragDelta = null;
     }
 
-    private void FinishResizePress()
+    private void FinishResizePress(bool persistSize = true)
     {
         if (_resizeTimer is { } timer) timer.Stop();
         _resizePointerId = null;
         _resizeHit = 0;
         if (!_resizeEntered) return;
         _resizeEntered = false;
-        _ = NativePlayerOverlay.PostMessageW(_owner, 0x0232, 0, 0); // WM_EXITSIZEMOVE: persists the size.
+        if (persistSize) _ = NativePlayerOverlay.PostMessageW(_owner, 0x0232, 0, 0); // WM_EXITSIZEMOVE: persists the size.
     }
 
     private bool TryWindowPointer(PointerRoutedEventArgs args, out NativeVideoWindow.NativePoint screen, out int hit)
@@ -687,6 +687,20 @@ internal sealed class PlayerOverlayWindow : Window, IDisposable
     {
         if (_disposed) return;
         FinishResizePress();
+        SynchronizeFullscreenPresentation(fullscreen);
+    }
+
+    // Recovery stops a stale drag without posting WM_EXITSIZEMOVE, which could
+    // persist a failed window geometry. Real user resize completion is unchanged.
+    internal void ReconcileFullscreenPresentation(bool fullscreen)
+    {
+        if (_disposed) return;
+        FinishResizePress(persistSize: false);
+        SynchronizeFullscreenPresentation(fullscreen);
+    }
+
+    private void SynchronizeFullscreenPresentation(bool fullscreen)
+    {
         // Only the video owner has a fullscreen presenter. The HUD follows its
         // actual physical bounds; a second fullscreen presenter competes with it.
         _windowBounds = null;
@@ -902,7 +916,12 @@ internal sealed class PlayerOverlayWindow : Window, IDisposable
         if (_disposed || args.Handled) return;
         for (DependencyObject? source = args.OriginalSource as DependencyObject; source is not null; source = VisualTreeHelper.GetParent(source))
             if (source is TextBox or PasswordBox or NumberBox or MenuFlyoutPresenter) return;
-        if (args.Key == VirtualKey.F11) { args.Handled = true; ToggleFullscreenRequested?.Invoke(this, EventArgs.Empty); }
+        if (args.Key == VirtualKey.F11)
+        {
+            args.Handled = true;
+            if (args.KeyStatus.WasKeyDown) return;
+            ToggleFullscreenRequested?.Invoke(this, EventArgs.Empty);
+        }
         else if (args.Key == VirtualKey.F10) { args.Handled = true; ShowControls(); }
         else if (args.Key == VirtualKey.Escape) { args.Handled = true; ExitFullscreenRequested?.Invoke(this, EventArgs.Empty); }
     }

@@ -4,6 +4,8 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Media;
 using Windows.UI;
 using Windows.UI.Text;
@@ -16,7 +18,7 @@ public sealed partial class CinemaWindow
 
     private sealed record HeroExtras(string? Overview, CinemaHeroResume? Resume);
     private sealed record HeroContent(StackPanel Panel, TextBlock Title, string OriginalTitle, TextBlock Overview,
-        Action<CinemaHeroResume> OfferResume);
+        Action<CinemaHeroResume> OfferResume, Panel Actions);
 
     private static readonly SolidColorBrush HeroTitleBrush = new(Color.FromArgb(255, 248, 244, 235));
     private static readonly SolidColorBrush HeroSecondaryBrush = new(Color.FromArgb(255, 197, 209, 223));
@@ -96,7 +98,12 @@ public sealed partial class CinemaWindow
         if (!_access.HighContrast) overview.Foreground = HeroSynopsisBrush;
         overview.Visibility = Visibility.Collapsed;
         panel.Children.Add(overview);
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 17, 0, 0) };
+        // The primary reads first. If all actions no longer fit, the secondary
+        // buttons flow onto a following line within the same live control tree.
+        var actions = new DetailActionFlow { KeepLeadingActionSeparateWhenNeeded = true,
+            HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 0) };
+        SetHeroActionGap(actions, overview);
+        overview.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => SetHeroActionGap(actions, overview));
         CinemaHeroResume? verified = null;
         bool playable = card.ContinueVersion != null || card.CanPlay;
         string caption = card.ContinueVersion != null ? "继续播放" : card.CanPlay ? "播放" :
@@ -109,6 +116,12 @@ public sealed partial class CinemaWindow
             else if (playable) _ = PlayCardAsync(card, token);
             else Go(new(Card: card));
         }, primary: true);
+        primary.Style = (Style)Root.Resources["CinemaHeroPrimaryButtonStyle"];
+        // Command supplies an application accent locally. This one button uses
+        // its own complete surface/foreground pair in every theme and state.
+        primary.ClearValue(Control.BackgroundProperty);
+        primary.ClearValue(Control.ForegroundProperty);
+        AutomationProperties.SetAutomationId(primary, "CinemaHeroPrimary");
         primary.Height = double.NaN;
         primary.MinHeight = 42;
         primary.MinWidth = 142;
@@ -116,10 +129,23 @@ public sealed partial class CinemaWindow
         primary.CornerRadius = new CornerRadius(10);
         var labelPanel = (StackPanel)primary.Content;
         labelPanel.Spacing = 10;
-        labelPanel.Children.Insert(0, playable
-            ? new FontIcon { Glyph = "\uF5B0", FontSize = 17, VerticalAlignment = VerticalAlignment.Center }
-            : new LucideIcon { IconName = card.Ref.Kind == "series" ? "list-video" : "info",
-                Width = 18, Height = 18, VerticalAlignment = VerticalAlignment.Center });
+        Binding HeroForeground() => new() { Source = primary, Path = new PropertyPath(nameof(Control.Foreground)) };
+        FrameworkElement PrimaryIcon(bool plays)
+        {
+            if (plays)
+            {
+                var icon = new FontIcon { Glyph = "\uF5B0", FontSize = 17, VerticalAlignment = VerticalAlignment.Center };
+                icon.SetBinding(IconElement.ForegroundProperty, HeroForeground());
+                return icon;
+            }
+            var route = new LucideIcon { IconName = card.Ref.Kind == "series" ? "list-video" : "info",
+                Width = 18, Height = 18, VerticalAlignment = VerticalAlignment.Center };
+            route.SetBinding(Control.ForegroundProperty, HeroForeground());
+            return route;
+        }
+        var primaryLabel = (TextBlock)labelPanel.Children[0];
+        primaryLabel.SetBinding(TextBlock.ForegroundProperty, HeroForeground());
+        labelPanel.Children.Insert(0, PrimaryIcon(playable));
         // A late response must never change the meaning of a press or focused action.
         bool over = false;
         CinemaHeroResume? pending = null;
@@ -130,8 +156,8 @@ public sealed partial class CinemaWindow
             verified = pending;
             pending = null;
             var text = verified.EpisodeNumber is > 0 ? $"继续播放 第 {verified.EpisodeNumber} 集" : "继续播放";
-            labelPanel.Children[0] = new FontIcon { Glyph = "\uF5B0", FontSize = 17, VerticalAlignment = VerticalAlignment.Center };
-            ((TextBlock)labelPanel.Children[1]).Text = text;
+            labelPanel.Children[0] = PrimaryIcon(true);
+            primaryLabel.Text = text;
             Hint(primary, text);
         }
         primary.PointerEntered += (_, _) => over = true;
@@ -146,7 +172,14 @@ public sealed partial class CinemaWindow
             actions.Children.Add(view);
         }
         panel.Children.Add(actions);
-        return new(panel, title, card.Title, overview, offer => { pending = offer; ApplyOffer(); });
+        return new(panel, title, card.Title, overview, offer => { pending = offer; ApplyOffer(); }, actions);
+    }
+
+    private static void SetHeroActionGap(Panel actions, TextBlock overview)
+    {
+        // A collapsed synopsis leaves no hole, and a populated one still reads
+        // as a separate introduction. Existing synopsis publication owns focus safety.
+        actions.Margin = new Thickness(0, overview.Visibility == Visibility.Visible ? 16 : 12, 0, 0);
     }
 
     private static void WrapHeroTitle(HeroContent content, double textScale)
@@ -229,12 +262,72 @@ public sealed partial class CinemaWindow
         ToolTipService.SetToolTip(target, target.Text);
     }
 
+    // Only observe the existing action row. Wait until routed input/focus
+    // settles, then use actual WinUI state rather than saving pointer IDs or
+    // guessing whether each native popup completed its Opening/Closed cycle.
+    private Action<string?> DeferSynopsisAcrossActions(Panel actions, TextBlock target, Func<bool> ownsSlide)
+    {
+        var publication = new HeroSynopsisPublication();
+        var buttons = actions.Children.OfType<Button>().ToArray();
+        var registrations = new List<(DependencyObject Owner, DependencyProperty Property, long Token)>();
+        bool stopped = false, scheduled = false;
+        void QueueDrain()
+        {
+            if (stopped || scheduled || !publication.HasPending) return;
+            scheduled = true;
+            if (!actions.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                scheduled = false;
+                bool current = !stopped && ownsSlide();
+                var busy = current && buttons.Any(button => HeroSynopsisPublication.ActionBusy(
+                    button.IsPointerOver, button.IsPressed,
+                    button.FocusState is FocusState.Keyboard or FocusState.Programmatic,
+                    button.Flyout?.IsOpen == true));
+                SetSynopsis(target, publication.Take(current, busy));
+                if (!publication.HasPending) Stop();
+            }))
+            {
+                scheduled = false;
+                Stop();
+            }
+        }
+        void Observe(DependencyObject owner, DependencyProperty property) =>
+            registrations.Add((owner, property, owner.RegisterPropertyChangedCallback(property, (_, _) => QueueDrain())));
+        void Unloaded(object sender, RoutedEventArgs args) => Stop();
+        void Stop()
+        {
+            if (stopped) return;
+            stopped = true;
+            publication.Take(false, false);
+            actions.Unloaded -= Unloaded;
+            foreach (var (owner, property, token) in registrations)
+                owner.UnregisterPropertyChangedCallback(property, token);
+            registrations.Clear();
+        }
+        // Register only after content actually exists. An event missed before
+        // registration cannot matter: the drain reads current control state.
+        return value =>
+        {
+            if (stopped || !ownsSlide() || string.IsNullOrWhiteSpace(value)) return;
+            publication.Offer(value);
+            actions.Unloaded += Unloaded;
+            foreach (var button in buttons)
+            {
+                Observe(button, Button.IsPointerOverProperty);
+                Observe(button, Button.IsPressedProperty);
+                Observe(button, UIElement.FocusStateProperty);
+                if (button.Flyout is { } menu) Observe(menu, FlyoutBase.IsOpenProperty);
+            }
+            QueueDrain();
+        };
+    }
+
     private async Task ShowHeroExtrasAsync(CinemaCard card, HeroContent target,
-        Dictionary<CinemaItemRef, HeroExtras> cache, CancellationToken token)
+        Dictionary<CinemaItemRef, HeroExtras> cache, Func<bool> ownsSlide, CancellationToken token)
     {
         _heroRequest?.Cancel();
         _heroRequest = null;
-        if (card.Ref.Scope != _scope || token.IsCancellationRequested) return;
+        if (!ownsSlide()) return;
         SetSynopsis(target.Overview, card.Overview);
         if (_scope.Source != CinemaSource.Fileway || _service is not ICinemaHeroService reader) return;
         if (cache.TryGetValue(card.Ref, out var prior))
@@ -246,7 +339,8 @@ public sealed partial class CinemaWindow
 
         using var request = CancellationTokenSource.CreateLinkedTokenSource(token);
         _heroRequest = request;
-        bool Current() => !_closed && _heroRequest == request && !token.IsCancellationRequested && card.Ref.Scope == _scope;
+        bool Current() => _heroRequest == request && ownsSlide();
+        var offerSynopsis = DeferSynopsisAcrossActions(target.Actions, target.Overview, ownsSlide);
         string? overview = card.Overview;
         CinemaHeroResume? resume = null;
         try
@@ -260,7 +354,7 @@ public sealed partial class CinemaWindow
                 try { overview = await reader.GetSynopsisAsync(card.Ref, request.Token); }
                 catch (FilewayException) { /* A missing synopsis does not invalidate a checkpoint. */ }
                 if (!Current() || request.IsCancellationRequested) return;
-                SetSynopsis(target.Overview, overview);
+                offerSynopsis(overview);
             }
             if (card.ContinueVersion is null && (card.CanPlay || card.Ref.Kind == "series"))
             {

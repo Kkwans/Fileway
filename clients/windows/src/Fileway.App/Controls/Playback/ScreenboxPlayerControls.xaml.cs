@@ -78,6 +78,7 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
     private readonly ScreenboxVolumeControl _inlineVolumeControl;
     private ScreenboxTrackPicker? _trackPicker;
     private FlyoutBase? _activeFlyout;
+    private readonly PlaybackSettingsHandoff _settingsHandoff = new();
     private Flyout? _subtitleStyleFlyout;
     private double? _pendingRate;
     private double? _pendingVolume;
@@ -163,6 +164,7 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
     internal void SetNativeSettingsHost(Action<FrameworkElement, FrameworkElement, Style?, Action>? show, Action? close)
     {
         if (_disposed) return;
+        _settingsHandoff.Invalidate();
         CloseSettingsFlyout();
         _showNativeSettings = show;
         _closeNativeSettings = close;
@@ -510,6 +512,7 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
         _seeking = _keyboardSeeking = _seekPointerOver = false;
         HideSeekPreview();
         CloseTransportToolTips();
+        _settingsHandoff.Invalidate();
         CloseSettingsFlyout();
         _hideTimer.Stop();
         DismissResumePrompt(notifyActivity: false);
@@ -878,7 +881,7 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
             menu.Items.Add(new MenuFlyoutSeparator());
         }
         var info = new MenuFlyoutItem { Text = "媒体信息…" };
-        info.Click += (_, _) => DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, ShowMediaInformation);
+        info.Click += (_, _) => QueueSettingsHandoff(menu, audioOnly: false, ShowMediaInformation);
         menu.Items.Add(info);
         ShowFlyout(menu, ResolutionButton.Visibility == Visibility.Visible ? ResolutionButton : MoreButton);
     }
@@ -933,37 +936,50 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
             menu.Items.Add(new MenuFlyoutSeparator());
         }
         if ((!audioOnly || adaptiveToolsHidden) && _snapshot.Tracks.Any(track => track.Kind == MediaTrackKind.Audio))
-            Add("音轨", "audio-lines", () => ShowTracks(MoreButton, MediaTrackKind.Audio));
+            Add("音轨", "audio-lines", () => ShowTracks(MoreButton, MediaTrackKind.Audio), opensSettings: true);
         if (!audioOnly)
         {
-            Add("字幕", "captions", () => ShowTracks(MoreButton, MediaTrackKind.Subtitle));
+            Add("字幕", "captions", () => ShowTracks(MoreButton, MediaTrackKind.Subtitle), opensSettings: true);
             if (SupportsEpisodes) Add(_snapshot.CinemaSource is null ? "同目录视频…" : "选集…", "list-video",
                 () => EpisodeRequested?.Invoke(this, EventArgs.Empty));
         }
-        if (!audioOnly) Add("媒体信息…", "info", ShowMediaInformation);
+        if (!audioOnly) Add("媒体信息…", "info", ShowMediaInformation, opensSettings: true);
         Add("小窗模式", "picture-in-picture", () => MiniWindowRequested?.Invoke(this, EventArgs.Empty));
         if (!audioOnly)
         {
-            if (SupportsCompatibilityPlayback) Add("切换画质…", "film-strip", () => Resolution_Click(MoreButton, args));
+            if (SupportsCompatibilityPlayback) Add("切换画质…", "film-strip", () => Resolution_Click(MoreButton, args), opensSettings: true);
             if (SupportsRemoteSubtitles) Add("从服务器加载字幕…", "cloud-download", () => RemoteSubtitleRequested?.Invoke(this, EventArgs.Empty));
-            if (SubtitleStyleButton.Visibility == Visibility.Visible) Add("字幕样式", "type", () => SubtitleStyle_Click(MoreButton, args));
+            if (SubtitleStyleButton.Visibility == Visibility.Visible) Add("字幕样式", "type", () => SubtitleStyle_Click(MoreButton, args), opensSettings: true);
         }
-        if (!audioOnly || adaptiveToolsHidden) Add("播放速度 · " + FormatRate(_snapshot.PlaybackRate), "gauge", () => Speed_Click(MoreButton, args));
-        if (_snapshot.Chapters is { Count: > 0 }) Add("章节", "book-open", () => Chapter_Click(MoreButton, args));
+        if (!audioOnly || adaptiveToolsHidden) Add("播放速度 · " + FormatRate(_snapshot.PlaybackRate), "gauge", () => Speed_Click(MoreButton, args), opensSettings: true);
+        if (_snapshot.Chapters is { Count: > 0 }) Add("章节", "book-open", () => Chapter_Click(MoreButton, args), opensSettings: true);
         menu.Items.Add(new MenuFlyoutSeparator());
-        Add(audioOnly ? "提示时长" : "控件与提示", "type", ShowPresentationSettings);
+        Add(audioOnly ? "提示时长" : "控件与提示", "type", ShowPresentationSettings, opensSettings: true);
         ShowFlyout(menu, MoreButton);
 
-        void Add(string label, string iconName, Action action)
+        void Add(string label, string iconName, Action action, bool opensSettings = false)
         {
             var icon = LucideIcon.Action(iconName);
             icon.Foreground = ThemePalette.Brush("FwTextPrimaryBrush", ElementTheme.Dark);
             var item = new MenuFlyoutItem { Text = label, Icon = icon };
             // Let native MenuFlyout light-dismiss finish before showing its child.
-            item.Click += (_, _) => DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => { if (!_disposed && _audioOnly == audioOnly) action(); });
+            if (opensSettings)
+                item.Click += (_, _) => QueueSettingsHandoff(menu, audioOnly, action);
+            else
+                item.Click += (_, _) => DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => { if (!_disposed && _audioOnly == audioOnly) action(); });
             menu.Items.Add(item);
         }
     }
+
+    private void QueueSettingsHandoff(FlyoutBase menu, bool audioOnly, Action action)
+    {
+        if (_disposed || _audioOnly != audioOnly) return;
+        _settingsHandoff.TryQueue(menu, callback => DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => callback()), () =>
+        {
+            if (!_disposed && _audioOnly == audioOnly) action();
+        });
+    }
+
     private void ShowPresentationSettings()
     {
         var panel = new StackPanel { Width = 288, Margin = new Thickness(20), Spacing = 20 };
@@ -1157,6 +1173,7 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
     private void ShowFlyout(FlyoutBase flyout, FrameworkElement anchor, Action? onClosed = null)
     {
         _responsiveness?.Record(PlaybackDiagnosticEvent.SettingsPresentBegin);
+        _settingsHandoff.Begin(flyout);
         CloseTransportToolTips();
         CloseSettingsFlyout();
         _activeFlyout = flyout;
@@ -1311,7 +1328,13 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
         }
         if (_menuOpen) return;
         if (args.Key == VirtualKey.Space && args.OriginalSource is not Button) { args.Handled = true; await TogglePlayAsync(); }
-        else if (args.Key == VirtualKey.F11) { _responsiveness?.Record(PlaybackDiagnosticEvent.FullscreenInput); args.Handled = true; ToggleFullscreenRequested?.Invoke(this, EventArgs.Empty); }
+        else if (args.Key == VirtualKey.F11)
+        {
+            args.Handled = true;
+            if (args.KeyStatus.WasKeyDown) return;
+            _responsiveness?.Record(PlaybackDiagnosticEvent.FullscreenInput);
+            ToggleFullscreenRequested?.Invoke(this, EventArgs.Empty);
+        }
         else if (args.Key == VirtualKey.Escape && _fullscreen) { args.Handled = true; ToggleFullscreenRequested?.Invoke(this, EventArgs.Empty); }
     }
     private void Controls_SizeChanged(object sender, SizeChangedEventArgs args)
@@ -1412,6 +1435,7 @@ public sealed partial class ScreenboxPlayerControls : UserControl, IDisposable
     {
         if (_disposed) return;
         _disposed = true; _pendingSubtitleSafeArea = null; BottomBar.SizeChanged -= BottomBar_SizeChanged;
+        _settingsHandoff.Invalidate();
         _seekEdits.Reset();
         SeekSlider.RemoveHandler(PointerPressedEvent, new PointerEventHandler(Seek_PointerPressed));
         SeekSlider.RemoveHandler(PointerReleasedEvent, new PointerEventHandler(Seek_PointerReleased));
