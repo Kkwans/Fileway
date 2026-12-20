@@ -139,7 +139,7 @@ public sealed partial class TrashControl : UserControl, IDisposable
                 (readError is not null || !_controller.HasLoadedItems) ? Visibility.Visible : Visibility.Collapsed;
             ReadRetryButton.IsEnabled = RefreshButton.IsEnabled;
             int count = Records.SelectedItems.Count;
-            SelectionSummary.Text = count == 0 ? $"名称 · {_rows.Length} 项" : $"已选 {count} / {_rows.Length} 项";
+            SelectionSummary.Text = count == 0 ? $"{_rows.Length} 个项目" : $"{_rows.Length} 个项目  ·  已选择 {count} 项";
             Search.IsEnabled = Filter.IsEnabled = Records.IsEnabled = !Busy;
             SelectVisible.IsEnabled = !Busy && _rows.Length > 0;
             bool all = count != 0 && count == _rows.Length;
@@ -434,6 +434,29 @@ public sealed partial class TrashControl : UserControl, IDisposable
             else Close_Click(this, new());
         }
     }
+    private void SelectionMark_Loaded(object sender, RoutedEventArgs args)
+    {
+        // The list item owns selection, including keyboard and recycled container updates.
+        if (sender is not CheckBox mark) return;
+        DependencyObject? parent = VisualTreeHelper.GetParent(mark);
+        while (parent is not null and not ListViewItem) parent = VisualTreeHelper.GetParent(parent);
+        if (parent is ListViewItem item)
+            mark.SetBinding(CheckBox.IsCheckedProperty, new Microsoft.UI.Xaml.Data.Binding
+            {
+                Source = item, Path = new PropertyPath(nameof(ListViewItem.IsSelected)),
+                Mode = Microsoft.UI.Xaml.Data.BindingMode.OneWay,
+            });
+    }
+
+    private void Toolbar_SizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        bool stacked = args.NewSize.Width < 760 || args.NewSize.Width - FileActions.ActualWidth < 500;
+        Grid.SetRow(SearchTools, stacked ? 1 : 0);
+        Grid.SetColumn(SearchTools, stacked ? 0 : 1);
+        Grid.SetColumnSpan(SearchTools, stacked ? 2 : 1);
+        Toolbar.RowSpacing = stacked ? 8 : 0;
+    }
+
     private void ResourceColumns_Changed(object sender, SizeChangedEventArgs e) =>
         WorkspaceListLayout.ResourceColumns((Grid)sender, includeSize: true);
     private void Panel_SizeChanged(object sender, SizeChangedEventArgs args)

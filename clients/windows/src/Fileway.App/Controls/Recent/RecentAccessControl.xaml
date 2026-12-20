@@ -4,32 +4,36 @@
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  xmlns:local="using:Fileway.App" xmlns:recent="using:Fileway.App.Controls.Recent" KeyDown="Page_KeyDown">
  <UserControl.Resources>
-  <Style x:Key="RecentRecordStyle" TargetType="ListViewItem" BasedOn="{StaticResource FwListRecordItemStyle}">
+  <Style x:Key="RecentRecordStyle" TargetType="ListViewItem" BasedOn="{StaticResource FwArchiveListItemStyle}">
    <Setter Property="Margin" Value="0,1"/><Setter Property="CornerRadius" Value="8"/><Setter Property="Background" Value="Transparent"/>
   </Style>
  </UserControl.Resources>
  <Grid Padding="24,16,24,12" RowSpacing="12" SizeChanged="Panel_SizeChanged">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <StackPanel Spacing="12">
-   <ui:FwPageHeader Title="最近访问" Subtitle="当前账号的服务器访问记录，最多 100 条。观看进度和本机历史单独管理。">
+   <ui:FwPageHeader Title="最近访问" AutomationProperties.HelpText="当前账号的服务器访问记录，最多 100 条。观看进度和本机历史单独管理。">
     <ui:FwPageHeader.Actions>
      <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-      <Button x:Name="OpenSelectedButton" Content="打开" IsEnabled="False" Click="Open_Click" Style="{StaticResource FwSecondaryButtonStyle}" ToolTipService.ToolTip="打开选中资源 (Enter)" AutomationProperties.Name="打开选中的最近访问资源"/>
+      <Button x:Name="OpenSelectedButton" Content="打开" IsEnabled="False" Click="Open_Click" Style="{StaticResource FwPrimaryButtonStyle}" Height="Auto" ToolTipService.ToolTip="打开选中资源 (Enter)" AutomationProperties.Name="打开选中的最近访问资源"/>
       <Grid Width="36" Height="36" VerticalAlignment="Center">
        <Button x:Name="RecentRefreshButton" Click="Refresh_Click" Style="{StaticResource FwIconButtonStyle}" Width="36" Height="36" AutomationProperties.Name="刷新最近访问" ToolTipService.ToolTip="刷新最近访问 (F5)">
-        <ui:LucideIcon x:Name="RecentRefreshGlyph" IconName="arrows-clockwise" Width="16" Height="16"/>
+        <ui:LucideIcon x:Name="RecentRefreshGlyph" IconName="arrows-clockwise" Width="18" Height="18"/>
        </Button>
        <ProgressRing x:Name="RecentLoadingRing" Width="16" Height="16" IsActive="False" Visibility="Collapsed"
                      IsHitTestVisible="False" IsTabStop="False" HorizontalAlignment="Center" VerticalAlignment="Center"
                      AutomationProperties.Name="正在读取最近访问"/>
       </Grid>
-      <Button Content="返回文件" VerticalAlignment="Center" Click="Close_Click" Style="{StaticResource FwSecondaryButtonStyle}" AutomationProperties.Name="离开最近访问，返回文件"/>
+      <Button VerticalAlignment="Center" Click="Close_Click" Style="{StaticResource FwIconButtonStyle}" AutomationProperties.Name="离开最近访问，返回文件" Width="36" Height="36" ToolTipService.ToolTip="返回文件 (Esc)"><ui:LucideIcon IconName="arrow-left" Width="18" Height="18"/></Button>
      </StackPanel>
     </ui:FwPageHeader.Actions>
    </ui:FwPageHeader>
-   <TextBox x:Name="RecentSearch" PlaceholderText="搜索文件名或所在目录" MaxWidth="400" HorizontalAlignment="Stretch"
+   <Grid>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="*" MaxWidth="480"/></Grid.ColumnDefinitions>
+    <TextBox x:Name="RecentSearch" PlaceholderText="搜索文件名或所在目录" Padding="38,7,12,7"
             Style="{StaticResource FwTextBoxStyle}" TextChanged="RecentSearch_Changed" AutomationProperties.Name="搜索最近访问"
             AutomationProperties.AutomationId="RecentSearch" ToolTipService.ToolTip="筛选已读取的服务器记录 (Ctrl+F)"/>
+    <ui:LucideIcon IconName="magnifying-glass" Width="16" Height="16" HorizontalAlignment="Left" Margin="12,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
+   </Grid>
    <InfoBar x:Name="RecentError" IsOpen="False" IsClosable="True" Severity="Warning" Title="最近访问需要处理"
             Visibility="{x:Bind RecentError.IsOpen, Mode=OneWay, Converter={StaticResource FwBoolToVisibilityConverter}}"/>
   </StackPanel>
@@ -44,7 +48,7 @@
    <ListView x:Name="RecentRecords" Grid.Row="1" SelectionMode="Single" SelectionChanged="Record_Changed" DoubleTapped="Records_DoubleTapped" PreviewKeyDown="Records_PreviewKeyDown" HorizontalContentAlignment="Stretch" AutomationProperties.Name="最近访问列表，选中后按 Enter 打开" ItemContainerStyle="{StaticResource RecentRecordStyle}">
     <ListView.ItemTemplate>
      <DataTemplate x:DataType="local:RecentAccessRow">
-      <Grid Padding="12,8" MinHeight="50" ColumnSpacing="12" SizeChanged="ResourceColumns_Changed"
+      <Grid Padding="12,5" MinHeight="42" ColumnSpacing="12" SizeChanged="ResourceColumns_Changed"
             AutomationProperties.Name="{x:Bind AccessibleName, Mode=OneWay}" AutomationProperties.HelpText="{x:Bind DisplayPath}">
        <Grid.ColumnDefinitions><ColumnDefinition Width="32"/><ColumnDefinition Width="*"/><ColumnDefinition Width="0.9*"/><ColumnDefinition Width="144"/></Grid.ColumnDefinitions>
        <Image Source="{x:Bind recent:RecentAccessControl.Artwork(Entry)}" Width="32" Height="32" Stretch="Uniform" AutomationProperties.AccessibilityView="Raw"/>
@@ -54,15 +58,20 @@
         <TextBlock Text="{x:Bind IdentityHint}" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind IdentityHint}" Visibility="{x:Bind recent:RecentAccessControl.HintVisibility(IdentityHint)}"/>
        </StackPanel>
        <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="2">
-        <TextBlock Text="{x:Bind Detail, Mode=OneWay}" FontSize="13" Foreground="{ThemeResource FwTextSecondaryBrush}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind DisplayPath}"/>
+        <TextBlock Text="{x:Bind Detail, Mode=OneWay}" FontSize="14" Foreground="{ThemeResource FwTextSecondaryBrush}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind DisplayPath}"/>
        </StackPanel>
-       <TextBlock Grid.Column="3" Text="{x:Bind AccessedTime}" Typography.NumeralAlignment="Tabular" FontSize="13" VerticalAlignment="Center" TextAlignment="Right" TextWrapping="Wrap"/>
+       <TextBlock Grid.Column="3" Text="{x:Bind AccessedTime}" Typography.NumeralAlignment="Tabular" FontSize="14" VerticalAlignment="Center" TextAlignment="Right" TextWrapping="Wrap"/>
       </Grid>
      </DataTemplate>
     </ListView.ItemTemplate>
    </ListView>
-   <ui:FwEmptyState x:Name="RecentEmptyState" Grid.RowSpan="2" IconName="clock" Title="暂无最近访问" Description="成功打开远端图片或视频后，可刷新查看服务器记录。"/>
+   <ScrollViewer Grid.RowSpan="2" VerticalContentAlignment="Center" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
+                 Visibility="{x:Bind RecentEmptyState.Visibility, Mode=OneWay}">
+    <ui:FwEmptyState x:Name="RecentEmptyState" IconName="clock" Title="暂无最近访问" Description="成功打开远端图片或视频后，可刷新查看服务器记录。"/>
+   </ScrollViewer>
   </Grid>
-  <TextBlock Style="{StaticResource FwCaptionTextStyle}" x:Name="RecentCount" Grid.Row="2" TextWrapping="Wrap"/>
+  <Border Grid.Row="2" Padding="0,10,0,0" BorderThickness="0,1,0,0" BorderBrush="{ThemeResource FwStrokeBrush}">
+   <TextBlock Style="{StaticResource FwCaptionTextStyle}" FontSize="13" x:Name="RecentCount" TextWrapping="Wrap" ToolTipService.ToolTip="当前账号最多显示 100 条服务器访问记录，观看进度和本机历史单独管理。"/>
+  </Border>
  </Grid>
 </UserControl>

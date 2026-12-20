@@ -752,6 +752,29 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
             else Close_Click(this, new RoutedEventArgs());
         }
     }
+    private void TaskTabs_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        TasksTab.MaxWidth = Math.Max(84, (e.NewSize.Width - 16) * 0.56);
+        HistoryTab.MaxWidth = Math.Max(84, (e.NewSize.Width - 16) * 0.44);
+        bool stacked = e.NewSize.Width < TasksTab.ActualWidth + HistoryTab.ActualWidth + 200;
+        Grid.SetRow(NextPending, stacked ? 1 : 0);
+        Grid.SetColumn(NextPending, stacked ? 0 : 2);
+        Grid.SetColumnSpan(NextPending, stacked ? 3 : 1);
+    }
+
+    private readonly Windows.UI.ViewManagement.UISettings _textSettings = new();
+
+    private void Filters_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        bool stacked = e.NewSize.Width < 570 * _textSettings.TextScaleFactor;
+        StatusLabel.Visibility = TypeLabel.Visibility = stacked ? Visibility.Collapsed : Visibility.Visible;
+        StatusFilter.MaxWidth = stacked ? Math.Max(164, (e.NewSize.Width - 40) * 0.6) : double.PositiveInfinity;
+        TypeFilter.MaxWidth = stacked ? Math.Max(120, (e.NewSize.Width - 40) * 0.4) : double.PositiveInfinity;
+        Grid.SetRow(ArchivedFilter, stacked ? 1 : 0);
+        Grid.SetColumn(ArchivedFilter, stacked ? 0 : 4);
+        Grid.SetColumnSpan(ArchivedFilter, stacked ? 5 : 1);
+    }
+
     private void Panel_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (!_ready) return;

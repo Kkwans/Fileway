@@ -28,6 +28,11 @@ public sealed partial class TrashBatchReview : UserControl
 
     internal void ConfigureResults(IReadOnlyList<RestoreEntry> results, IReadOnlyList<TrashRow> eligible, IReadOnlyList<TrashRow> skipped)
     {
+        // Keep the outcome and any verification warning above the scrollable results.
+        Grid.SetRow(ReviewOptions, 1);
+        Grid.SetRow(ReviewTable, 2);
+        ReviewLayout.RowDefinitions[1].Height = GridLength.Auto;
+        ReviewLayout.RowDefinitions[2].Height = new GridLength(1, GridUnitType.Star);
         var origins = eligible.ToDictionary(row => row.Item.Reference);
         var statusCounts = results.ToLookup(entry => entry.Status);
         int pending = statusCounts[RestoreStatus.Unknown].Count();

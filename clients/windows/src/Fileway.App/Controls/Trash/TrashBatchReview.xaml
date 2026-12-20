@@ -5,13 +5,14 @@
     xmlns:local="using:Fileway.App.Controls.Trash"
     xmlns:ui="using:Fileway.App.Controls"
     HorizontalContentAlignment="Stretch">
-    <Grid RowSpacing="12" SizeChanged="Review_SizeChanged">
+    <Grid x:Name="ReviewLayout" RowSpacing="12" SizeChanged="Review_SizeChanged">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
-        <StackPanel Spacing="8">
-            <TextBlock x:Name="Overview" FontWeight="SemiBold" FontSize="15" TextWrapping="Wrap"/>
+        <TextBlock x:Name="Overview" FontWeight="SemiBold" FontSize="15" TextWrapping="Wrap"/>
+        <StackPanel x:Name="ReviewOptions" Grid.Row="2" Spacing="8">
             <Grid x:Name="PolicyRow" ColumnSpacing="12" Visibility="Collapsed">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
@@ -28,7 +29,7 @@
             <TextBlock x:Name="Hint" FontSize="13" Foreground="{ThemeResource FwTextSecondaryBrush}" TextWrapping="Wrap"
                 AutomationProperties.LiveSetting="Polite"/>
         </StackPanel>
-        <Border Grid.Row="1" BorderBrush="{ThemeResource FwStrokeBrush}" BorderThickness="1" CornerRadius="10">
+        <Border x:Name="ReviewTable" Grid.Row="1" BorderBrush="{ThemeResource FwStrokeBrush}" BorderThickness="1" CornerRadius="10">
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
@@ -61,7 +62,7 @@
                                 <Grid Padding="12,8" BorderBrush="{ThemeResource FwStrokeBrush}" BorderThickness="0,0,0,1"
                                     ColumnSpacing="10" RowSpacing="3" SizeChanged="Row_SizeChanged">
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="26"/>
+                                        <ColumnDefinition Width="32"/>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="1.2*"/>
                                     </Grid.ColumnDefinitions>
@@ -69,18 +70,18 @@
                                         <RowDefinition Height="Auto"/>
                                         <RowDefinition Height="Auto"/>
                                     </Grid.RowDefinitions>
-                                    <Image Source="{x:Bind Row.Artwork}" Width="24" Height="24" Stretch="Uniform"
+                                    <Image Source="{x:Bind Row.Artwork}" Width="32" Height="32" Stretch="Uniform"
                                         VerticalAlignment="Top" AutomationProperties.AccessibilityView="Raw"/>
                                     <StackPanel Grid.Column="1" Spacing="3">
                                         <TextBlock Text="{x:Bind Row.Name}" FontWeight="SemiBold" TextWrapping="Wrap"
                                             IsTextSelectionEnabled="True"/>
-                                        <TextBlock Text="{x:Bind Row.Deleted}" FontSize="12" TextWrapping="Wrap"
+                                        <TextBlock Text="{x:Bind Row.Deleted}" FontSize="13" TextWrapping="Wrap"
                                             Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource FwTextSecondaryBrush}"/>
                                     </StackPanel>
                                     <StackPanel x:Name="Location" Grid.Column="2" Spacing="3">
                                         <TextBlock Text="{x:Bind State}" Visibility="{x:Bind StateVisibility}"
                                             TextWrapping="Wrap" FontWeight="SemiBold"/>
-                                        <TextBlock Text="{x:Bind Row.OriginalDirectory}" FontSize="13" TextWrapping="Wrap"
+                                        <TextBlock Text="{x:Bind Row.OriginalDirectory}" FontSize="14" TextWrapping="Wrap"
                                             ToolTipService.ToolTip="{x:Bind Row.Path}"
                                             Foreground="{ThemeResource FwTextSecondaryBrush}" IsTextSelectionEnabled="True"/>
                                         <TextBlock Text="{x:Bind Detail}" Visibility="{x:Bind DetailVisibility}" FontSize="13"

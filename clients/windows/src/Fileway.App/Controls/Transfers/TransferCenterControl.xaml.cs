@@ -249,9 +249,29 @@ public sealed partial class TransferCenterControl : UserControl, IDisposable
         args.Handled = true;
         CloseRequested?.Invoke(this, EventArgs.Empty);
     }
+    private void Tabs_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        bool stacked = e.NewSize.Width < Directions.ActualWidth + StateFilter.ActualWidth + 28;
+        Grid.SetRow(StateFilter, stacked ? 1 : 0);
+        Grid.SetColumn(StateFilter, stacked ? 0 : 2);
+        StateFilter.HorizontalAlignment = HorizontalAlignment.Left;
+    }
+
+    private void TransferRow_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        var row = sender as Grid ?? (sender as StackPanel)?.Parent as Grid;
+        if (row is null || row.Children.LastOrDefault() is not StackPanel actions) return;
+        bool stacked = row.ActualWidth - actions.ActualWidth < 380;
+        Grid.SetRow(actions, stacked ? 1 : 0);
+        Grid.SetColumn(actions, stacked ? 1 : 2);
+        Grid.SetColumnSpan(actions, stacked ? 2 : 1);
+        row.RowSpacing = stacked ? 6 : 0;
+    }
+
     private void Panel_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (sender is Grid grid) grid.Padding = WorkspaceListLayout.Insets(e.NewSize.Width);
+        PauseVisibleLabel.Visibility = e.NewSize.Width < 600 ? Visibility.Collapsed : Visibility.Visible;
     }
 }
 

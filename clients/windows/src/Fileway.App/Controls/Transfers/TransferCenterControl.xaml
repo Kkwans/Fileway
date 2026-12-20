@@ -9,8 +9,9 @@
    <ui:FwPageHeader Title="传输中心">
     <ui:FwPageHeader.Actions>
      <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-      <Button x:Name="PauseVisible" Click="PauseVisible_Click" Style="{StaticResource FwTextIconButtonStyle}" ToolTipService.ToolTip="暂停当前筛选中已加载且可暂停的任务" AutomationProperties.Name="暂停当前列表任务">
-       <StackPanel Orientation="Horizontal" Spacing="8"><ui:LucideIcon IconName="pause" Width="16" Height="16"/><TextBlock Text="暂停当前列表"/></StackPanel>
+      <Button x:Name="PauseVisible" Click="PauseVisible_Click" Style="{StaticResource FwSecondaryButtonStyle}"
+              Background="{ThemeResource FwSelectionBrush}" BorderBrush="{ThemeResource FwSelectionStrokeBrush}" Foreground="{ThemeResource FwPrimaryButtonBackgroundBrush}" Height="Auto" ToolTipService.ToolTip="暂停当前筛选中已加载且可暂停的任务" AutomationProperties.Name="暂停当前列表任务">
+       <StackPanel Orientation="Horizontal" Spacing="8"><ui:LucideIcon IconName="pause" Width="16" Height="16"/><TextBlock x:Name="PauseVisibleLabel" Text="暂停当前列表"/></StackPanel>
       </Button>
       <Grid Width="36" Height="36" VerticalAlignment="Center">
        <Button x:Name="RefreshButton" Click="Refresh_Click" Style="{StaticResource FwIconButtonStyle}" Width="36" Height="36" AutomationProperties.Name="刷新当前传输记录" ToolTipService.ToolTip="刷新记录 (F5)">
@@ -20,13 +21,14 @@
                      IsHitTestVisible="False" IsTabStop="False" HorizontalAlignment="Center" VerticalAlignment="Center"
                      AutomationProperties.Name="正在加载传输记录"/>
       </Grid>
-      <Button Content="返回文件" Click="Close_Click" Style="{StaticResource FwSecondaryButtonStyle}" AutomationProperties.Name="离开传输中心，返回文件" ToolTipService.ToolTip="返回文件 (Esc)"/>
+      <Button Click="Close_Click" Style="{StaticResource FwIconButtonStyle}" AutomationProperties.Name="离开传输中心，返回文件" Width="36" Height="36" ToolTipService.ToolTip="返回文件 (Esc)"><ui:LucideIcon IconName="arrow-left" Width="18" Height="18"/></Button>
      </StackPanel>
     </ui:FwPageHeader.Actions>
    </ui:FwPageHeader>
-   <Grid x:Name="TransferTabs" BorderThickness="0,0,0,1" BorderBrush="{ThemeResource FwStrokeBrush}" ColumnSpacing="12">
+   <Grid x:Name="TransferTabs" SizeChanged="Tabs_SizeChanged" BorderThickness="0,0,0,1" BorderBrush="{ThemeResource FwStrokeBrush}" ColumnSpacing="12">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Bottom">
+    <StackPanel x:Name="Directions" Orientation="Horizontal" Spacing="8" VerticalAlignment="Bottom">
      <ToggleButton x:Name="DownloadsTab" Content="下载" IsChecked="True" Click="Downloads_Click" Style="{StaticResource FwWorkspaceTabStyle}" AutomationProperties.Name="下载记录" ToolTipService.ToolTip="查看下载任务，数量为已加载记录"/>
      <ToggleButton x:Name="UploadsTab" Content="上传" Click="Uploads_Click" Style="{StaticResource FwWorkspaceTabStyle}" AutomationProperties.Name="上传记录" ToolTipService.ToolTip="查看上传任务，数量为已加载记录"/>
     </StackPanel>
@@ -36,33 +38,40 @@
    </Grid>
    <InfoBar x:Name="LoadError" IsOpen="False" IsClosable="True" Severity="Warning" Title="记录未能加载"
             Visibility="{x:Bind LoadError.IsOpen, Mode=OneWay, Converter={StaticResource FwBoolToVisibilityConverter}}">
-    <InfoBar.ActionButton><Button Content="重试" Click="More_Click" Style="{StaticResource FwSecondaryButtonStyle}"/></InfoBar.ActionButton>
+    <InfoBar.ActionButton><Button Content="重试" Click="More_Click" Style="{StaticResource FwSecondaryButtonStyle}" Height="Auto"/></InfoBar.ActionButton>
    </InfoBar>
   </StackPanel>
   <Grid Grid.Row="1">
    <ListView x:Name="Records" ItemContainerTransitions="{x:Null}" ItemContainerStyle="{StaticResource FwWorkspaceRowStyle}" SelectionMode="Single" IsItemClickEnabled="True" ItemClick="Record_Click" KeyDown="Records_KeyDown" HorizontalContentAlignment="Stretch" AutomationProperties.Name="传输记录，选择一项查看详情">
     <ListView.GroupStyle>
      <GroupStyle HidesIfEmpty="True">
-      <GroupStyle.HeaderTemplate><DataTemplate x:DataType="local:TransferSection"><TextBlock Text="{x:Bind Heading, Mode=OneWay}" FontSize="18" LineHeight="26" FontWeight="SemiBold" Margin="0,4,0,4"/></DataTemplate></GroupStyle.HeaderTemplate>
+      <GroupStyle.HeaderTemplate><DataTemplate x:DataType="local:TransferSection"><TextBlock Text="{x:Bind Heading, Mode=OneWay}" FontSize="17" FontWeight="SemiBold" Margin="0,8,0,6" AutomationProperties.HeadingLevel="Level2"/></DataTemplate></GroupStyle.HeaderTemplate>
      </GroupStyle>
     </ListView.GroupStyle>
     <ListView.ItemTemplate><DataTemplate x:DataType="local:TransferCenterRow">
-     <Grid AutomationProperties.Name="{x:Bind AccessibleName, Mode=OneWay}" Padding="12,12" MinHeight="72" ColumnSpacing="16"
+     <Grid>
+      <Border Background="{ThemeResource SystemFillColorCautionBackgroundBrush}" CornerRadius="8" Margin="0,3" IsHitTestVisible="False" Visibility="{x:Bind AttentionVisibility, Mode=OneWay}"/>
+      <Grid AutomationProperties.Name="{x:Bind AccessibleName, Mode=OneWay}" Padding="12,10" MinHeight="68" ColumnSpacing="16" SizeChanged="TransferRow_SizeChanged"
            BorderThickness="0,0,0,1" BorderBrush="{ThemeResource FwStrokeBrush}">
+      <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
       <Grid.ColumnDefinitions><ColumnDefinition Width="40"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <Image Source="{x:Bind Artwork, Mode=OneWay}" Width="40" Height="40" Stretch="Uniform" AutomationProperties.AccessibilityView="Raw"/>
       <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
        <TextBlock Text="{x:Bind Name, Mode=OneWay}" FontWeight="SemiBold" FontSize="15" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Name, Mode=OneWay}"/>
-       <TextBlock Text="{x:Bind Summary, Mode=OneWay}" Foreground="{ThemeResource FwTextSecondaryBrush}" FontSize="13" Typography.NumeralAlignment="Tabular" TextWrapping="Wrap" ToolTipService.ToolTip="{x:Bind Destination, Mode=OneWay}"/>
+       <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+        <ui:LucideIcon IconName="alert-triangle" Width="16" Height="16" Margin="0,0,6,0" VerticalAlignment="Center" Foreground="{ThemeResource SystemFillColorCautionBrush}" Visibility="{x:Bind AttentionVisibility, Mode=OneWay}" AutomationProperties.AccessibilityView="Raw"/>
+        <TextBlock Grid.Column="1" Text="{x:Bind Summary, Mode=OneWay}" Foreground="{ThemeResource FwTextSecondaryBrush}" FontSize="13" Typography.NumeralAlignment="Tabular" TextWrapping="Wrap" ToolTipService.ToolTip="{x:Bind Destination, Mode=OneWay}"/>
+       </Grid>
        <Grid ColumnSpacing="12" Visibility="{x:Bind ProgressVisibility, Mode=OneWay}">
-        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="48"/></Grid.ColumnDefinitions>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto" MinWidth="42"/></Grid.ColumnDefinitions>
         <ProgressBar Minimum="0" Maximum="100" Value="{x:Bind Progress, Mode=OneWay}" IsIndeterminate="{x:Bind Indeterminate, Mode=OneWay}" Height="6" VerticalAlignment="Center" Background="{ThemeResource FwStrokeBrush}" CornerRadius="3" AutomationProperties.Name="{x:Bind ProgressName, Mode=OneWay}"/>
-        <TextBlock Grid.Column="1" Text="{x:Bind Percentage, Mode=OneWay}" TextAlignment="Right" FontSize="13" Typography.NumeralAlignment="Tabular"/>
+        <TextBlock Grid.Column="1" Text="{x:Bind Percentage, Mode=OneWay}" TextAlignment="Right" FontSize="14" Typography.NumeralAlignment="Tabular"/>
        </Grid>
       </StackPanel>
-      <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" Visibility="{x:Bind DetailVisibility}">
-       <Button Style="{StaticResource FwPrimaryButtonStyle}" Click="Details_Click" Content="{x:Bind ReviewLabel, Mode=OneWay}" Visibility="{x:Bind AttentionVisibility, Mode=OneWay}" AutomationProperties.Name="{x:Bind ReviewLabel, Mode=OneWay}" ToolTipService.ToolTip="查看任务详情和可用的处理方式"/>
-       <Button Style="{StaticResource FwTextIconButtonStyle}" Click="Folder_Click" Visibility="{x:Bind FolderVisibility, Mode=OneWay}" ToolTipService.ToolTip="校验本机副本后在文件夹中定位" AutomationProperties.Name="打开下载文件夹">
+      <StackPanel Grid.Column="2" HorizontalAlignment="Right" SizeChanged="TransferRow_SizeChanged" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Visibility="{x:Bind DetailVisibility}">
+       <Button Style="{StaticResource FwPrimaryButtonStyle}" Height="Auto" Click="Details_Click" Content="{x:Bind ReviewLabel, Mode=OneWay}" Visibility="{x:Bind AttentionVisibility, Mode=OneWay}" AutomationProperties.Name="{x:Bind ReviewLabel, Mode=OneWay}" ToolTipService.ToolTip="查看任务详情和可用的处理方式"/>
+       <Button Style="{StaticResource FwTextIconButtonStyle}" Height="Auto" Click="Folder_Click" Visibility="{x:Bind FolderVisibility, Mode=OneWay}" ToolTipService.ToolTip="校验本机副本后在文件夹中定位" AutomationProperties.Name="打开下载文件夹">
         <StackPanel Orientation="Horizontal" Spacing="8"><ui:LucideIcon IconName="folder" Width="18" Height="18"/><TextBlock Text="打开文件夹"/></StackPanel>
        </Button>
        <Button Width="36" Height="36" Padding="0" Style="{StaticResource FwIconButtonStyle}" Click="Pause_Click" Visibility="{x:Bind PauseVisibility, Mode=OneWay}" ToolTipService.ToolTip="{x:Bind PauseLabel, Mode=OneWay}" AutomationProperties.Name="{x:Bind PauseLabel, Mode=OneWay}"><ui:LucideIcon IconName="{x:Bind PauseIcon, Mode=OneWay}" Width="18" Height="18"/></Button>
@@ -70,14 +79,18 @@
        <Button Width="36" Height="36" Style="{StaticResource FwIconButtonStyle}" Click="Remove_Click" Visibility="{x:Bind RemoveVisibility, Mode=OneWay}" ToolTipService.ToolTip="删除下载任务，操作前需确认" AutomationProperties.Name="删除下载任务"><ui:LucideIcon IconName="trash" Width="18" Height="18"/></Button>
       </StackPanel>
      </Grid>
+     </Grid>
     </DataTemplate></ListView.ItemTemplate>
    </ListView>
-   <ui:FwEmptyState x:Name="EmptyState" IconName="download-simple" Title="暂无传输记录"/>
+   <ScrollViewer VerticalContentAlignment="Center" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
+                 Visibility="{x:Bind EmptyState.Visibility, Mode=OneWay}">
+    <ui:FwEmptyState x:Name="EmptyState" IconName="download-simple" Title="暂无传输记录"/>
+   </ScrollViewer>
   </Grid>
   <Grid x:Name="ListFooter" Grid.Row="2" ColumnSpacing="12" Padding="0,10,0,0" BorderThickness="0,1,0,0" BorderBrush="{ThemeResource FwStrokeBrush}">
    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
    <TextBlock Style="{StaticResource FwCaptionTextStyle}" FontSize="13" x:Name="LoadedText" VerticalAlignment="Center" TextWrapping="Wrap"/>
-   <Button x:Name="MoreButton" Grid.Column="1" Content="加载更多" Click="More_Click" Visibility="Collapsed" Style="{StaticResource FwSecondaryButtonStyle}"/>
+   <Button x:Name="MoreButton" Grid.Column="1" Content="加载更多" Click="More_Click" Visibility="Collapsed" Style="{StaticResource FwSecondaryButtonStyle}" Height="Auto"/>
   </Grid>
  </Grid>
 </UserControl>
