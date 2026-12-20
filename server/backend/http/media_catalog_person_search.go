@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -37,18 +38,8 @@ type catalogPersonPage struct {
 }
 
 func (v *catalogView) projectPersonWork(ctx context.Context, library *medialibrary.Library, candidate medialibrary.BrowseCandidate) (catalogCard, bool, error) {
-	var access catalogAccess
-	var visible, complete bool
-	var err error
-	if candidate.Kind == "series" {
-		access, visible, complete, _, err = v.containerAccess(ctx, library, candidate.ID, candidate.ID, "", nil)
-	} else {
-		var next string
-		access, visible, complete, next, err = v.leafAccess(ctx, library, candidate.ID, "")
-		if !complete && next == "" {
-			return catalogCard{}, false, errCatalogWorkPending
-		}
-	}
+	item := medialibrary.CatalogItem{ID: candidate.ID, Kind: candidate.Kind}
+	access, visible, complete, _, err := v.itemAccess(ctx, library, &item, nil)
 	if err != nil {
 		return catalogCard{}, false, err
 	}
@@ -68,26 +59,136 @@ func (v *catalogView) projectPersonWork(ctx context.Context, library *medialibra
 	return card, true, nil
 }
 
-func catalogPersonPortrait(ctx context.Context, d *data, libraryID, personID string, preview []catalogCard) (*catalogArtwork, error) {
-	if len(preview) == 0 {
-		return nil, nil
-	}
-	work := preview[0]
-	match, err := d.store.MediaLibrary.VisibleProviderMatch(ctx, d.user.ID, libraryID, work.Ref.ItemID, work.Revision)
-	if err != nil {
-		return nil, err
-	}
-	if match == nil {
-		return nil, nil
-	}
-	for position, credit := range match.Document.Item.Credits {
+// Anchor the name and representative title to an authorized matching work.
+// Other authorized works can contribute occupations, never a different name.
+func personFromVisibleMatch(ref catalogPersonRef, query string, match *medialibrary.ProviderMatch) (catalogPerson, int) {
+	person := catalogPerson{Ref: ref, Preview: []catalogCard{}}
+	position := -1
+	needle := strings.ToLower(query)
+	for index, credit := range match.Document.Item.Credits {
+		names := credit.Fields["name"]
+		if len(names) != 1 || strings.TrimSpace(names[0]) == "" {
+			continue
+		}
+		var role string
+		switch credit.Kind {
+		case "actor":
+			role = "演员"
+		case "director":
+			role = "导演"
+		case "writer":
+			role = "编剧"
+		default:
+			continue
+		}
 		for _, id := range credit.ExternalIDs {
-			if id.Provider == "tmdb" && "tmdb_person_"+id.Value == personID {
-				return tmdbCreditPortrait(libraryID, work.Ref.ItemID, work.Revision, match, position), nil
+			if id.Provider != "tmdb" {
+				continue
 			}
+			if "tmdb_person_"+id.Value == ref.PersonID {
+				if !slices.Contains(person.Roles, role) {
+					person.Roles = append(person.Roles, role)
+				}
+				if position == -1 && strings.Contains(strings.ToLower(names[0]), needle) {
+					person.Name, position = names[0], index
+				}
+			}
+			break
 		}
 	}
-	return nil, nil
+	slices.Sort(person.Roles)
+	if titles := match.Document.Item.Fields["title"]; len(titles) > 0 {
+		person.PreviewTitle = titles[0]
+	}
+	return person, position
+}
+
+// Lightweight results never project cards. A single-occupation match needs
+// no other work reads after the first authorized credit.
+func (v *catalogView) completePerson(ctx context.Context, library *medialibrary.Library, person *catalogPerson, candidate medialibrary.PersonCandidate,
+	access catalogAccess, preview bool, proofs map[catalogRef]medialibrary.BrowseCandidate) error {
+	first := candidate.Work
+	if preview {
+		card, err := v.projectCard(ctx, library, first, access, false)
+		if err != nil {
+			return err
+		}
+		if card.classificationIncomplete {
+			return errCatalogWorkPending
+		}
+		person.Preview = append(person.Preview, card)
+	} else {
+		proofs[catalogRef{library.ID, first.ID}] = first
+	}
+	after := ""
+	for (preview && len(person.Preview) < 3) || len(person.Roles) < candidate.RoleCount {
+		var exclude []string
+		if !preview || len(person.Preview) == 3 {
+			exclude = person.Roles
+		}
+		works, err := v.d.store.MediaLibrary.ListPersonWorkCandidatesExceptRoles(ctx, v.d.user.ID, library.ID, person.Ref.PersonID, after, 8, exclude)
+		if err != nil {
+			return err
+		}
+		for _, work := range works.Items {
+			after = work.ID
+			if work.ID == first.ID {
+				continue
+			}
+			wantCard := preview && len(person.Preview) < 3
+			wantRoles := len(person.Roles) < candidate.RoleCount
+			if !wantCard && !wantRoles {
+				return nil
+			}
+			if !v.budget.take() {
+				return errCatalogWorkPending
+			}
+			item := medialibrary.CatalogItem{ID: work.ID, Kind: work.Kind}
+			access, visible, complete, _, err := v.itemAccess(ctx, library, &item, nil)
+			if err != nil {
+				return err
+			}
+			if !complete {
+				return errCatalogWorkPending
+			}
+			if !visible {
+				continue
+			}
+			if wantRoles {
+				match, err := v.d.store.MediaLibrary.VisibleProviderMatch(ctx, v.d.user.ID, library.ID, work.ID, work.Revision)
+				if err != nil {
+					return err
+				}
+				if match == nil {
+					return medialibrary.ErrRevisionConflict
+				}
+				other, _ := personFromVisibleMatch(person.Ref, "", match)
+				for _, role := range other.Roles {
+					if !slices.Contains(person.Roles, role) {
+						person.Roles = append(person.Roles, role)
+					}
+				}
+				slices.Sort(person.Roles)
+				if !wantCard {
+					proofs[catalogRef{library.ID, work.ID}] = work
+				}
+			}
+			if wantCard {
+				card, err := v.projectCard(ctx, library, work, access, false)
+				if err != nil {
+					return err
+				}
+				if card.classificationIncomplete {
+					return errCatalogWorkPending
+				}
+				person.Preview = append(person.Preview, card)
+			}
+		}
+		if !works.HasMore {
+			break
+		}
+	}
+	return nil
 }
 
 func parsePersonSearchRequest(r *http.Request) (string, string, int, error) {
@@ -124,147 +225,144 @@ var mediaCatalogPeopleHandler = catalogLibraryRead(func(w http.ResponseWriter, r
 	if err != nil {
 		return catalogError(w, err)
 	}
-	cursorKey := fmt.Sprintf("people:%q:%q:%d", libraryID, query, limit)
-	cursor, err := newCatalogCursor(d, snapshot, cursorKey, r.URL.Query().Get("cursor"))
+	view := newCatalogView(d)
+	page, err := view.searchPeople(r.Context(), snapshot, query, limit, r.URL.Query().Get("preview") != "0", r.URL.Query().Get("cursor"))
 	if err != nil {
 		return catalogError(w, err)
 	}
-	view := newCatalogView(d)
-	page := catalogPersonPage{Items: make([]catalogPerson, 0, limit), PageState: "ready"}
-	if r.URL.Query().Get("preview") == "0" {
-		candidates, err := d.store.MediaLibrary.ListPersonCandidates(r.Context(), d.user.ID, medialibrary.PersonCandidateOptions{
-			LibraryID: libraryID, Query: query, AfterID: cursor.AfterID, Limit: limit + 1,
-		})
-		if err != nil {
-			return catalogError(w, err)
-		}
-		for _, candidate := range candidates.Items {
-			if len(page.Items) == limit {
-				page.HasMore = true
-				break
-			}
-			page.Items = append(page.Items, catalogPerson{
-				Ref:  catalogPersonRef{LibraryID: candidate.LibraryID, PersonID: candidate.ID},
-				Name: candidate.Name, Roles: candidate.Roles, PreviewTitle: candidate.PreviewTitle, Preview: []catalogCard{},
-			})
-			cursor.AfterID = candidate.ID
-		}
-		if page.HasMore {
-			page.NextCursor, err = encodeCatalogCursor(d.settings.Key, cursor)
-			if err != nil {
-				return catalogError(w, err)
-			}
-		}
-		if err := verifyCatalogSnapshot(r.Context(), d, snapshot); err != nil {
-			return catalogError(w, err)
-		}
-		page.Revision = catalogPublicRevision(d, snapshot, cursorKey, page.Items)
-		return renderJSON(w, r, page)
+	return renderJSON(w, r, page)
+})
+
+func (v *catalogView) searchPeople(ctx context.Context, snapshot catalogSnapshot, query string, limit int, preview bool, token string) (catalogPersonPage, error) {
+	d := v.d
+	cursorKey := fmt.Sprintf("people:%q:%q:%d", snapshot.libraryID, query, limit)
+	cursor, err := newCatalogCursor(d, snapshot, cursorKey, token)
+	if err != nil {
+		return catalogPersonPage{}, err
 	}
+	page := catalogPersonPage{Items: make([]catalogPerson, 0, limit), PageState: "ready"}
+	proofs := make(map[catalogRef]medialibrary.BrowseCandidate)
+	libraries := make(map[string]*medialibrary.Library)
+candidates:
 	for {
-		if view.budget.remaining <= 0 {
-			page.PageState, page.HasMore = "partial", true
-			break
+		options := medialibrary.PersonCandidateOptions{
+			LibraryID: snapshot.libraryID, OnlyOwned: mediaSharingDisabled(d), Query: query,
+			AfterID: cursor.AfterID, AfterLibrary: cursor.AfterLibrary, Limit: catalogCandidatePageLimit(v.budget.remaining),
 		}
-		candidates, err := d.store.MediaLibrary.ListPersonCandidates(r.Context(), d.user.ID, medialibrary.PersonCandidateOptions{
-			LibraryID: libraryID, Query: query, AfterID: cursor.AfterID, Limit: 1,
-		})
+		// Parent tracks a rejected work within the current person and library.
+		// Pending resumes a partially checked source in the next matching work.
+		if cursor.Parent != nil {
+			options.AfterItem = cursor.Parent.ItemID
+		}
+		batch, err := d.store.MediaLibrary.ListPersonCandidates(ctx, d.user.ID, options)
 		if err != nil {
-			return catalogError(w, err)
+			return page, err
 		}
-		if len(candidates.Items) == 0 {
-			break
-		}
-		candidate := candidates.Items[0]
-		before := cursor
-		library, err := d.store.MediaLibrary.GetLibrary(r.Context(), d.user.ID, candidate.LibraryID)
-		if err != nil {
-			return catalogError(w, err)
-		}
-		if !mediaLibraryAccessAllowed(d, library) {
-			return catalogError(w, medialibrary.ErrNotFound)
-		}
-		roles := candidate.Roles
-		preview := make([]catalogCard, 0, 3)
-		after := ""
-		for len(preview) < 3 {
-			works, err := d.store.MediaLibrary.ListPersonWorkCandidates(r.Context(), d.user.ID, candidate.LibraryID, candidate.ID, after, 4)
-			if err != nil {
-				return catalogError(w, err)
+		for _, candidate := range batch.Items {
+			work := candidate.Work
+			ref := catalogPersonRef{LibraryID: work.LibraryID, PersonID: candidate.ID}
+			if n := len(page.Items); n > 0 && page.Items[n-1].Ref == ref {
+				continue
 			}
-			if len(works.Items) == 0 {
-				break
+			if v.budget.remaining <= catalogContinuationReserve+1 {
+				page.PageState, page.HasMore = "partial", true
+				break candidates
 			}
-			for _, work := range works.Items {
-				if !view.budget.take() {
-					cursor = before
-					page.PageState, page.HasMore = "deferred", true
-					break
-				}
-				card, visible, err := view.projectPersonWork(r.Context(), library, work)
+			v.budget.take()
+			library := libraries[work.LibraryID]
+			if library == nil {
+				library, err = d.store.MediaLibrary.GetLibrary(ctx, d.user.ID, work.LibraryID)
 				if err != nil {
-					if errors.Is(err, errCatalogWorkPending) {
-						cursor = before
-						page.PageState, page.HasMore = "deferred", true
-						break
-					}
-					return catalogError(w, err)
+					return page, err
 				}
-				if visible {
-					preview = append(preview, card)
-					if len(preview) == 3 {
-						break
-					}
+				if !mediaLibraryAccessAllowed(d, library) || library.ArchivedAt != nil {
+					return page, medialibrary.ErrNotFound
 				}
+				libraries[work.LibraryID] = library
 			}
-			if page.HasMore || len(preview) == 3 || !works.HasMore {
-				break
+			if p := cursor.Pending; p != nil && (p.ItemID != work.ID || p.ItemRevision != work.Revision || p.StructureRevision != work.StructureRevision) {
+				return page, errCatalogCursorStale
 			}
-			after = works.Items[len(works.Items)-1].ID
-		}
-		if page.HasMore {
-			break
-		}
-		if len(preview) != 0 {
-			if len(page.Items) == limit {
-				cursor = before
-				page.HasMore = true
-				break
-			}
-			portrait, err := catalogPersonPortrait(r.Context(), d, candidate.LibraryID, candidate.ID, preview)
+			item := medialibrary.CatalogItem{ID: work.ID, Kind: work.Kind}
+			access, visible, complete, pending, err := v.itemAccess(ctx, library, &item, cursor.Pending)
 			if err != nil {
-				return catalogError(w, err)
+				return page, err
 			}
-			page.Items = append(page.Items, catalogPerson{
-				Ref:  catalogPersonRef{LibraryID: candidate.LibraryID, PersonID: candidate.ID},
-				Name: candidate.Name, Roles: roles, PreviewTitle: candidate.PreviewTitle, Portrait: portrait, Preview: preview,
-			})
+			if !complete {
+				pending.ItemRevision, pending.StructureRevision = work.Revision, work.StructureRevision
+				cursor.Pending = pending
+				page.PageState, page.HasMore = "partial", true
+				break candidates
+			}
+			cursor.Pending = nil
+			if !visible {
+				cursor.AfterID, cursor.AfterLibrary = candidate.ID, work.LibraryID
+				cursor.Parent = &catalogVisibilityCursor{ItemID: work.ID}
+				continue
+			}
+			match, err := d.store.MediaLibrary.VisibleProviderMatch(ctx, d.user.ID, work.LibraryID, work.ID, work.Revision)
+			if err != nil {
+				return page, err
+			}
+			if match == nil {
+				return page, medialibrary.ErrRevisionConflict
+			}
+			person, position := personFromVisibleMatch(ref, query, match)
+			if position < 0 {
+				cursor.AfterID, cursor.AfterLibrary = candidate.ID, work.LibraryID
+				cursor.Parent = &catalogVisibilityCursor{ItemID: work.ID}
+				continue
+			}
+			if len(page.Items) == limit {
+				page.HasMore = true
+				break candidates
+			}
+			if err := v.completePerson(ctx, library, &person, candidate, access, preview, proofs); err != nil {
+				if errors.Is(err, errCatalogWorkPending) && len(page.Items) > 0 {
+					page.PageState, page.HasMore = "deferred", true
+					break candidates
+				}
+				return page, err
+			}
+			if preview {
+				person.Portrait = tmdbCreditPortrait(work.LibraryID, work.ID, work.Revision, match, position)
+			}
+			page.Items = append(page.Items, person)
+			cursor.AfterID, cursor.AfterLibrary, cursor.Parent = candidate.ID, work.LibraryID, nil
 		}
-		cursor.AfterID = candidate.ID
-		if !candidates.HasMore {
+		if !batch.HasMore {
 			break
 		}
 	}
 	if page.HasMore {
 		page.NextCursor, err = encodeCatalogCursor(d.settings.Key, cursor)
 		if err != nil {
-			return catalogError(w, err)
+			return page, err
+		}
+	}
+	for _, work := range proofs {
+		revision, structure, superseded, err := d.store.MediaLibrary.GetBrowseItemFence(ctx, d.user.ID, work.LibraryID, work.ID)
+		if err != nil {
+			return page, err
+		}
+		if superseded || revision != work.Revision || structure != work.StructureRevision {
+			return page, medialibrary.ErrRevisionConflict
 		}
 	}
 	for _, person := range page.Items {
-		if err := verifyCatalogCards(r.Context(), d, person.Preview); err != nil {
-			return catalogError(w, err)
+		if err := verifyCatalogCards(ctx, d, person.Preview); err != nil {
+			return page, err
 		}
 	}
-	if err := view.revalidateSources(r.Context()); err != nil {
-		return catalogError(w, err)
+	if err := v.revalidateSources(ctx); err != nil {
+		return page, err
 	}
-	if err := verifyCatalogSnapshot(r.Context(), d, snapshot); err != nil {
-		return catalogError(w, err)
+	if err := verifyCatalogSnapshot(ctx, d, snapshot); err != nil {
+		return page, err
 	}
 	page.Revision = catalogPublicRevision(d, snapshot, cursorKey, page.Items)
-	return renderJSON(w, r, page)
-})
+	return page, nil
+}
 
 var mediaCatalogPersonWorksHandler = catalogLibraryRead(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
 	libraryID := r.URL.Query().Get("libraryId")

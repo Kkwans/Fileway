@@ -12,7 +12,7 @@ import (
 
 func TestCatalogDeviceSearchExactRoutes(t *testing.T) {
 	const catalog = "/api/media-library/v1/catalog/"
-	for _, route := range []string{"people/tmdb_person_8/works", "files", "collections", "collections/nfo_collection_a/works"} {
+	for _, route := range []string{"people", "people/tmdb_person_8/works", "files", "collections", "collections/nfo_collection_a/works"} {
 		path := catalog + route
 		if !deviceMediaRoute(http.MethodGet, path, 7) {
 			t.Errorf("device GET rejected: %s", path)

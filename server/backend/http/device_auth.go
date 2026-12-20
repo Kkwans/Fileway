@@ -54,7 +54,7 @@ func deviceMediaRoute(method, path string, user uint) bool {
 			if method == http.MethodGet && strings.HasPrefix(path, "/api/") && parts[2] == "catalog" {
 				switch len(parts) {
 				case 4:
-					return parts[3] == "files" || parts[3] == "collections"
+					return parts[3] == "files" || parts[3] == "collections" || parts[3] == "people"
 				case 6:
 					return (parts[3] == "people" || parts[3] == "collections") &&
 						parts[4] != "" && parts[4] != "." && parts[4] != ".." && parts[5] == "works"
