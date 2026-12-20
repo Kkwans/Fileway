@@ -183,14 +183,18 @@ internal static class FloatingNotice
             {
                 if (!(_motionSettings ??= new UISettings()).AnimationsEnabled ||
                     (_accessibility ??= new AccessibilitySettings()).HighContrast) return;
+                // Keep the blurred surface fully drawn, including the first frame.
+                // Fading the bar itself would expose sharp text from the title strip.
+                _bar.ApplyTemplate();
+                if (SurfaceStyles.FindDescendant<Grid>(_bar, "NoticeContent") is not { } content) return;
                 var fade = new DoubleAnimation
                 {
-                    From = _bar.Opacity * .82, To = _bar.Opacity,
+                    From = .82, To = 1,
                     Duration = TimeSpan.FromMilliseconds(150),
                     FillBehavior = FillBehavior.Stop,
                     EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
                 };
-                Storyboard.SetTarget(fade, _bar);
+                Storyboard.SetTarget(fade, content);
                 Storyboard.SetTargetProperty(fade, "Opacity");
                 var entrance = new Storyboard();
                 entrance.Children.Add(fade);
@@ -261,12 +265,11 @@ internal static class FloatingNotice
         {
             StopEntrance();
             var theme = _bar.ActualTheme;
-            var background = ThemePalette.Brush("FwSurfaceRaisedBrush", theme);
-            var refinedCompact = _refinedKeepOpen is not null && Compact;
-            _bar.BorderBrush = ThemePalette.Brush(refinedCompact ? "FwStrokeStrongBrush" : "FwStrokeBrush", theme);
+            _bar.Foreground = ThemePalette.Brush("FwTextPrimaryBrush", theme);
+            _bar.BorderBrush = ThemePalette.Brush(Compact ? "FwStrokeStrongBrush" : "FwStrokeBrush", theme);
             _bar.BorderThickness = new Thickness(1);
-            _bar.CornerRadius = new CornerRadius(refinedCompact ? 14 : Compact ? 16 : 10);
-            _bar.Background = Compact ? PopupMaterials.NoticeBrush(theme) : background;
+            _bar.CornerRadius = new CornerRadius(Compact ? 12 : 10);
+            _bar.Background = Compact ? PopupMaterials.NoticeBrush(theme) : ThemePalette.Brush("FwSurfaceRaisedBrush", theme);
         }
         private void OpenChanged()
         {

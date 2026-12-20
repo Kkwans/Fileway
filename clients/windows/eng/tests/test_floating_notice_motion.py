@@ -68,8 +68,8 @@ class NotificationSourceContract(unittest.TestCase):
         self.assertIn("FloatingNotice.Show(bar, key, repeat, compact)", SHOW)
         self.assertIn("Timed => _refinedKeepOpen is { } keepOpen ? !keepOpen && Routine : Compact || Routine", DISMISS)
         self.assertIn("if (_refinedKeepOpen is null)", DISMISS)
-        self.assertIn('refinedCompact ? "FwStrokeStrongBrush" : "FwStrokeBrush"', DISMISS)
-        self.assertIn("refinedCompact ? 14 : Compact ? 16 : 10", DISMISS)
+        self.assertIn('Compact ? "FwStrokeStrongBrush" : "FwStrokeBrush"', DISMISS)
+        self.assertIn("new CornerRadius(Compact ? 12 : 10)", DISMISS)
 
     def test_title_fit_measures_font_instead_of_counting_language_characters(self):
         self.assertIn("_browserTextSettings.TextScaleFactor > 1.15", SHOW)
@@ -80,26 +80,41 @@ class NotificationSourceContract(unittest.TestCase):
         self.assertNotIn("bar.Title.Length", SHOW)
 
     def test_compact_chrome_preserves_native_action_parts_and_improves_close_target(self):
-        template = next(item for item in XAML.iter(NS + "ControlTemplate")
-                        if item.get(X + "Key") == "RefinedCompactNoticeTemplate")
-        named = {item.get(X + "Name"): item for item in template.iter() if X + "Name" in item.attrib}
-        close = named["CloseButton"]
-        for prop in ("Width", "Height", "MinWidth", "MinHeight"):
-            self.assertEqual(close.get(prop), "32")
-        self.assertEqual(close.get("Command"), "{TemplateBinding CloseButtonCommand}")
-        self.assertEqual(close.get("Style"), "{StaticResource FwIconButtonStyle}")
-        self.assertEqual(named["Title"].get("FontFamily"), "{TemplateBinding FontFamily}")
-        self.assertEqual(named["Title"].get("FontSize"), "13")
-        self.assertEqual(named["StandardIconArea"].get("Width"), "16")
-        for state in ("CloseButtonVisible", "InfoBarCollapsed", "UserIconVisible"):
-            self.assertIn(state, named)
-        legacy = next(item for item in XAML.iter(NS + "ControlTemplate")
-                      if item.get(X + "Key") == "CompactNoticeTemplate")
-        legacy_close = next(item for item in legacy.iter() if item.get(X + "Name") == "CloseButton")
-        self.assertEqual(legacy_close.get("Width"), "22")
-        self.assertEqual(legacy_close.get("Height"), "24")
-        self.assertTrue(any(item.get("Content") == "{TemplateBinding ActionButton}" for item in legacy.iter()))
-        self.assertFalse(any(item.get("Content") == "{TemplateBinding ActionButton}" for item in template.iter()))
+        for key in ("RefinedCompactNoticeTemplate", "CompactNoticeTemplate"):
+            with self.subTest(template=key):
+                template = next(item for item in XAML.iter(NS + "ControlTemplate") if item.get(X + "Key") == key)
+                named = {item.get(X + "Name"): item for item in template.iter() if X + "Name" in item.attrib}
+                close = named["CloseButton"]
+                for prop in ("Width", "Height", "MinWidth", "MinHeight"):
+                    self.assertEqual(close.get(prop), "32")
+                self.assertEqual(close.get("Command"), "{TemplateBinding CloseButtonCommand}")
+                self.assertEqual(close.get("Style"), "{StaticResource FwIconButtonStyle}")
+                self.assertEqual(close.get("ToolTipService.ToolTip"), close.get("AutomationProperties.Name"))
+                self.assertEqual(named["Title"].get("FontFamily"), "{TemplateBinding FontFamily}")
+                self.assertEqual(named["Title"].get("FontSize"), "13")
+                self.assertEqual(named["StandardIconArea"].get("Width"), "16")
+                for state in ("CloseButtonVisible", "InfoBarCollapsed", "UserIconVisible", "NoticeContent"):
+                    self.assertIn(state, named)
+                for part in ("ActionButton", "Content"):
+                    binding = "{TemplateBinding " + part + "}"
+                    self.assertEqual(any(item.get("Content") == binding for item in template.iter()),
+                                     key == "CompactNoticeTemplate")
+                if key == "RefinedCompactNoticeTemplate":
+                    # Preserve the measured title budget, including both 1 DIP strokes.
+                    padding = list(map(int, named["NoticeContent"].get("Padding").split(",")))
+                    margin = list(map(int, named["Title"].get("Margin").split(",")))
+                    fixed = 2 + int(named["StandardIconArea"].get("Width")) + int(close.get("Width"))
+                    self.assertLessEqual(fixed + sum(padding[::2]) + sum(margin[::2]), 84)
+
+    def test_popup_tint_requires_a_connected_active_backdrop(self):
+        surface = (APP / "Controls/SurfaceStyles.cs").read_text(encoding="utf-8-sig")
+        self.assertIn("_backdrop is not { IsActive: true } || !ReferenceEquals(popup.SystemBackdrop, _backdrop)", surface)
+        self.assertIn("presenter && popup is null", surface)
+        disconnect = surface.split("private void DisconnectBackdrop()", 1)[1].split("private void Deactivate()", 1)[0]
+        self.assertLess(disconnect.index("RestoreOpaqueSurface()"), disconnect.index("_hostPopup.SystemBackdrop = null"))
+        materials = (APP / "Controls/PopupMaterials.cs").read_text(encoding="utf-8-sig")
+        frost = materials.split("private static FwBlurBrush Frost", 1)[1]
+        self.assertIn("FallbackColor = surface.Color", frost)
 
     def test_motion_is_new_compact_only_and_does_not_touch_position_or_timer(self):
         self.assertIn("var entering = refinedKeepOpen is not null && compact && !_bar.IsOpen;", DISMISS)
@@ -108,6 +123,9 @@ class NotificationSourceContract(unittest.TestCase):
         for guard in ("PresentationPreferences.ReduceMotion", "AnimationsEnabled", "HighContrast", "IsInteracting"):
             self.assertIn(guard, start)
         self.assertIn('SetTargetProperty(fade, "Opacity")', start)
+        self.assertIn('FindDescendant<Grid>(_bar, "NoticeContent")', start)
+        self.assertIn("Storyboard.SetTarget(fade, content)", start)
+        self.assertNotIn("Storyboard.SetTarget(fade, _bar)", start)
         self.assertIn("FillBehavior = FillBehavior.Stop", start)
         self.assertIn("TimeSpan.FromMilliseconds(150)", start)
         for unrelated in ("Canvas.", "Translation", "RestartTimer(", ".Focus("):

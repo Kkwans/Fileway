@@ -151,7 +151,7 @@ internal static class PopupMaterials
                 TintColor = surface.Color, TintOpacity = 0.75, TintLuminosityOpacity = 0.88,
                 FallbackColor = surface.Color,
             },
-            PopupMaterial.SoftBlur => new FwBlurBrush { Tint = surface.Color },
+            PopupMaterial.SoftBlur => Frost(surface, 18f, .26f),
             _ => surface,
         };
     }
@@ -161,9 +161,19 @@ internal static class PopupMaterials
         var surface = ThemePalette.Brush("FwSurfaceRaisedBrush", theme);
         return Effective switch
         {
-            PopupMaterial.Acrylic => new FwBlurBrush { Tint = surface.Color, Radius = 23f, BackdropAmount = 0.36f },
-            PopupMaterial.SoftBlur => new FwBlurBrush { Tint = surface.Color },
+            PopupMaterial.Acrylic => Frost(surface, 28f, .32f),
+            PopupMaterial.SoftBlur => Frost(surface, 18f, .26f),
             _ => surface,
         };
     }
+
+    // Supply an opaque fallback before composition even connects. The only
+    // source mixed into the tint is the Gaussian-filtered backdrop.
+    private static FwBlurBrush Frost(SolidColorBrush surface, float radius, float amount) => new()
+    {
+        Tint = surface.Color,
+        FallbackColor = surface.Color,
+        Radius = radius,
+        BackdropAmount = amount,
+    };
 }

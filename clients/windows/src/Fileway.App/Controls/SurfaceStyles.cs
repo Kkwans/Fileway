@@ -42,7 +42,12 @@ public static class SurfaceStyles
             }
             else
             {
-                control.Resources[background] = fill;
+                control.Resources[background] = suffix switch
+                {
+                    "PointerOver" => ThemePalette.Brush("FwMenuChosenHoverBrush", actual),
+                    "Pressed" => ThemePalette.Brush("FwMenuChosenPressBrush", actual),
+                    _ => fill,
+                };
                 control.Resources[foreground] = text;
             }
         }
@@ -98,6 +103,7 @@ public static class SurfaceStyles
     {
         private readonly FrameworkElement _element;
         private readonly FrameworkElement _themeOwner;
+        private FrameworkElement? _tipRoot;
         private readonly Popup? _selector;
         private Popup? _hostPopup;
         private PopupMaterials.NativePopupBackdrop? _backdrop;
@@ -143,6 +149,11 @@ public static class SurfaceStyles
                 _active = true;
                 PopupMaterials.Changed += Refresh;
                 _themeOwner.ActualThemeChanged += ThemeChanged;
+                if (_element is ToolTip && _element.XamlRoot?.Content is FrameworkElement root)
+                {
+                    _tipRoot = root;
+                    root.ActualThemeChanged += ThemeChanged;
+                }
             }
             Refresh();
             if (_element is MenuFlyoutPresenter or FlyoutPresenter or ToolTip && _hostPopup is null)
@@ -151,16 +162,29 @@ public static class SurfaceStyles
 
         private void ThemeChanged(FrameworkElement sender, object args) => Refresh();
 
-        private void NativeStateChanged() =>
+        private ElementTheme Theme => (_tipRoot ?? _themeOwner).ActualTheme;
+
+        private void RestoreOpaqueSurface()
+        {
+            var background = ThemePalette.Brush("FwSurfaceRaisedBrush", Theme);
+            if (_element is Control control) control.Background = background;
+            else if (_element is Border border) border.Background = background;
+        }
+
+        private void NativeStateChanged()
+        {
+            // Never leave a translucent presenter over an inactive native host
+            // while the next dispatcher turn is pending.
+            if (_element.DispatcherQueue.HasThreadAccess && _active && _backdrop is not { IsActive: true })
+                RestoreOpaqueSurface();
             _element.DispatcherQueue.TryEnqueue(() => { if (_active) Refresh(); });
+        }
 
         private void Refresh()
         {
-            var theme = _element is ToolTip && _element.XamlRoot?.Content is FrameworkElement root
-                ? root.ActualTheme : _themeOwner.ActualTheme;
-            var menu = _element as MenuFlyoutPresenter;
-            var popup = _selector ?? (_element is MenuFlyoutPresenter or FlyoutPresenter or ToolTip
-                ? FindOwningPopup(_element) : null);
+            var theme = Theme;
+            var presenter = _element is MenuFlyoutPresenter or FlyoutPresenter or ToolTip;
+            var popup = _selector ?? (presenter ? FindOwningPopup(_element) : null);
             Brush brush;
             if (popup is { IsConstrainedToRootBounds: false })
             {
@@ -175,7 +199,8 @@ public static class SurfaceStyles
                     // backdrop to the same host, which must not own a second controller.
                     popup.SystemBackdrop = _backdrop;
                 }
-                var brushKey = _backdrop is not { IsActive: true } ? "FwSurfaceRaisedBrush"
+                var brushKey = _backdrop is not { IsActive: true } || !ReferenceEquals(popup.SystemBackdrop, _backdrop)
+                    ? "FwSurfaceRaisedBrush"
                     : _applied == PopupMaterial.Acrylic ? "FwAcrylicPopupPresenterBrush" : "FwPopupPresenterBrush";
                 brush = ThemePalette.Brush(brushKey, theme);
             }
@@ -184,9 +209,9 @@ public static class SurfaceStyles
                 if (_applied is not null) DisconnectBackdrop();
                 // Root-constrained popups share the app's composition tree. Sample that
                 // content directly so an unavailable native backdrop cannot expose sharp text.
-                brush = menu is not null && popup is null
+                brush = presenter && popup is null
                     ? ThemePalette.Brush("FwSurfaceRaisedBrush", theme)
-                    : PopupMaterials.InWindowBrush(theme);
+                    : _element is ToolTip ? PopupMaterials.NoticeBrush(theme) : PopupMaterials.InWindowBrush(theme);
             }
 
             var stroke = ThemePalette.Brush("FwStrokeStrongBrush", theme);
@@ -215,7 +240,12 @@ public static class SurfaceStyles
 
         private void DisconnectBackdrop()
         {
-            if (_backdrop is not null) _backdrop.StateChanged -= NativeStateChanged;
+            if (_backdrop is not null)
+            {
+                _backdrop.StateChanged -= NativeStateChanged;
+                // Reused flyout presenters must also start their next opening opaque.
+                RestoreOpaqueSurface();
+            }
             if (_hostPopup is not null && ReferenceEquals(_hostPopup.SystemBackdrop, _backdrop)) _hostPopup.SystemBackdrop = null;
             _hostPopup = null;
             _backdrop = null;
@@ -229,6 +259,8 @@ public static class SurfaceStyles
             PopupMaterials.Changed -= Refresh;
             _themeOwner.ActualThemeChanged -= ThemeChanged;
             DisconnectBackdrop();
+            if (_tipRoot is not null) _tipRoot.ActualThemeChanged -= ThemeChanged;
+            _tipRoot = null;
         }
 
         public void Dispose()
