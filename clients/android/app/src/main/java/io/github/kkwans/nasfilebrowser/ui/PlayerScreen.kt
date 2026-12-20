@@ -122,6 +122,7 @@ import kotlin.math.roundToInt
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.app.ClientModel
 import io.github.kkwans.nasfilebrowser.app.ResourceRef
+import io.github.kkwans.nasfilebrowser.app.isHdrSource
 import io.github.kkwans.nasfilebrowser.app.mediaKey
 import io.github.kkwans.nasfilebrowser.player.SeekGestureAccumulator
 import io.github.kkwans.nasfilebrowser.player.SeekDragSession
@@ -2103,15 +2104,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                         PlayerSheet.PICTURE -> Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             PlayerPictureModePanel(activeOutput, outputLabel, state.sourceDynamicRange, pictureMode) { enable ->
-                                val generation = state.mediaGeneration
-                                model.setSdrToneMapping(enable, generation)
-                                // An accepted reopen enters RESTORING synchronously, before checking the source.
-                                val after = model.player.pictureState.value
-                                if (model.player.state.value.mediaGeneration == generation && after.mediaGeneration == generation &&
-                                    after.phase == VideoPicturePhase.ORIGINAL && after.error == null &&
-                                    model.player.sdrToneMappingRequested.value != enable) {
-                                    notices.show("画面切换尚未开始，请稍后重试")
-                                }
+                                model.setSdrToneMapping(enable, state.mediaGeneration)
                             }
                             val hdrSource = isHdrSource(state.sourceDynamicRange)
                             val showSdrAdjustments = state.sourceDynamicRange == "SDR" || sdrToneMapping ||

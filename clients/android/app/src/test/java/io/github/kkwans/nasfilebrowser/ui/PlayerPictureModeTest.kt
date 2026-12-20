@@ -98,4 +98,20 @@ class PlayerPictureModeTest {
         assertTrue(restored.autoSelected && restored.canRequest)
         assertFalse(restored.canRestore)
     }
+
+    @Test fun rejectedGlPreflightSurfacesTheReasonAndOffersTheUsableRecovery() {
+        val reason = "本机视频暂时无法读取"
+        val rejected = mode(picture = filtersOff.copy(error = reason), requested = true,
+            phase = SdrToneMappingPhase.FAILED)
+        assertEquals(PictureModeStatus.FAILED, rejected.status)
+        assertEquals(reason, rejected.message)
+        assertTrue(rejected.canRestore)
+        assertFalse(rejected.sdrSelected || rejected.autoSelected || rejected.canRequest)
+
+        val stopped = mode(ready.copy(error = "请重试播放", canSavePosition = false),
+            filtersOff.copy(phase = VideoPicturePhase.FAILED, error = reason),
+            requested = true, phase = SdrToneMappingPhase.FAILED)
+        assertEquals("请重试播放", stopped.message)
+        assertFalse(stopped.canRestore || stopped.canRequest || stopped.status.pending)
+    }
 }

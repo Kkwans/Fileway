@@ -1,5 +1,7 @@
 package io.github.kkwans.nasfilebrowser.ui
 
+import io.github.kkwans.nasfilebrowser.app.pictureSwitchBlocked
+import io.github.kkwans.nasfilebrowser.app.sdrSourceUnavailable
 import io.github.kkwans.nasfilebrowser.data.VideoPicturePhase
 import io.github.kkwans.nasfilebrowser.data.VideoPictureState
 import io.github.kkwans.nasfilebrowser.player.ActiveVideoOutput
@@ -33,8 +35,6 @@ internal data class PlayerPictureMode(
     val canRestore get() = requested && blocked == null
     val canRequest get() = !requested && blocked == null && sdrUnavailable == null
 }
-
-internal fun isHdrSource(source: String) = source.startsWith("HDR") || source == "杜比视界"
 
 internal fun pictureOutputLabel(output: ActiveVideoOutput, glToneMapped: Boolean): String =
     if (output == ActiveVideoOutput.SDR && glToneMapped) "SDR（图形管线推定）" else output.label
@@ -81,25 +81,9 @@ internal fun playerPictureMode(
         else -> mapping.reason
     }
     // Even after the first frame an automatic GL fallback can still take ownership of the reopen.
-    val blocked = when {
-        status.pending -> status.label
-        state.error != null -> state.error
-        picture.phase == VideoPicturePhase.FAILED -> error ?: "请重新打开视频"
-        sdk < 31 -> "切换 SDR 需要 Android 12 或更高版本"
-        temporaryPreview -> "临时预览无法重新打开片源，暂不支持切换"
-        state.ended -> "播放已结束，请先回到片中再切换"
-        busy -> "播放器正忙，请稍后再切换"
-        state.seeking -> "正在跳转，请等待播放位置确认"
-        !state.canSavePosition -> "播放位置尚未确认，请稍后再切换"
-        picture.phase == VideoPicturePhase.ACTIVE -> "请先关闭画面增强再切换"
-        picture.phase != VideoPicturePhase.ORIGINAL -> "正在启用画面增强"
-        else -> null
-    }
-    val unavailable = when {
-        requested || isHdrSource(state.sourceDynamicRange) -> null
-        state.sourceDynamicRange == "SDR" -> "片源已是 SDR，无需转换"
-        else -> "片源动态范围未确认"
-    }
+    val blocked = if (status.pending) status.label
+        else pictureSwitchBlocked(state, picture, mapping.phase, sdk, busy, temporaryPreview)
+    val unavailable = if (requested) null else sdrSourceUnavailable(state.sourceDynamicRange)
     return PlayerPictureMode(status, requested, message, blocked, unavailable,
         error != null || status == PictureModeStatus.FAILED || status == PictureModeStatus.UNCONFIRMED ||
             status == PictureModeStatus.RESTORED)

@@ -7,6 +7,7 @@ import kotlinx.coroutines.async
 import coil3.ImageLoader
 import coil3.memory.MemoryCache
 import coil3.request.allowHardware
+import io.github.kkwans.nasfilebrowser.BuildConfig
 import io.github.kkwans.nasfilebrowser.core.NativeTransport
 import io.github.kkwans.nasfilebrowser.core.EmbeddedNetwork
 import io.github.kkwans.nasfilebrowser.core.NetworkState
@@ -15,6 +16,7 @@ import io.github.kkwans.nasfilebrowser.player.PicturePipelineSetupException
 import io.github.kkwans.nasfilebrowser.player.CatalogWatchReporter
 import io.github.kkwans.nasfilebrowser.player.DecoderRestore
 import io.github.kkwans.nasfilebrowser.player.DecoderSubtitleMode
+import io.github.kkwans.nasfilebrowser.player.SdrToneMappingPhase
 import io.github.kkwans.nasfilebrowser.player.transferJson
 import io.github.kkwans.fileway.remote.HandoffItem
 import io.github.kkwans.fileway.remote.HandoffMediaRef
@@ -93,7 +95,17 @@ private data class TemporaryMediaBinding(val context: SessionContext, val file: 
 private data class CatalogMediaBinding(
     val connection: CatalogPlaybackLease, val progress: CatalogWatchReporter, val maintenance: Job,
     val sourceFactory: androidx.media3.datasource.DataSource.Factory?,
+    val verifiedVariant: MediaCatalogVariant?,
 )
+
+private fun MediaCatalogPlaybackResolution.pictureVersion() =
+    CatalogPictureVersion(sourceFileId, fileRevision, identityEpoch, size)
+
+private fun MediaCatalogVariant.matchesAdmission(admission: MediaCatalogPlaybackResolution): Boolean =
+    admission.ref === ref && admission.editionId == editionId && admission.variantId == variantId &&
+        CatalogPictureVersion(sourceFileId, fileRevision, identityEpoch, size)
+            .matches(admission.pictureVersion(), weakIdentity || admission.weakIdentity)
+
 private data class CatalogSelection(
     val repository: MediaLibraryRepository, val variant: MediaCatalogVariant,
     val fromStart: Boolean, val checkpoint: MediaCatalogContinue?, val displayTitle: String,
@@ -115,7 +127,8 @@ private sealed interface DecoderSubtitleSource {
 }
 private data class DecoderReopen(val player: DecoderRestore, val remoteIdentity: String?,
     val local: DownloadRecord?, val sources: List<DecoderSubtitleSource>,
-    val picture: VideoPictureAdjustments? = null, val device: DeviceVideo? = null)
+    val picture: VideoPictureAdjustments?, val device: DeviceVideo?, val route: PictureRoute,
+    val bound: SessionContext?, val selectedKey: String, val catalogVariant: MediaCatalogVariant?)
 
 private data class PicturePlaybackSource(
     val request: Long, val epoch: Long, val selectedKey: String,
@@ -125,7 +138,7 @@ private data class PicturePlaybackSource(
     val url: String, val factory: androidx.media3.datasource.DataSource.Factory?,
 )
 
-private data class PicturePendingRestore(val request: Long, val epoch: Long, val restore: DecoderReopen)
+private data class PicturePendingRestore(val generation: PictureGeneration, val restore: DecoderReopen)
 
 private fun samePictureLocalIdentity(first: DownloadRecord, second: DownloadRecord): Boolean =
     first.id == second.id && first.accountKey == second.accountKey && first.profileId == second.profileId &&
@@ -379,6 +392,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     private val subtitleSources = mutableMapOf<String, DecoderSubtitleSource>()
     private var generation = 0
     private var mediaRequest = 0L
+    private var pausedOpenRequest: Long? = null
     private var queueSequence = 0L
     private var pendingMediaOpen: Long? = null
     private var pendingOpenFromPlayer = false
@@ -396,7 +410,12 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     private var deviceVideo: DeviceVideo? = null
     private val localVideoPickerInstance = java.util.UUID.randomUUID().toString()
     private var pictureReopenJob: Job? = null
+    private var pictureOperation = 0L
+    private var pictureSubtitleJob: Job? = null
     private var picturePendingRestore: PicturePendingRestore? = null
+    private val picturePositions = PicturePositionHistory()
+    // Keep the snapshot only while an explicit same-source open awaits admission or a user retry.
+    private var decoderRetry: DecoderReopen? = null
     private var temporaryMedia: TemporaryMediaBinding? = null
     private var localProgressPending: Job? = null
     private var pendingPlaybackSync: Job? = null
@@ -491,6 +510,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             var recordedGeneration = -1L
             player.state.collect { value ->
+                picturePositions.observe(mediaRequest, value)
                 catalogPlayback?.progress?.capture(value)
                 val binding = playback
                 val opened = value.firstFrameRendered || binding?.file?.mediaKind() == MediaKind.AUDIO && value.playing && value.positionMs > 0
@@ -1004,6 +1024,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         pendingOpenFromPlayer = mutable.value.selected != null
         pendingMediaOpen = request
         endPlayback()
+        decoderRetry = decoderRestore
         deviceVideo = source
         mutable.value = mutable.value.copy(startupPending = false, selected = source.file, image = null, mediaQueue = queue,
             busy = true, stage = "正在打开本机视频", error = null, progressStatus = null)
@@ -1015,7 +1036,8 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                         val path = requireNotNull(source.uri.path) { "文件路径无效" }
                         val local = java.io.File(path)
                         require(local.exists() && local.isFile && local.canRead()) { "本机文件不可用" }
-                        source.file.copy(name = local.name.ifBlank { source.file.name }, size = local.length().coerceAtLeast(0L))
+                        source.file.copy(name = local.name.ifBlank { source.file.name }, size = local.length().coerceAtLeast(0L),
+                            modified = local.lastModified().toString())
                     } else {
                         localVideoMetadata(getApplication<Application>().contentResolver, source.uri, source.file.path)
                     }
@@ -1027,30 +1049,19 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                 mutable.value = mutable.value.copy(selected = file, busy = false, stage = "", progressStatus = null)
                 val restore = decoderRestore?.takeIf {
                     val previous = it.device
-                    previous != null && previous.uri == source.uri && previous.file.mediaKey == source.file.mediaKey
+                    it.matchesCurrentSelection() && previous != null && previous.uri == source.uri &&
+                        previous.factory === source.factory && file.name == previous.file.name &&
+                        file.size == previous.file.size && file.modified == previous.file.modified
                 }
-                var pictureFallbackStarted = false
-                if (restore != null) {
-                    try {
-                        player.openRestoring(source.uri.toString(), restore.player, foreground && autoplay,
-                            playbackPreferences.videoDecodePolicy.value, source.factory,
-                            picture = restore.picture, pictureTransition = restore.picture != null)
-                        if (restore.picture != null) picturePendingRestore = PicturePendingRestore(request, player.state.value.mediaGeneration, restore)
-                    } catch (failure: PicturePipelineSetupException) {
-                        if (restore.picture == null) throw failure
-                        val epoch = player.state.value.mediaGeneration
-                        picturePendingRestore = PicturePendingRestore(request, epoch, restore)
-                        if (!recoverPicturePipeline(epoch)) throw failure
-                        pictureFallbackStarted = true
-                    }
+                val setupFailed = if (restore != null) {
+                    openDecoderRestoring(source.uri.toString(), restore, source.factory)
                 } else {
-                    player.open(source.uri.toString(), 0, foreground && autoplay,
+                    player.open(source.uri.toString(), 0, autoplayOnAdmission(request, pausedOpenRequest, foreground, autoplay),
                         playbackPreferences.videoDecodePolicy.value, source.factory)
-                    if (decoderRestore != null) player.reportDecoderRestoreError(player.state.value.mediaGeneration,
-                        "本机媒体来源已变化，未应用旧的解码切换恢复状态")
+                    false
                 }
                 pendingMediaOpen = null; pendingOpenFromPlayer = false
-                if (restore != null && !pictureFallbackStarted) restoreDecoderSubtitles(restore, request, player.state.value.mediaGeneration)
+                finishDecoderOpen(restore, setupFailed)
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) {
                 if (mediaRequest == request) {
@@ -1072,7 +1083,12 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
 
     internal fun openCatalogVideo(repository: MediaLibraryRepository, selected: MediaCatalogVariant,
         fromStart: Boolean = false, checkpoint: MediaCatalogContinue? = null, workTitle: String? = null,
-        existingQueue: MediaQueue? = null) {
+        existingQueue: MediaQueue? = null) =
+        openCatalogVideo(repository, selected, fromStart, checkpoint, workTitle, existingQueue, decoderRestore = null)
+
+    private fun openCatalogVideo(repository: MediaLibraryRepository, selected: MediaCatalogVariant,
+        fromStart: Boolean, checkpoint: MediaCatalogContinue?, workTitle: String?,
+        existingQueue: MediaQueue?, decoderRestore: DecoderReopen?) {
         val bound = context ?: return
         if (catalogRepository?.first !== bound || catalogRepository?.second !== repository ||
             selected.ref.scope != repository.scope) return
@@ -1082,6 +1098,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         pendingOpenFromPlayer = false
         documents.close()
         endPlayback()
+        decoderRetry = decoderRestore
         // Player chrome needs display metadata. These IDs are never resolved as
         // file paths or used to create a file-history record.
         val displayTitle = catalogPlaybackDisplayName(selected.displayName, workTitle)
@@ -1117,15 +1134,29 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                 acquired = connection
                 currentCoroutineContext().ensureActive()
                 if (!sessionCurrent(bound) || mediaRequest != request) return@launch
+                val verified = selected.takeIf { it.matchesAdmission(resolved) }
+                val cacheIdentity = resolved.pictureVersion().cacheIdentity(selected.mappingRevision, verified != null)
                 val sourceFactory = videoStreamCache.prepare(
-                    bound.owner, "${selected.fileRevision}/${selected.identityEpoch}/${selected.mappingRevision}",
+                    bound.owner, cacheIdentity,
                     "${selected.ref.libraryId}/${selected.ref.itemId}/${selected.editionId}/${selected.variantId}/${selected.bindingId}",
-                    connection.url, selected.size, null, 0L, 0L,
+                    connection.url, resolved.size, null, 0L, 0L,
                     ready = { sessionCurrent(bound) && mediaRequest == request && player.state.value.firstFrameRendered },
                     playbackPosition = { player.state.value.positionMs })
                 if (!sessionCurrent(bound) || mediaRequest != request) return@launch
-                player.open(connection.url, connection.startPositionMs, autoplay = foreground,
-                    videoDecodePolicy = playbackPreferences.videoDecodePolicy.value, dataSourceFactory = sourceFactory)
+                // Cache preparation can suspend. Recheck the account and device before using this admission.
+                checkNotNull(repository.playbackEndpoint(resolved))
+                // A fresh lease owns its timeline. Never seek it to a position from the old session.
+                val restore = decoderRestore?.takeIf {
+                    verified != null && it.catalogVariant === verified && it.matchesCurrentSelection()
+                }?.let { it.copy(player = it.player.copy(positionMs = connection.startPositionMs)) }
+                val setupFailed = if (restore != null) {
+                    openDecoderRestoring(connection.url, restore, sourceFactory)
+                } else {
+                    player.open(connection.url, connection.startPositionMs,
+                        autoplay = autoplayOnAdmission(request, pausedOpenRequest, foreground, wantsPlay = true),
+                        videoDecodePolicy = playbackPreferences.videoDecodePolicy.value, dataSourceFactory = sourceFactory)
+                    false
+                }
                 catalogSelection = CatalogSelection(repository, selected, fromStart = false, checkpoint = null,
                     displayTitle = catalogSelection?.displayTitle ?: displayTitle)
                 val progress = CatalogWatchReporter(connection, player.state.value.mediaGeneration)
@@ -1146,16 +1177,23 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 }
-                catalogPlayback = CatalogMediaBinding(connection, progress, maintenance, sourceFactory)
+                catalogPlayback = CatalogMediaBinding(connection, progress, maintenance, sourceFactory, verified)
                 acquired = null
-                mutable.value = mutable.value.copy(busy = false, stage = "")
+                mutable.value = mutable.value.copy(selected = display.copy(size = resolved.size), busy = false, stage = "")
+                finishDecoderOpen(restore, setupFailed)
                 if (existingQueue == null) {
                     launch {
                         populateCatalogEpisodeQueue(bound, repository, selected, request)
                     }
                 }
             } catch (error: Exception) {
-                if (error is CancellationException) throw error
+                if (error is CancellationException) {
+                    // The repository also uses cancellation to reject an obsolete device session.
+                    if (currentCoroutineContext().isActive && sessionCurrent(bound) && mediaRequest == request && mutable.value.busy)
+                        mutable.value = mutable.value.copy(busy = false, stage = "",
+                            error = "片源确认已中断，请返回影视详情重新选择片源")
+                    throw error
+                }
                 if (sessionCurrent(bound) && mediaRequest == request) {
                     mutable.value = mutable.value.copy(busy = false, stage = "",
                         error = "无法打开片源，请重试或选择其他片源")
@@ -1477,15 +1515,19 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun retryPlayback() {
+        if (mutable.value.busy) return
+        val file = mutable.value.selected ?: return
+        val queue = mutable.value.mediaQueue
+        val restore = if ((catalogSelection != null || file.mediaKind() == MediaKind.VIDEO) && !UGreenRetry.isDisplay(file)) {
+            decoderRetry ?: pictureSource(player.state.value.mediaGeneration)?.let(::pictureRestore)
+        } else null
         catalogSelection?.let { selection ->
             openCatalogVideo(selection.repository, selection.variant, selection.fromStart, selection.checkpoint, selection.displayTitle,
-                existingQueue = mutable.value.mediaQueue?.takeIf { it.owner == "catalog-episodes" })
+                existingQueue = queue?.takeIf { it.owner == "catalog-episodes" }, decoderRestore = restore)
             return
         }
-        deviceVideo?.let { openDeviceVideo(it, autoplay = true); return }
-        val file = mutable.value.selected ?: return
+        deviceVideo?.let { openDeviceVideo(it, autoplay = true, decoderRestore = restore, queue = queue); return }
         if (UGreenRetry.isDisplay(file)) {
-            if (mutable.value.busy) return
             val retry = ugreenRetry
             val repository = catalogRepository?.takeIf { sessionCurrent(it.first) }?.second
             if (repository == null || retry == null || !retry.matches(file, mediaRequest, repository.scope)) {
@@ -1496,31 +1538,81 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             openUGreenVideo(repository, retry.video, retry.file, position)
             return
         }
-        openQueued(file, mutable.value.mediaQueue)
+        openQueued(file, queue, decoderRestore = restore)
     }
     suspend fun changeVideoDecoder(value: VideoDecodePolicy) {
-        val local = localPlayback
-        val binding = playback
-        val device = deviceVideo
-        if (local == null && binding == null && device == null) return
-        val request = mediaRequest
-        val mediaGeneration = player.state.value.mediaGeneration
-        val queue = mutable.value.mediaQueue
+        val epoch = player.state.value.mediaGeneration
+        val source = pictureSource(epoch)
+        if (source == null || source.catalog != null) {
+            player.reportDecoderRestoreError(epoch, "当前片源无法切换解码器，请重新打开视频")
+            return
+        }
+        fun ready(): Boolean {
+            if (!mutable.value.busy && pictureReopenJob?.isActive != true &&
+                player.pictureState.value.phase in setOf(VideoPicturePhase.ORIGINAL, VideoPicturePhase.ACTIVE)) return true
+            player.reportDecoderRestoreError(epoch, "画面正在切换，请稍后重试")
+            return false
+        }
+        if (!ready()) return
         playbackPreferences.saveVideoDecodePolicy(value)
-        if (request != mediaRequest || mediaGeneration != player.state.value.mediaGeneration ||
-            localPlayback !== local || playback !== binding || deviceVideo !== device || binding != null && context !== binding.context) return
-        // Capture after the acknowledged preference write. Never use persisted history
-        // or an unconfirmed seek request as this intentional reopen's checkpoint.
-        val snapshot = player.decoderRestoreSnapshot() ?: return
-        val restore = DecoderReopen(snapshot, binding?.identity, local,
-            snapshot.externalSources.keys.mapNotNull(subtitleSources::get),
-            player.pictureState.value.takeIf { it.phase == VideoPicturePhase.ACTIVE }?.adjustments, device)
-        if (device != null) openDeviceVideo(device, snapshot.wantsPlay, restore)
-        else openQueued(local?.let(::downloadRef) ?: binding!!.file, queue, snapshot.wantsPlay, restore)
+        if (!pictureSourceCurrent(source) || !ready()) return
+        // Capture after the preference write, retaining pending track choices and the confirmed position.
+        val restore = pictureRestore(source) ?: run {
+            player.reportDecoderRestoreError(epoch, "尚未取得播放状态，解码策略将在下次打开时生效")
+            return
+        }
+        val queue = mutable.value.mediaQueue
+        if (source.device != null) openDeviceVideo(source.device, restore.player.wantsPlay, restore, queue)
+        else openQueued(source.local?.let(::downloadRef) ?: requireNotNull(source.remote).file,
+            queue, restore.player.wantsPlay, restore)
+    }
+
+    private fun DecoderReopen.matchesCurrentSelection(): Boolean =
+        selectedKey == mutable.value.selected?.mediaKey && bound === context &&
+            (bound == null || sessionCurrent(bound) && bound.api.sessionHealth.value?.code != SessionHealthCode.ACCOUNT_CHANGED)
+
+    /** Called only after the new source has been admitted and its identity checked. */
+    private fun openDecoderRestoring(url: String, restore: DecoderReopen,
+        factory: androidx.media3.datasource.DataSource.Factory?): Boolean {
+        val previous = player.state.value.mediaGeneration
+        val setupFailed = try {
+            player.openRestoring(url, restore.player,
+                autoplayOnAdmission(mediaRequest, pausedOpenRequest, foreground, restore.player.wantsPlay),
+                playbackPreferences.videoDecodePolicy.value, factory, picture = restore.picture,
+                pictureTransition = restore.picture != null || restore.route.requestSdr,
+                requestSdr = restore.route.requestSdr, sdrUseGl = restore.route.useGl)
+            false
+        } catch (failure: PicturePipelineSetupException) {
+            if (restore.picture == null && !restore.route.useGl) throw failure
+            true
+        }
+        val epoch = player.state.value.mediaGeneration
+        check(epoch > previous)
+        picturePendingRestore = PicturePendingRestore(PictureGeneration(mediaRequest, epoch), restore)
+        return setupFailed
+    }
+
+    /** Wait for the new catalog progress reporter to be bound before starting any fallback. */
+    private fun finishDecoderOpen(restore: DecoderReopen?, setupFailed: Boolean) {
+        val epoch = player.state.value.mediaGeneration
+        val attempted = decoderRetry != null
+        decoderRetry = null
+        if (restore == null) {
+            if (attempted) player.reportDecoderRestoreError(epoch, "无法确认同一片源版本和授权，未恢复上次的画面、进度和轨道选择")
+            return
+        }
+        if (!setupFailed) {
+            startDecoderSubtitles(restore, mediaRequest, epoch)
+            return
+        }
+        if (restore.route.useGl) player.reportSdrToneMappingFailure("SDR 兼容模式不可用，正在恢复原画")
+        val source = pictureSource(epoch)
+        if (source == null) player.failPictureTransition("画面处理失败，无法确认播放来源，请用自动原画重试")
+        else recoverPicturePipeline(source, restore, PictureReopenReason.SETUP_RECOVERY)
     }
 
     private fun pictureSource(epoch: Long): PicturePlaybackSource? {
-        if (player.state.value.mediaGeneration != epoch) return null
+        if (pendingMediaOpen != null || player.state.value.mediaGeneration != epoch) return null
         val selected = mutable.value.selected ?: return null
         val raw = playback
         val catalog = catalogPlayback
@@ -1530,8 +1622,10 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         if (temporary != null) return null
         if (listOf(raw != null, catalog != null, local != null, device != null).count { it } != 1) return null
         val bound = raw?.context ?: context
-        if (bound != null && !sessionCurrent(bound)) return null
+        if (bound != null && (!sessionCurrent(bound) || bound.api.sessionHealth.value?.code == SessionHealthCode.ACCOUNT_CHANGED)) return null
         if (local != null && bound != null && bound.account.key != local.accountKey) return null
+        if (raw != null && raw.file.mediaKey != selected.mediaKey || local != null && local.id != selected.downloadId ||
+            device != null && device.file.mediaKey != selected.mediaKey) return null
         val selectedCatalog = catalogSelection
         if (catalog != null && (bound == null || selectedCatalog == null ||
                 catalogRepository?.first !== bound || catalogRepository?.second !== selectedCatalog.repository)) return null
@@ -1558,7 +1652,8 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             mutable.value.selected?.mediaKey != source.selectedKey || context !== source.bound ||
             playback !== source.remote || catalogPlayback !== source.catalog || catalogSelection !== source.catalogSelection ||
             temporaryMedia !== source.temporary || deviceVideo !== source.device) return false
-        if (source.bound != null && !sessionCurrent(source.bound)) return false
+        if (source.bound != null && (!sessionCurrent(source.bound) ||
+                source.bound.api.sessionHealth.value?.code == SessionHealthCode.ACCOUNT_CHANGED)) return false
         if (source.local == null && localPlayback != null || source.local != null &&
             localPlayback?.let { samePictureLocalIdentity(source.local, it) } != true) return false
         return when {
@@ -1570,30 +1665,45 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun verifyPictureSource(source: PicturePlaybackSource) {
+    private suspend fun verifyPictureSource(source: PicturePlaybackSource): Boolean {
         source.remote?.let { binding ->
             val current = history.remote(binding.context.api, binding.file.path, binding.file.wirePath)
-            check(current.identity == binding.identity) { "视频版本已变化" }
+            return current.identity.isNotBlank() && current.identity == binding.identity
         }
         source.local?.let { original ->
             val current = ClientDatabase.get(getApplication()).downloads().get(original.id)
-            check(current != null && samePictureLocalIdentity(original, current)) { "本机视频版本已变化" }
+            return current != null && samePictureLocalIdentity(original, current)
         }
         source.device?.let { original ->
-            withContext(Dispatchers.IO) {
-                val descriptor = getApplication<Application>().contentResolver.openAssetFileDescriptor(original.uri, "r")
-                    ?: error("本机视频不可用")
-                descriptor.use { }
+            return withContext(Dispatchers.IO) {
+                val resolver = getApplication<Application>().contentResolver
+                if (original.uri.scheme == "file") {
+                    val local = java.io.File(requireNotNull(original.uri.path))
+                    if (!local.isFile || local.length() != original.file.size ||
+                        local.lastModified().toString() != original.file.modified) return@withContext false
+                    resolver.openAssetFileDescriptor(original.uri, "r")?.use { true } ?: false
+                } else {
+                    val current = localVideoMetadata(resolver, original.uri, original.file.path)
+                    current.name == original.file.name && current.size == original.file.size
+                }
             }
         }
+        return source.catalog != null
     }
 
     private fun pictureRestore(source: PicturePlaybackSource): DecoderReopen? {
+        if (!pictureSourceCurrent(source)) return null
         val snapshot = player.pictureRestoreSnapshot() ?: return null
-        val prior = picturePendingRestore?.takeIf { it.request == source.request && it.epoch == source.epoch }?.restore
+        // A raw/download open that failed before READY has no local checkpoint. Retry via normal history.
+        if ((source.remote != null || source.local != null) &&
+            !picturePositions.canRestore(source.request, player.state.value, picturePendingRestore?.generation)) return null
+        val prior = picturePendingRestore?.takeIf { it.generation.owns(source.request, source.epoch) }?.restore
         val priorSources = prior?.sources.orEmpty().associateBy { it.key }
         return DecoderReopen(snapshot, source.remote?.identity, source.local,
-            snapshot.externalSources.keys.mapNotNull { subtitleSources[it] ?: priorSources[it] }, device = source.device)
+            snapshot.externalSources.keys.mapNotNull { subtitleSources[it] ?: priorSources[it] },
+            player.pictureState.value.takeIf { it.phase == VideoPicturePhase.ACTIVE }?.adjustments, source.device,
+            retainedPictureRoute(player.sdrToneMappingRequested.value, player.sdrToneMappingState.value.phase, prior?.route),
+            source.bound, source.selectedKey, source.catalog?.verifiedVariant)
     }
 
     /** Explicit opt-in; a renderer-only reopen keeps the currently admitted source and its lease. */
@@ -1611,36 +1721,88 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             player.reportPictureRequestError("播放已结束，请先定位到画面后再切换处理模式")
             return
         }
-        if (pictureReopenJob?.isActive == true || !player.state.value.canSavePosition) {
+        if (pictureReopenJob?.isActive == true ||
+            player.sdrToneMappingState.value.phase == SdrToneMappingPhase.SWITCHING || !player.state.value.canSavePosition) {
             player.reportPictureRequestError("请等待播放位置、音轨和字幕恢复后再试")
             return
         }
         val source = pictureSource(player.state.value.mediaGeneration)
         if (source == null) { player.reportPictureRequestError("当前播放来源已变化，请重新打开视频"); return }
         player.beginPictureTransition(enabled)
-        startPictureReopen(source, if (enabled) adjustments else null, previous, fallback = false)
+        startPictureReopen(source, if (enabled) adjustments else null, previous, PictureReopenReason.USER)
+    }
+
+    private enum class PictureEvent {
+        REQUEST, STALE, ALREADY_REQUESTED, BLOCKED, NO_SOURCE, CHECK_SOURCE, REJECTED, REOPENED, SETUP_FAILED, FAILED
+    }
+
+    private fun tracePicture(id: Long, event: PictureEvent, epoch: Long, route: PictureRoute?,
+        reason: PictureReopenReason, wantsPlay: Boolean? = null) {
+        if (!BuildConfig.DEBUG) return
+        val state = player.state.value
+        val source = when {
+            deviceVideo != null -> "device"
+            localPlayback != null -> "download"
+            catalogPlayback != null -> "catalog"
+            playback != null -> "remote"
+            temporaryMedia != null -> "preview"
+            else -> "unknown"
+        }
+        android.util.Log.i("FilewayPicture", "time=${android.os.SystemClock.elapsedRealtime()} id=$id event=$event " +
+            "reason=$reason route=$route source=$source request=$mediaRequest from=$epoch epoch=${state.mediaGeneration} " +
+            "foreground=$foreground positionReady=${state.canSavePosition} wantsPlay=$wantsPlay frame=${state.firstFrameRendered} " +
+            "picture=${player.pictureState.value.phase} mapping=${player.sdrToneMappingState.value.phase}")
     }
 
     fun setSdrToneMapping(enabled: Boolean, expectedGeneration: Long) {
-        if (expectedGeneration != player.state.value.mediaGeneration || android.os.Build.VERSION.SDK_INT < 31 ||
-            pictureReopenJob?.isActive == true || !player.state.value.canSavePosition || player.state.value.ended) return
-        if (player.sdrToneMappingRequested.value == enabled) return
+        val id = ++pictureOperation
+        val route = if (enabled) PictureRoute.DECODER_SDR else PictureRoute.ORIGINAL
+        fun trace(event: PictureEvent) = tracePicture(id, event, expectedGeneration, route, PictureReopenReason.USER)
+        trace(PictureEvent.REQUEST)
+        val state = player.state.value
         val previous = player.pictureState.value
-        if (previous.phase != VideoPicturePhase.ORIGINAL) return
+        if (expectedGeneration != state.mediaGeneration || expectedGeneration != previous.mediaGeneration) {
+            trace(PictureEvent.STALE)
+            return
+        }
+        val phase = player.sdrToneMappingState.value.phase
+        if (player.sdrToneMappingRequested.value == enabled) {
+            trace(PictureEvent.ALREADY_REQUESTED)
+            if (enabled && phase == SdrToneMappingPhase.UNCONFIRMED)
+                player.reportPictureRequestError("SDR 输出尚未确认，请先恢复自动原画再重试")
+            return
+        }
+        val blocked = pictureSwitchBlocked(state, previous, phase, android.os.Build.VERSION.SDK_INT,
+            mutable.value.busy || pictureReopenJob?.isActive == true,
+            temporaryPreview = temporaryMedia != null) ?: if (enabled) sdrSourceUnavailable(state.sourceDynamicRange) else null
+        if (blocked != null) {
+            trace(PictureEvent.BLOCKED)
+            // A second tap must not replace the first operation's pending status with an error.
+            if (previous.phase in setOf(VideoPicturePhase.ORIGINAL, VideoPicturePhase.ACTIVE) &&
+                phase != SdrToneMappingPhase.SWITCHING) player.reportPictureRequestError(blocked)
+            return
+        }
         val source = pictureSource(expectedGeneration) ?: run {
+            trace(PictureEvent.NO_SOURCE)
             player.reportPictureRequestError("当前来源暂不支持切换，请重新打开视频"); return
         }
         player.beginPictureTransition(enabled = false)
-        startPictureReopen(source, null, previous, fallback = false, toneMapping = enabled)
+        startPictureReopen(source, null, previous, PictureReopenReason.USER, route = route, operationId = id)
     }
 
     private fun recoverPicturePipeline(epoch: Long): Boolean {
         val source = pictureSource(epoch) ?: return false
         val restore = pictureRestore(source) ?: return false
-        val previous = player.pictureState.value
-        player.beginPictureTransition(enabled = false, error = "画面处理失败")
-        startPictureReopen(source, null, previous, fallback = true, captured = restore, toneMapping = false)
+        recoverPicturePipeline(source, restore, PictureReopenReason.RECOVERY)
         return true
+    }
+
+    private fun recoverPicturePipeline(source: PicturePlaybackSource, restore: DecoderReopen, reason: PictureReopenReason) {
+        val previous = player.pictureState.value
+        val route = retainedPictureRoute(player.sdrToneMappingRequested.value,
+            player.sdrToneMappingState.value.phase, restore.route)
+        player.beginPictureTransition(enabled = false, error = if (route.requestSdr) null else "画面处理失败")
+        startPictureReopen(source, null, previous, reason, captured = restore, route = route)
     }
 
     /** A decoder that did not produce SDR may retry once using the same source and state. */
@@ -1649,36 +1811,60 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         val restore = pictureRestore(source) ?: return false
         val previous = player.pictureState.value
         player.beginPictureTransition(enabled = false)
-        startPictureReopen(source, null, previous, fallback = false, captured = restore, toneMapping = true, useGl = true)
+        startPictureReopen(source, null, previous, PictureReopenReason.GL_FALLBACK, captured = restore, route = PictureRoute.GL_SDR)
         return true
     }
 
     private fun startPictureReopen(source: PicturePlaybackSource, target: VideoPictureAdjustments?,
-        previous: VideoPictureState, fallback: Boolean, captured: DecoderReopen? = null,
-        toneMapping: Boolean = player.sdrToneMappingRequested.value, useGl: Boolean = false) {
-        pictureReopenJob?.cancel()
+        previous: VideoPictureState, reason: PictureReopenReason, captured: DecoderReopen? = null,
+        route: PictureRoute? = null, operationId: Long = ++pictureOperation) {
         val job = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            val owner = coroutineContext[Job]
             var reopening = false
-            var prepared: DecoderReopen? = captured
+            var prepared: DecoderReopen? = null
+            fun reject(message: String) {
+                val state = player.state.value
+                if (pictureReopenJob !== owner || mediaRequest != source.request || state.mediaGeneration != source.epoch) {
+                    tracePicture(operationId, PictureEvent.STALE, source.epoch, route, reason)
+                    return
+                }
+                tracePicture(operationId, PictureEvent.REJECTED, source.epoch, route, reason)
+                if (reason == PictureReopenReason.GL_FALLBACK) player.reportSdrToneMappingFailure(message)
+                val canKeepPlaying = state.canSavePosition && state.error == null &&
+                    previous.phase in setOf(VideoPicturePhase.ORIGINAL, VideoPicturePhase.ACTIVE)
+                if (reason.requiresPlaybackRetry(canKeepPlaying)) {
+                    if (reason == PictureReopenReason.SETUP_RECOVERY)
+                        decoderRetry = captured?.copy(player = captured.player.withCurrentPlayIntent(player.wantsPlay),
+                            picture = null, route = PictureRoute.ORIGINAL)
+                    val retry = if (player.sdrToneMappingRequested.value) "请用自动原画重试" else "请重试播放"
+                    player.failPictureTransition("${state.error ?: message}，$retry")
+                } else player.cancelPictureTransition(previous, message)
+            }
             try {
-                if (!foreground) pictureForeground.first { it }
-                if (!pictureSourceCurrent(source)) return@launch
-                verifyPictureSource(source)
-                currentCoroutineContext().ensureActive()
-                if (!pictureSourceCurrent(source)) return@launch
-                if (!foreground) pictureForeground.first { it }
-                if (!pictureSourceCurrent(source)) return@launch
-                if (!fallback && !(useGl && captured != null) && !player.state.value.canSavePosition) {
-                    player.cancelPictureTransition(previous, "播放位置尚未确认，请稍后再试")
+                tracePicture(operationId, PictureEvent.CHECK_SOURCE, source.epoch, route, reason)
+                do {
+                    if (!foreground) pictureForeground.first { it }
+                    if (!pictureSourceCurrent(source) || !verifyPictureSource(source) || !pictureSourceCurrent(source)) {
+                        reject("视频来源或版本已变化，无法切换画面")
+                        return@launch
+                    }
+                    currentCoroutineContext().ensureActive()
+                } while (!foreground)
+                if (pictureReopenJob !== owner) return@launch
+                val state = player.state.value
+                if (reason == PictureReopenReason.USER && (state.ended || !state.canSavePosition)) {
+                    reject(if (state.ended) "播放已结束，请先回到片中再切换" else "播放位置尚未确认，请稍后再试")
                     return@launch
                 }
-                val restore = if (captured != null) {
-                    val latest = player.pictureRestoreSnapshot()
-                    if (latest == null) captured else captured.copy(player = captured.player.copy(
-                        positionMs = latest.positionMs, wantsPlay = latest.wantsPlay, baseRate = latest.baseRate,
-                        volume = latest.volume, subtitleDelayMs = latest.subtitleDelayMs,
-                    ))
-                } else pictureRestore(source) ?: error("无法读取当前播放状态")
+                if (reason == PictureReopenReason.USER && route == PictureRoute.DECODER_SDR) {
+                    sdrSourceUnavailable(state.sourceDynamicRange)?.let { reject(it); return@launch }
+                }
+                // A setup exception precedes volume, track and media assignment on the failed engine.
+                // Otherwise take the latest user choices, including changes made during preflight.
+                val latest = (if (reason == PictureReopenReason.SETUP_RECOVERY) captured else pictureRestore(source) ?: captured)
+                    ?: run { reject("无法读取当前播放状态"); return@launch }
+                val restore = latest.copy(player = latest.player.withCurrentPlayIntent(player.wantsPlay),
+                    picture = target, route = route ?: latest.route)
                 prepared = restore
                 val policy = player.state.value.videoDecodePolicy
                 source.catalog?.progress?.capture(player.state.value, immediate = true)
@@ -1687,41 +1873,61 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                 try {
                     reopening = true
                     player.openRestoring(source.url, restore.player, restore.player.wantsPlay,
-                        policy, source.factory, picture = target, pictureTransition = true, requestSdr = toneMapping, sdrUseGl = useGl)
+                        policy, source.factory, picture = target, pictureTransition = true,
+                        requestSdr = restore.route.requestSdr, sdrUseGl = restore.route.useGl)
                     val nextEpoch = player.state.value.mediaGeneration
                     check(nextEpoch > source.epoch) { "播放器代次未更新" }
                     if (source.catalog != null && !source.catalog.progress.rebind(source.catalog.connection, source.epoch, nextEpoch)) {
                         player.failPictureTransition("播放会话已变化，请重新打开视频")
                         return@launch
                     }
-                    picturePendingRestore = PicturePendingRestore(source.request, nextEpoch, restore)
-                    try { restoreDecoderSubtitles(restore, source.request, nextEpoch) }
-                    catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: Exception) { player.reportDecoderRestoreError(nextEpoch, "外挂字幕恢复失败，请重新添加") }
+                    picturePendingRestore = PicturePendingRestore(PictureGeneration(source.request, nextEpoch), restore)
+                    tracePicture(operationId, PictureEvent.REOPENED, source.epoch, restore.route, reason, restore.player.wantsPlay)
+                    if (reason.recovering && restore.route.requestSdr)
+                        player.reportDecoderRestoreError(nextEpoch, "画面增强不可用，已关闭增强并重新请求 SDR 输出")
+                    startDecoderSubtitles(restore, source.request, nextEpoch)
                 } finally {
                     cleanup.launch { oldSubtitles.forEach { runCatching { it.release() } } }
                 }
-            } catch (cancelled: CancellationException) { throw cancelled }
+            } catch (cancelled: CancellationException) {
+                reject("画面切换已取消")
+                throw cancelled
+            }
             catch (failure: Exception) {
+                if (pictureReopenJob !== owner || mediaRequest != source.request) return@launch
                 val currentEpoch = player.state.value.mediaGeneration
                 val retry = source.copy(epoch = currentEpoch)
-                if (failure is PicturePipelineSetupException && reopening && (target != null || useGl) && !fallback &&
+                val restore = prepared
+                if (failure is PicturePipelineSetupException && reopening && restore != null && !reason.recovering &&
                     currentEpoch > source.epoch && pictureSourceCurrent(retry)) {
+                    tracePicture(operationId, PictureEvent.SETUP_FAILED, source.epoch, restore.route, reason)
                     if (source.catalog != null && !source.catalog.progress.rebind(source.catalog.connection, source.epoch, currentEpoch)) {
                         player.failPictureTransition("播放会话已变化，请重新打开视频")
                     } else {
-                        if (useGl) player.reportSdrToneMappingFailure("SDR 兼容模式不可用，正在恢复原画")
-                        player.beginPictureTransition(enabled = false, error = "画面处理失败")
-                        startPictureReopen(retry, null, previous, fallback = true, captured = prepared,
-                            toneMapping = if (useGl) false else toneMapping)
+                        picturePendingRestore = PicturePendingRestore(PictureGeneration(source.request, currentEpoch), restore)
+                        if (restore.route.useGl) player.reportSdrToneMappingFailure("SDR 兼容模式不可用，正在恢复原画")
+                        recoverPicturePipeline(retry, restore, PictureReopenReason.SETUP_RECOVERY)
                     }
-                } else if (pictureSourceCurrent(if (reopening && currentEpoch > source.epoch) retry else source)) {
-                    if (fallback || reopening) player.failPictureTransition("无法重建播放器，请重新打开视频")
-                    else player.cancelPictureTransition(previous, "视频来源已变化或暂时无法确认，未更改画面设置")
+                } else if (reopening && pictureSourceCurrent(retry)) {
+                    tracePicture(operationId, PictureEvent.FAILED, source.epoch, route, reason)
+                    decoderRetry = restore?.copy(picture = null, route = PictureRoute.ORIGINAL)
+                    val message = if (restore?.route?.requestSdr == true) "SDR 兼容模式未能启动，请用自动原画重试"
+                        else "无法重建播放器，请重试播放"
+                    player.failPictureTransition(message)
+                } else {
+                    reject(when {
+                        failure is SecurityException || failure is ServiceException && failure.status in setOf(401, 403) ->
+                            "无法确认视频读取权限，请重新选择片源"
+                        source.device != null -> "本机视频暂时无法读取"
+                        source.local != null -> "无法确认下载文件，请检查本机存储"
+                        else -> "暂时无法确认视频来源，请检查连接"
+                    })
                 }
             }
         }
+        val superseded = pictureReopenJob
         pictureReopenJob = job
+        superseded?.cancel()
         job.start()
     }
     private fun openQueued(file: ResourceRef, queue: MediaQueue?, autoplay: Boolean = true, decoderRestore: DecoderReopen? = null) {
@@ -1749,6 +1955,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             operation = viewModelScope.launch {
                 try {
                     endPlayback()
+                    decoderRetry = decoderRestore
                     mediaClosing?.join()
                     currentCoroutineContext().ensureActive()
                     if (generation != expected || mediaRequest != request || context != bound) return@launch
@@ -1787,7 +1994,6 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                     pendingOpenFromPlayer = false
                     lastSaved = null
                     mutable.value = mutable.value.copy(selected = file, busy = false, stage = "", progressStatus = null)
-                    val restore = decoderRestore?.takeIf { it.remoteIdentity == remote.identity }
                     val sourceFactory = if (video)
                         videoStreamCache.prepare(bound.owner, remote.identity, key, url, -1L, null, 0L, 0L,
                             verifyRawVersion = true,
@@ -1795,30 +2001,22 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                             playbackPosition = { player.state.value.positionMs }) else null
                     if (generation != expected || mediaRequest != request || context !== bound) return@launch
                     playback?.takeIf { it.context === bound && it.identity == remote.identity }?.sourceFactory = sourceFactory
-                    var pictureFallbackStarted = false
-                    if (restore != null) {
-                        try {
-                            player.openRestoring(url, restore.player, foreground && autoplay, playbackPreferences.videoDecodePolicy.value, sourceFactory,
-                                picture = restore.picture, pictureTransition = restore.picture != null)
-                            if (restore.picture != null) picturePendingRestore = PicturePendingRestore(request, player.state.value.mediaGeneration, restore)
-                        } catch (failure: PicturePipelineSetupException) {
-                            if (restore.picture == null) throw failure
-                            val epoch = player.state.value.mediaGeneration
-                            picturePendingRestore = PicturePendingRestore(request, epoch, restore)
-                            if (!recoverPicturePipeline(epoch)) throw failure
-                            pictureFallbackStarted = true
-                        }
+                    val restore = decoderRestore?.takeIf {
+                        it.matchesCurrentSelection() && it.bound === bound &&
+                            remote.identity.isNotBlank() && it.remoteIdentity == remote.identity
                     }
-                    else {
-                        player.open(url, resume, autoplay = foreground && autoplay, videoDecodePolicy = playbackPreferences.videoDecodePolicy.value,
+                    val setupFailed = if (restore != null) {
+                        openDecoderRestoring(url, restore, sourceFactory)
+                    } else {
+                        player.open(url, resume, autoplay = autoplayOnAdmission(request, pausedOpenRequest, foreground, autoplay),
+                            videoDecodePolicy = playbackPreferences.videoDecodePolicy.value,
                             dataSourceFactory = sourceFactory)
-                        if (decoderRestore != null) player.reportDecoderRestoreError(player.state.value.mediaGeneration,
-                            "媒体版本已变化，未应用旧的解码切换恢复状态")
+                        false
                     }
                     observeTransfer(bound, url)
                     saveTimer?.cancel()
                     saveTimer = viewModelScope.launch { while (true) { delay(10_000); if (player.state.value.playing) saveProgress() } }
-                    if (restore != null && !pictureFallbackStarted) restoreDecoderSubtitles(restore, request, player.state.value.mediaGeneration)
+                    finishDecoderOpen(restore, setupFailed)
                 } catch (error: Exception) {
                     if (error !is CancellationException && generation == expected && mediaRequest == request) {
                         pendingMediaOpen = null
@@ -1847,7 +2045,9 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             busy = true, stage = "正在打开本机文件", error = null)
         operation = viewModelScope.launch {
             try {
-                endPlayback(); mediaClosing?.join()
+                endPlayback()
+                decoderRetry = decoderRestore
+                mediaClosing?.join()
                 val item = ClientDatabase.get(getApplication()).downloads().get(file.downloadId) ?: error("下载记录已移除")
                 currentCoroutineContext().ensureActive()
                 if (mediaRequest != request) return@launch
@@ -1891,39 +2091,30 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                         if (local == null && legacy != null && (remote == null || legacy.updatedAt > remote.updatedAt)) {
                             history.save(legacy)
                         }
+                        currentCoroutineContext().ensureActive()
+                        if (mediaRequest != request) return@launch
                         localPlayback = prepared; lastSaved = null
                         mutable.value = mutable.value.copy(selected = file, busy = false, stage = "",
                             progressStatus = if (identity.isBlank()) "续播仅保存本机" else "续播将自动同步", downloadBytesPerSecond = 0)
                         val uri = android.net.Uri.Builder().scheme("fileway-download").authority(item.id).appendPath(item.name).build().toString()
                         val original = decoderRestore?.local
-                        val restore = decoderRestore?.takeIf { original != null && samePictureLocalIdentity(original, item) }
+                        val restore = decoderRestore?.takeIf {
+                            it.matchesCurrentSelection() && original != null && samePictureLocalIdentity(original, item)
+                        }
                         val localSourceFactory = DownloadDataSource.Factory(getApplication())
                         localPlaybackFactory = localSourceFactory
-                        var pictureFallbackStarted = false
-                        if (restore != null) {
-                            try {
-                                player.openRestoring(uri, restore.player, foreground && autoplay,
-                                    playbackPreferences.videoDecodePolicy.value, localSourceFactory,
-                                    picture = restore.picture, pictureTransition = restore.picture != null)
-                                if (restore.picture != null) picturePendingRestore = PicturePendingRestore(request, player.state.value.mediaGeneration, restore)
-                            } catch (failure: PicturePipelineSetupException) {
-                                if (restore.picture == null) throw failure
-                                val epoch = player.state.value.mediaGeneration
-                                picturePendingRestore = PicturePendingRestore(request, epoch, restore)
-                                if (!recoverPicturePipeline(epoch)) throw failure
-                                pictureFallbackStarted = true
-                            }
-                        }
-                        else {
-                            player.open(uri, resume, foreground && autoplay, playbackPreferences.videoDecodePolicy.value, localSourceFactory)
-                            if (decoderRestore != null) player.reportDecoderRestoreError(player.state.value.mediaGeneration,
-                                "本机媒体来源或版本已变化，未应用旧的解码切换恢复状态")
+                        val setupFailed = if (restore != null) {
+                            openDecoderRestoring(uri, restore, localSourceFactory)
+                        } else {
+                            player.open(uri, resume, autoplayOnAdmission(request, pausedOpenRequest, foreground, autoplay),
+                                playbackPreferences.videoDecodePolicy.value, localSourceFactory)
+                            false
                         }
                         saveTimer = viewModelScope.launch { while (true) { delay(10_000); if (player.state.value.playing) saveProgress() } }
                         // The reopen is now established; subtitle restoration must not
                         // keep the initial-open navigation flags alive.
                         pendingMediaOpen = null; pendingOpenFromPlayer = false
-                        if (restore != null && !pictureFallbackStarted) restoreDecoderSubtitles(restore, request, player.state.value.mediaGeneration)
+                        finishDecoderOpen(restore, setupFailed)
                     }
                     null -> {
                         check(item.complete) { "文档下载完成后即可内置查看" }
@@ -2221,7 +2412,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         localPlayback?.let { return "${it.accountKey}/download/${it.id}/${DownloadPlaybackProgress.sourceIdentity(it)}" }
         val selected = catalogSelection ?: return null
         val bound = subtitleSourceContext() ?: return null
-        val v = selected.variant
+        val v = catalogPlayback?.verifiedVariant?.takeIf { it === selected.variant } ?: return null
         return "${bound.owner}/catalog/${v.ref.libraryId}/${v.ref.itemId}/${v.variantId}/${v.fileRevision}/${v.identityEpoch}/${v.mappingRevision}"
     }
     private fun serverSubtitleSourceKey(bound: SessionContext, file: ResourceRef) = cache.serverSubtitles.key(
@@ -2337,11 +2528,20 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
-    private suspend fun restoreDecoderSubtitles(restore: DecoderReopen, request: Long, epoch: Long) {
-        try { importDecoderSubtitles(restore, request, epoch) }
-        catch (cancelled: CancellationException) {
-            player.cancelDecoderRestore(epoch)
-            throw cancelled
+    private fun startDecoderSubtitles(restore: DecoderReopen, request: Long, epoch: Long) {
+        // Preflight must not cancel pending track choices if the original engine keeps playing.
+        // Supersede the import only after a new engine has actually taken ownership.
+        pictureSubtitleJob?.cancel()
+        pictureSubtitleJob = viewModelScope.launch {
+            try { importDecoderSubtitles(restore, request, epoch) }
+            catch (cancelled: CancellationException) {
+                player.cancelDecoderRestore(epoch)
+                throw cancelled
+            }
+            catch (_: Exception) {
+                if (mediaRequest == request && player.state.value.mediaGeneration == epoch)
+                    player.finishDecoderRestore(epoch, listOf("外挂字幕恢复失败，请重新添加"))
+            }
         }
     }
     private suspend fun importDecoderSubtitles(restore: DecoderReopen, request: Long, epoch: Long) {
@@ -2885,6 +3085,8 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         }
     }
     fun pausePlayback() {
+        pausedOpenRequest = mediaRequest
+        decoderRetry = decoderRetry?.let { it.copy(player = it.player.withCurrentPlayIntent(false)) }
         if (resumeOperation?.isActive == true) {
             resumeOperation?.cancel()
             mutable.value = mutable.value.copy(busy = false, stage = "")
@@ -2952,7 +3154,12 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     private fun endPlayback() {
         catalogQueueSwitch?.cancel(); catalogQueueSwitch = null
         automaticSubtitleRestore?.cancel(); automaticSubtitleRestore = null; automaticSubtitleEpoch = null
-        pictureReopenJob?.cancel(); pictureReopenJob = null; picturePendingRestore = null
+        val reopen = pictureReopenJob
+        pictureReopenJob = null
+        reopen?.cancel()
+        pictureSubtitleJob?.cancel(); pictureSubtitleJob = null
+        picturePendingRestore = null
+        decoderRetry = null
         val catalog = catalogPlayback
         catalog?.progress?.capture(player.state.value, immediate = true)
         catalogPlayback = null
