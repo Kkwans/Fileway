@@ -214,6 +214,7 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
             .put("clearing",cache.clearing || cache.releasing).put("prefetchPaused",cache.prefetchPaused)
             .put("rewindMinutes",cache.retention?.rewindMinutes).put("exitMinutes",cache.retention?.exitMinutes)
             .put("rewindForever", cache.retention?.rewindForever)
+            .put("exitForever", cache.retention?.exitForever)
             .put("minMiB",TvVideoCache.MIN_MIB).put("maxMiB",TvVideoCache.MAX_MIB)
             .put("ranges",JSONArray(cache.ranges.take(40).map{JSONObject().put("startMs",it.startMs).put("endMs",it.endMs)})))
         content.getJSONObject("preferences").put("decoder", model.media.playbackPreferences.videoDecodePolicy.value.name)
@@ -349,6 +350,8 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
                 "cacheRewindForever" -> model.media.cache.setRetentionConfirmed(
                     rewindForever = p.get("value") as? Boolean ?: error("回退保留设置无效"))
                 "cacheExitMinutes"->model.media.cache.setRetentionConfirmed(exitMinutes=p.getInt("value"))
+                "cacheExitForever" -> model.media.cache.setRetentionConfirmed(
+                    exitForever = p.get("value") as? Boolean ?: error("退出后保留设置无效"))
                 "decoder"->model.media.setVideoDecodePolicy(VideoDecodePolicy.valueOf(p.getString("value")))
                 else->error("设置不支持")
             }

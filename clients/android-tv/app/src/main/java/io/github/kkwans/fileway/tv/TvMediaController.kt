@@ -110,7 +110,7 @@ class TvMediaController(
     private val application: Application, private val scope: CoroutineScope, private val history: PlaybackHistory,
     private val current: () -> SessionContext?,
 ) {
-    internal val cache=TvVideoCache(application,scope)
+    internal val cache = TvVideoCache(application, scope, ::restoreDisplacedPlayback)
     private val directMeter = TvStreamMeter()
     internal val directSpeed = directMeter.speed
     private val seekEvents = MutableSharedFlow<Pair<Long, TvSeekCue>>(extraBufferCapacity = 1,
@@ -287,7 +287,7 @@ class TvMediaController(
         retryRequest = TvPlaybackRetry(owner, expected) { openLocal(record) }
         val file = ResourceRef("", "", record.name, false, record.type, record.expectedSize, record.modified, record.id)
         mutable.value = TvMediaState(file = file, mode = mutable.value.mode, busy = true, downloadSource = true, mediaEpoch = expected)
-        operation = scope.launch {
+        operation = scope.launch(cache.request()) {
             try {
                 saveProgress()
                 localDownloadJob?.join()
@@ -350,7 +350,7 @@ class TvMediaController(
             openCatalog(repo, item, fromStart, checkpoint, restore, externalSubtitle)
         }
         mutable.value = TvMediaState(file = file, mode = mutable.value.mode, busy = true, catalogSource = true, mediaEpoch = expected)
-        operation = scope.launch {
+        operation = scope.launch(cache.request()) {
             try {
                 lock.withLock {
                     disposeBinding()
@@ -445,7 +445,7 @@ class TvMediaController(
         retryRequest = TvPlaybackRetry(owner, expected) { openUGreenPlayback(repo, video, file, resumeMs, restore) }
         mutable.value = TvMediaState(file = display, mode = mutable.value.mode, busy = true, catalogSource = true,
             ugreenSource = true, mediaEpoch = expected)
-        operation = scope.launch {
+        operation = scope.launch(cache.request()) {
             try {
                 lock.withLock {
                     disposeBinding()
@@ -525,7 +525,7 @@ class TvMediaController(
             openMedia(file, mutable.value.queue?.items ?: candidates, requested, restart)
         }
         mutable.value = TvMediaState(file = file, queue = queue, mode = mode, busy = true, mediaEpoch = expected)
-        operation = scope.launch {
+        operation = scope.launch(cache.request()) {
             lock.withLock {
                 var openingStage = "准备媒体"
                 try {
@@ -868,7 +868,7 @@ class TvMediaController(
         switchInProgress = true
         val transition = ++presentationRevision
         mutable.update { it.copy(busy = true) }
-        operation = scope.launch {
+        operation = scope.launch(cache.request()) {
             try {
                 val old = requireNotNull(window)
                 val source = requireNotNull(binding)
@@ -930,7 +930,7 @@ class TvMediaController(
         switchInProgress = true
         requestedPresentation = mode to useSdr
         mutable.update { it.copy(busy = true, error = null) }
-        operation = scope.launch {
+        operation = scope.launch(cache.request()) {
             var candidate: PreviewLease? = null
             var openAttempted = false
             var committed = false
@@ -1758,6 +1758,29 @@ class TvMediaController(
     }
     fun imageReady(resourceKey:String,expected:Long) { if(epoch==expected&&mutable.value.file?.mediaKey==resourceKey)mutable.update{it.copy(imageReady=true)} }
     fun navigateQueue(delta: Int) { val queue = state.value.queue ?: return; queue.select(queue.index + delta)?.let { open(it.current, it.items) } }
+    private fun restoreDisplacedPlayback(displaced: Boolean) {
+        // A lease request from an earlier foreground visit is no longer valid.
+        if (mutable.value.busy && !mutable.value.downloadSource) {
+            retry()
+            return
+        }
+        if (!displaced || !ownsActivePlayback() || player.state.value.ended) return
+        val catalog = catalogSelection
+        if (catalog != null && mutable.value.catalogSource) {
+            val snapshot = player.decoderRestoreSnapshot() ?: return
+            val external = snapshot.externalSubtitle?.sourceKey?.let { externalRefs[it]?.file }
+                ?: (subtitleIntent as? SubtitleIntent.External)?.file
+            val restore = if (snapshot.subtitleMode == DecoderSubtitleMode.EXTERNAL && external == null)
+                subtitleRestore(snapshot, SubtitleIntent.Off) else snapshot
+            openCatalog(catalog.repository, catalog.variant, restore = restore.copy(wantsPlay = false),
+                externalSubtitle = external)
+        } else {
+            // File and UGreen retries already revalidate the source and use
+            // the last confirmed checkpoint with the paused decoder state.
+            retry()
+        }
+    }
+
     fun retry() {
         retryRequest?.retry(current(), epoch)
     }
@@ -1865,9 +1888,9 @@ class TvMediaController(
         // Restore browsing before waiting for lease/cache IO. The old surface
         // must not stay visible while its retired cache files are removed.
         if(closeUi)mutable.update{TvMediaState(mode=it.mode)}
+        cache.stop();window = null
         playbackLease?.release(); playbackLease = null
         catalogLease?.release(); catalogLease = null
-        cache.stop();window = null
         leases.forEach { it.release() }; leases.clear()
         externalRefs.clear()
         localRefs.clear()

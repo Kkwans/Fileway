@@ -29,14 +29,44 @@ data class PlaybackCacheRetention(
     val rewindMinutes: Int,
     val exitMinutes: Int,
     val rewindForever: Boolean = false,
+    val exitForever: Boolean = false,
 ) {
     init { require(rewindMinutes in 0..30 && exitMinutes in 0..43200) }
 
     internal val rewindMs: Long get() = if (rewindForever) Long.MAX_VALUE else rewindMinutes * 60_000L
 
-    internal fun updated(minutes: Int?, exit: Int?, forever: Boolean?) = PlaybackCacheRetention(
+    internal fun updated(minutes: Int?, exit: Int?, forever: Boolean?, keepAfterExit: Boolean? = null) = PlaybackCacheRetention(
         minutes ?: rewindMinutes, exit ?: exitMinutes, forever ?: (minutes == null && rewindForever),
+        keepAfterExit ?: (exit == null && exitForever),
     )
+}
+
+internal data class PlaybackRetentionPlan(
+    val expired: Set<String>,
+    val retained: Map<String, Long>,
+    val nextDeadlineMs: Long?,
+)
+
+/** The persisted timestamp is never advanced by an inspection or by a timer. */
+internal fun PlaybackCacheRetention.plan(
+    now: Long, present: Set<String>, live: Set<String>, records: Map<String, *>,
+): PlaybackRetentionPlan {
+    val expired = mutableSetOf<String>()
+    val retained = mutableMapOf<String, Long>()
+    var next: Long? = null
+    val grace = exitMinutes * 60_000L
+    for (prefix in present) {
+        if (prefix in live) continue
+        val at = records[prefix] as? Long
+        if (prefix.startsWith("temporary-") || at == null || at <= 0L ||
+            (!exitForever && (grace == 0L || now - at >= grace))) {
+            expired += prefix
+        } else {
+            retained[prefix] = at
+            if (!exitForever) next = minOf(next ?: Long.MAX_VALUE, at.coerceAtMost(Long.MAX_VALUE - grace) + grace)
+        }
+    }
+    return PlaybackRetentionPlan(expired, retained, next)
 }
 
 /** Only network transfers own bytes. A cached file read or a pre-seek

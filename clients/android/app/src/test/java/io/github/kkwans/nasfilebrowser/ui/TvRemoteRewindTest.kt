@@ -5,6 +5,48 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TvRemoteRewindTest {
+    @Test fun exitZeroExpiresAndLegacyDoesNotInferForeverFromRewind() {
+        val cache = JSONObject().put("exitMinutes", 0).put("rewindForever", true)
+        for (flag in listOf(null, JSONObject.NULL, "true", 1)) {
+            val exit = requireNotNull(TvRemoteExitRetention.from(cache.put("exitForever", flag)))
+            assertNull(exit.forever)
+            assertEquals(0, exit.selectedMinutes)
+            assertTrue(runCatching { exit.payload(null) }.isFailure)
+            assertEquals("cacheExitMinutes", exit.payload(30).getString("key"))
+        }
+    }
+
+    @Test fun exitForeverPreservesTheFiniteValueAndOnlyChangesExitRetention() {
+        val cache = JSONObject().put("exitMinutes", 20160).put("exitForever", false)
+            .put("rewindMinutes", 2).put("rewindForever", false)
+        val finite = requireNotNull(TvRemoteExitRetention.from(cache))
+        assertEquals(20160, finite.selectedMinutes)
+        val enable = finite.payload(null)
+        assertEquals("cacheExitForever", enable.getString("key"))
+        assertEquals(true, enable.get("value"))
+        assertEquals(2, enable.length())
+        val permanent = requireNotNull(TvRemoteExitRetention.from(cache.put("exitForever", true)))
+        assertNull(permanent.selectedMinutes)
+        assertEquals(20160, permanent.minutes)
+        assertEquals(2, TvRemoteRewind.from(cache)?.selectedMinutes)
+        for (minutes in listOf(0, 30, 1440, 1441, 20160, 43200)) {
+            val request = permanent.payload(minutes)
+            assertEquals("cacheExitMinutes", request.getString("key"))
+            assertEquals(minutes, request.get("value"))
+            assertEquals(2, request.length())
+        }
+        assertTrue(runCatching { permanent.payload(-1) }.isFailure)
+        assertTrue(runCatching { permanent.payload(43201) }.isFailure)
+    }
+
+    @Test fun malformedExitMinutesNeverBecomeImmediateExpiry() {
+        val cache = JSONObject().put("exitForever", false)
+        assertNull(TvRemoteExitRetention.from(cache))
+        for (value in listOf(-1, 43201, 30.5, "0", JSONObject.NULL, 4_294_967_296L)) {
+            assertNull(TvRemoteExitRetention.from(cache.put("exitMinutes", value)))
+        }
+    }
+
     @Test fun legacyCacheNeverWritesThePermanentKey() {
         val cache = JSONObject().put("rewindMinutes", 2)
         for (flag in listOf(null, JSONObject.NULL, "true", 1)) {
