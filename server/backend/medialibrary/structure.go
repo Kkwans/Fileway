@@ -1593,6 +1593,18 @@ func (store *Store) GetFileIdentification(ctx context.Context, actor uint, libra
 	return &value, nil
 }
 
+// Start with every variant of this file, including other editions of a
+// combined episode. The mapping index alone has no source-file prefix.
+const coveredEpisodeIDsQuery = `SELECT DISTINCT i.id
+FROM variant v INDEXED BY variant_file
+CROSS JOIN file_item_mapping m INDEXED BY file_item_mapping_active
+ ON m.library_id=v.library_id AND m.variant_id=v.id AND m.source_file_id=v.source_file_id AND m.active=1
+JOIN library_item i ON i.library_id=m.library_id AND i.id=m.item_id
+WHERE v.library_id=? AND v.source_file_id=? AND COALESCE(m.binding_id,'')=? AND m.binding_epoch=?
+ AND i.kind='episode' AND (m.confirmed_by='manual' OR m.evidence_id IS NULL OR EXISTS(
+  SELECT 1 FROM identification_evidence ie WHERE ie.id=m.evidence_id AND ie.match_state!='needs_review'))
+ORDER BY i.id LIMIT 129`
+
 // GetStructureFileMapping describes one already-selected variant. Callers must
 // authorize that source and every covered item independently before publishing
 // it; filtered IDs and counts must never be inferred from hidden mappings.
@@ -1612,7 +1624,7 @@ func (store *Store) GetStructureFileMapping(ctx context.Context, actor uint, lib
 		return nil, err
 	}
 	value.IndependentStart = value.Role != "combined"
-	rows, err := store.db.QueryContext(ctx, `SELECT DISTINCT i.id FROM file_item_mapping m JOIN library_item i ON i.library_id=m.library_id AND i.id=m.item_id WHERE m.library_id=? AND m.source_file_id=? AND m.binding_id=? AND m.binding_epoch=? AND m.active=1 AND i.kind='episode' AND (m.confirmed_by='manual' OR m.evidence_id IS NULL OR EXISTS(SELECT 1 FROM identification_evidence ie WHERE ie.id=m.evidence_id AND ie.match_state!='needs_review')) ORDER BY i.id LIMIT 129`, libraryID, value.SourceFileID, bindingID, bindingEpoch)
+	rows, err := store.db.QueryContext(ctx, coveredEpisodeIDsQuery, libraryID, value.SourceFileID, bindingID, bindingEpoch)
 	if err != nil {
 		return nil, err
 	}

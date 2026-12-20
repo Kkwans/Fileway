@@ -6,10 +6,37 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Kkwans/nas-file-browser/backend/mediametadata"
 )
+
+func TestCoveredEpisodeIDsUsesSourceAndActiveVariantIndexes(t *testing.T) {
+	store := openTestStore(t)
+	rows, err := store.db.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+coveredEpisodeIDsQuery, "library", "file", "binding", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var source, mapping bool
+	for rows.Next() {
+		var id, parent, auxiliary int
+		var detail string
+		if err := rows.Scan(&id, &parent, &auxiliary, &detail); err != nil {
+			t.Fatal(err)
+		}
+		t.Log(detail)
+		source = source || strings.Contains(detail, "variant_file (source_file_id=?")
+		mapping = mapping || strings.Contains(detail, "file_item_mapping_active (library_id=? AND variant_id=?")
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if !source || !mapping {
+		t.Fatal("episode coverage must look up variants by source and active mappings by variant")
+	}
+}
 
 func TestOpenDoesNotMergeSeriesWithTheSameTitlePrefix(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "catalog.db")
