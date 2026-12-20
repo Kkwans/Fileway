@@ -5,15 +5,15 @@ import org.junit.Test
 
 class MediaRatingFormatTest {
     @Test
-    fun defaultRatingUsesOneDecimalPlace() {
-        assertEquals("8.6 / 10", formatMediaRating(8.64, 10.0, MediaRatingMetric.USER_AVERAGE))
-        assertEquals("8.0 / 10", formatMediaRating(8.0, 10.0, MediaRatingMetric.USER_AVERAGE))
+    fun defaultRatingUsesOneDecimalPlaceWithoutDenominator() {
+        assertEquals("8.6", formatMediaRating(8.64, 10.0, MediaRatingMetric.USER_AVERAGE))
+        assertEquals("8.0", formatMediaRating(8.0, 10.0, MediaRatingMetric.USER_AVERAGE))
     }
 
     @Test
-    fun detailedRatingKeepsAvailablePrecision() {
-        assertEquals("8.64 / 10", formatMediaRating(8.64, 10.0, MediaRatingMetric.USER_AVERAGE, detailed = true))
-        assertEquals("8.0 / 10", formatMediaRating(8.0, 10.0, MediaRatingMetric.USER_AVERAGE, detailed = true))
+    fun detailedRatingKeepsAvailablePrecisionWithoutDenominator() {
+        assertEquals("8.64", formatMediaRating(8.64, 10.0, MediaRatingMetric.USER_AVERAGE, detailed = true))
+        assertEquals("8.0", formatMediaRating(8.0, 10.0, MediaRatingMetric.USER_AVERAGE, detailed = true))
     }
 
     @Test
