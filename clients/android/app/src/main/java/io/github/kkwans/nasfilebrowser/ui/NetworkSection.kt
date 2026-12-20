@@ -12,12 +12,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.app.ClientModel
+import io.github.kkwans.nasfilebrowser.core.ActiveConnections
 import io.github.kkwans.nasfilebrowser.core.NetworkState
 
 /** The page owns its gutters. This section never adds a nested card or inset. */
@@ -60,7 +60,7 @@ import io.github.kkwans.nasfilebrowser.core.NetworkState
     var details by remember { mutableStateOf(false) }
     val active = network.state in listOf("Starting", "NeedsLogin", "NeedsMachineAuth", "Running")
     val canStart = !network.connected && network.authUrl.isEmpty() && network.state !in listOf("Starting", "NeedsMachineAuth")
-    val hasDetails = network.ips.isNotEmpty() || network.health.isNotEmpty() || network.acceptSubnets
+    val hasDetails = network.connected || network.ips.isNotEmpty() || network.health.isNotEmpty() || network.acceptSubnets
     val colors = MaterialTheme.colorScheme
     Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = colors.surface) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -99,10 +99,30 @@ import io.github.kkwans.nasfilebrowser.core.NetworkState
             network.error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall) }
             message?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall) }
             if (hasDetails && details) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (network.connected) ActiveConnectionSummary(network.activeConnections)
                 if (network.ips.isNotEmpty()) Text(network.ips.joinToString("\n"), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                 if (network.connected && network.acceptSubnets) Text("已启用子网路由", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                 network.health.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
             }
         }
     }
+}
+
+@Composable private fun ActiveConnectionSummary(connections: ActiveConnections?) {
+    Text("活跃连接概览", style = MaterialTheme.typography.labelLarge)
+    val summary = if (connections == null) {
+        "无法确认连接模式。可能暂无活跃连接，或当前版本未提供详情。"
+    } else {
+        val counts = buildList {
+            if (connections.direct > 0) add("UDP 直连 ${connections.direct}")
+            if (connections.derp > 0) add("DERP 中继 ${connections.derp}")
+            if (connections.peerRelay > 0) add("Peer Relay 中继 ${connections.peerRelay}")
+            if (connections.unknown > 0) add("模式未知 ${connections.unknown}")
+        }
+        if (counts.isEmpty()) "暂无活跃连接" else {
+            Text(counts.joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
+            "统计应用内所有活跃连接，当前 NAS 的路径尚未确认。"
+        }
+    }
+    Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }

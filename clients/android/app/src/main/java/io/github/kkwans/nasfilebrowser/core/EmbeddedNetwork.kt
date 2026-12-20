@@ -11,7 +11,16 @@ import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 
-data class NetworkState(val state: String = "Unconfigured", val authUrl: String = "", val ips: List<String> = emptyList(), val acceptSubnets: Boolean = false, val health: List<String> = emptyList(), val error: String? = null, val authenticated: Boolean = false) {
+data class NetworkState(
+    val state: String = "Unconfigured",
+    val authUrl: String = "",
+    val ips: List<String> = emptyList(),
+    val acceptSubnets: Boolean = false,
+    val health: List<String> = emptyList(),
+    val error: String? = null,
+    val authenticated: Boolean = false,
+    val activeConnections: ActiveConnections? = null,
+) {
     val connected get() = state == "Running"
     val canLogout get() = authenticated && state != "Starting"
     val label get() = when (state) {
@@ -23,6 +32,27 @@ data class NetworkState(val state: String = "Unconfigured", val authUrl: String 
         "Stopped", "Configured", "Unconfigured", "Closed" -> "未连接"
         else -> "正在准备连接"
     }
+}
+
+data class ActiveConnections(val direct: Int, val derp: Int, val peerRelay: Int, val unknown: Int)
+
+internal fun parseActiveConnections(status: JSONObject): ActiveConnections? {
+    // Go uses omitempty for zero active peers. Older bridges also omit the field.
+    val peers = status.optJSONArray("connections") ?: return null
+    var direct = 0
+    var derp = 0
+    var peerRelay = 0
+    var unknown = 0
+    for (index in 0 until peers.length()) {
+        val peer = peers.optJSONObject(index) ?: return null
+        when (peer.opt("mode")) {
+            "direct" -> direct++
+            "derp" -> derp++
+            "peer-relay" -> peerRelay++
+            else -> unknown++
+        }
+    }
+    return ActiveConnections(direct, derp, peerRelay, unknown)
 }
 
 class EmbeddedNetwork(context: Context) {
@@ -49,6 +79,11 @@ class EmbeddedNetwork(context: Context) {
     suspend fun logout() { NativeTransport.call(JSONObject().put("op", "network_logout")) }
     private fun parse(json: JSONObject): NetworkState {
         fun strings(key: String): List<String> { val values = json.optJSONArray(key) ?: return emptyList(); return (0 until values.length()).map { values.optString(it) } }
-        return NetworkState(json.optString("state"), json.optString("authUrl"), strings("ips"), json.optBoolean("acceptSubnets"), strings("health"), authenticated = json.optBoolean("authenticated"))
+        return NetworkState(
+            json.optString("state"), json.optString("authUrl"), strings("ips"),
+            json.optBoolean("acceptSubnets"), strings("health"),
+            authenticated = json.optBoolean("authenticated"),
+            activeConnections = parseActiveConnections(json),
+        )
     }
 }
