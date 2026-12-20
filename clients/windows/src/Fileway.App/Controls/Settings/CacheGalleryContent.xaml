@@ -1,7 +1,8 @@
 <UserControl x:Class="Fileway.App.Controls.Settings.CacheGalleryContent"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:local="using:Fileway.App.Controls.Settings">
+    xmlns:local="using:Fileway.App.Controls.Settings"
+    xmlns:ui="using:Fileway.App.Controls">
     <UserControl.Resources>
         <DataTemplate x:Key="GalleryActionLabel">
             <TextBlock Text="{Binding}" TextWrapping="Wrap" TextAlignment="Center"/>
@@ -14,18 +15,40 @@
             <Setter Property="ContentTemplate" Value="{StaticResource GalleryActionLabel}"/>
         </Style>
     </UserControl.Resources>
-    <StackPanel x:Name="GalleryLayout" Spacing="12" MaxWidth="520" SizeChanged="GalleryLayout_SizeChanged">
-        <TextBlock x:Name="GalleryIntroduction" Text="这些缩略图保存在本机，仅当前获授权的账号可查看。"
+    <StackPanel x:Name="GalleryLayout" Spacing="8" MaxWidth="520" SizeChanged="GalleryLayout_SizeChanged">
+        <TextBlock x:Name="GalleryIntroduction" Text="仅显示当前账号在本机缓存的缩略图。清理不影响服务器原件或已下载文件。"
                    Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap"/>
         <Button x:Name="BackButton" Content="返回图库" Click="Back_Click" Style="{StaticResource GalleryAction}"
+                ToolTipService.ToolTip="返回刚才预览的缩略图 (Esc)"
                 HorizontalAlignment="Left" Visibility="Collapsed" SizeChanged="PreviewHeader_SizeChanged"
                 AutomationProperties.AutomationId="ReturnToCacheGallery"/>
         <local:CacheGalleryStatusPanel x:Name="StatusHeading" Spacing="3" SizeChanged="PreviewHeader_SizeChanged"
                                        AutomationProperties.AutomationId="CacheGalleryStatus" AutomationProperties.LiveSetting="Polite">
-            <TextBlock x:Name="StatusText" TextWrapping="Wrap" FontWeight="SemiBold" AutomationProperties.AccessibilityView="Raw"/>
+            <TextBlock x:Name="StatusText" TextWrapping="Wrap" FontWeight="SemiBold" AutomationProperties.AccessibilityView="Raw"
+                       AutomationProperties.AutomationId="CacheGalleryBytes"/>
             <TextBlock x:Name="StatusNote" Visibility="Collapsed" TextWrapping="Wrap" Style="{StaticResource FwCaptionTextStyle}"
                        AutomationProperties.AutomationId="CacheGalleryStatusNote" AutomationProperties.LiveSetting="Off"/>
         </local:CacheGalleryStatusPanel>
+        <Grid x:Name="Filters" ColumnSpacing="8" RowSpacing="4" Visibility="Collapsed">
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <ui:ChoiceBox x:Name="SortOrder" SelectedIndex="0" HorizontalAlignment="Stretch" MinWidth="0"
+                          AutomationProperties.Name="缩略图排序" AutomationProperties.AutomationId="CacheGallerySort"
+                          ToolTipService.ToolTip="按上次使用时间或本机占用空间排序">
+                <ComboBoxItem Content="最近使用"/>
+                <ComboBoxItem Content="最久未使用"/>
+                <ComboBoxItem Content="大小从大到小"/>
+                <ComboBoxItem Content="大小从小到大"/>
+            </ui:ChoiceBox>
+            <ui:ChoiceBox x:Name="AgeFilter" Grid.Column="1" SelectedIndex="0" HorizontalAlignment="Stretch" MinWidth="0"
+                          AutomationProperties.Name="按未使用时间筛选" AutomationProperties.AutomationId="CacheGalleryAgeFilter"
+                          ToolTipService.ToolTip="按未使用时长筛选已列出的本机缩略图，保留已有选择">
+                <ComboBoxItem Content="全部时间"/>
+                <ComboBoxItem Content="7 天未用"/>
+                <ComboBoxItem Content="30 天未用"/>
+                <ComboBoxItem Content="90 天未用"/>
+            </ui:ChoiceBox>
+        </Grid>
         <ProgressBar x:Name="Progress" IsIndeterminate="False" Visibility="Collapsed"/>
         <Grid x:Name="GalleryActions" ColumnSpacing="8">
             <Grid.ColumnDefinitions>
@@ -34,13 +57,17 @@
             <Grid x:Name="Pager" ColumnSpacing="8" Visibility="Collapsed">
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
                 <Button x:Name="PreviousButton" Content="上一页" Click="Previous_Click" Style="{StaticResource GalleryAction}"
+                        ToolTipService.ToolTip="查看上一页，保留已有选择"
                         AutomationProperties.AutomationId="PreviousCacheGalleryPage"/>
                 <Button x:Name="NextButton" Grid.Column="1" Content="下一页" Click="Next_Click" Style="{StaticResource GalleryAction}"
+                        ToolTipService.ToolTip="查看下一页，保留已有选择"
                         AutomationProperties.AutomationId="NextCacheGalleryPage"/>
             </Grid>
             <Button x:Name="RefreshButton" Grid.Column="1" Content="刷新" Click="Refresh_Click" Style="{StaticResource GalleryAction}"
+                    ToolTipService.ToolTip="重新读取本机图库并取消已有选择"
                     AutomationProperties.AutomationId="RefreshCacheGallery"/>
         </Grid>
+        <InfoBar x:Name="RemovalFeedback" IsOpen="False" IsClosable="True" AutomationProperties.AutomationId="GalleryRemovalResult"/>
         <Grid x:Name="Tiles" ColumnSpacing="8" RowSpacing="8" Visibility="Collapsed">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition/><ColumnDefinition/><ColumnDefinition/>
@@ -49,6 +76,30 @@
                 <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
         </Grid>
+        <Grid x:Name="SelectionBar" Visibility="Collapsed" ColumnSpacing="8" RowSpacing="4">
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <TextBlock x:Name="SelectionSummary" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+            <Grid x:Name="SelectionActions" Grid.Column="1" ColumnSpacing="6">
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                <Button x:Name="ClearSelectionButton" Content="取消选择" Click="ClearSelection_Click" Style="{StaticResource GalleryAction}"
+                        ToolTipService.ToolTip="取消所有页面的选择" AutomationProperties.AutomationId="ClearGallerySelection"/>
+                <Button x:Name="RemoveSelectedButton" Grid.Column="1" Content="清理所选" Click="ReviewRemoval_Click" Style="{StaticResource GalleryAction}"
+                        ToolTipService.ToolTip="核对所有页面选中的本机缩略图" AutomationProperties.AutomationId="ReviewGalleryRemoval"/>
+            </Grid>
+        </Grid>
+        <StackPanel x:Name="RemovalReview" Visibility="Collapsed" Spacing="12">
+            <TextBlock x:Name="RemovalImpact" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                <Button x:Name="CancelRemovalButton" Content="返回选择" Click="CancelRemoval_Click" Style="{StaticResource GalleryAction}"
+                        AutomationProperties.AutomationId="CancelGalleryRemoval"/>
+                <Button x:Name="ConfirmRemovalButton" Grid.Column="1" Content="确认清理" Click="ConfirmRemoval_Click"
+                        Style="{StaticResource FwPrimaryButtonStyle}" Height="Auto" Padding="10,6" HorizontalAlignment="Stretch"
+                        ContentTemplate="{StaticResource GalleryActionLabel}" ToolTipService.ToolTip="仅清理本次选中的本机缩略图"
+                        AutomationProperties.AutomationId="ConfirmGalleryRemoval"/>
+            </Grid>
+        </StackPanel>
         <Border x:Name="PreviewSurface" Visibility="Collapsed" Padding="8" CornerRadius="10" BorderThickness="1"
                 BorderBrush="{ThemeResource FwStrokeBrush}" Background="{ThemeResource FwSurfaceBrush}">
             <Image x:Name="PreviewImage" Height="268" Stretch="Uniform" AutomationProperties.Name="本机缓存缩略图预览"/>

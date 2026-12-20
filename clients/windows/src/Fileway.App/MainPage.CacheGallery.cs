@@ -25,8 +25,9 @@ public sealed partial class MainPage
             SetNotice("缓存图库", "连接有下载权限的账户后，即可查看该账户保存在本机的缩略图。", InfoBarSeverity.Informational);
             return;
         }
-        bool IsCurrent() => !_disposed && _session is { } current && current.Id == session.Id && current.Permissions.Download;
-        using var gallery = new CacheGalleryContent(service, session.Account, IsCurrent, _lifetime.Token);
+        bool IsCurrent() => !_disposed && _session is { } current && current.Id == session.Id &&
+            current.Account == session.Account && current.Permissions.Download;
+        var gallery = new CacheGalleryContent(service, session.Account, IsCurrent, _lifetime.Token);
         var scroll = new ScrollViewer
         {
             Content = gallery, HorizontalContentAlignment = HorizontalAlignment.Stretch,
@@ -43,22 +44,40 @@ public sealed partial class MainPage
         UpdateLayout();
         var dialog = new ContentDialog
         {
-            Title = "缓存图库",
+            Title = "本机缓存图库",
             Content = scroll,
             CloseButtonText = "关闭",
             PrimaryButtonText = "管理缓存…",
         };
         _cacheGalleryDialog = dialog;
         _cacheGalleryCurrent = IsCurrent;
+        void ReviewChanged(bool reviewing) => dialog.IsPrimaryButtonEnabled = !reviewing;
+        void PreviewKeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs key)
+        {
+            if (key.Key == Windows.System.VirtualKey.Escape && gallery.GoBack()) key.Handled = true;
+        }
+        void Closing(ContentDialog sender, ContentDialogClosingEventArgs closing)
+        {
+            if (!gallery.IsCleaning || !IsCurrent()) return;
+            closing.Cancel = true;
+            gallery.CancelRemoval();
+        }
         void WindowSizeChanged(object sender, SizeChangedEventArgs args) => UpdateLayout();
+        gallery.ReviewChanged += ReviewChanged;
+        dialog.PreviewKeyDown += PreviewKeyDown;
+        dialog.Closing += Closing;
         SizeChanged += WindowSizeChanged;
         ContentDialogResult result;
         try { result = await ShowBrowserDialogAsync(dialog); }
         finally
         {
             SizeChanged -= WindowSizeChanged;
+            gallery.ReviewChanged -= ReviewChanged;
+            dialog.PreviewKeyDown -= PreviewKeyDown;
+            dialog.Closing -= Closing;
             _cacheGalleryDialog = null;
             _cacheGalleryCurrent = null;
+            gallery.Dispose();
         }
         if (result == ContentDialogResult.Primary && IsCurrent())
             await ShowStorageSettingsAsync(showUsage: true);
