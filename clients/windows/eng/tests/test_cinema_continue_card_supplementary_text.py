@@ -9,8 +9,8 @@ VIEWS = Path(__file__).resolve().parents[2] / "src" / "Fileway.App" / "Views"
 class ContinueCardSupplementaryTextContract(unittest.TestCase):
     def setUp(self):
         self.presentation = (VIEWS / "CinemaWindow.Presentation.cs").read_text(encoding="utf-8")
-        start = self.presentation.index("    private FrameworkElement Tile(")
-        end = self.presentation.index("    private static void BindHomeRailShortcut(", start)
+        start = self.presentation.index("    private Button Tile(")
+        end = self.presentation.index("    private bool IsCurrentCard(", start)
         self.tile = self.presentation[start:end]
         start = self.tile.index("        if ((homeRail || continueGallery) && continuing")
         end = self.tile.index("        if (queue != null) button.IsEnabled", start)
@@ -61,8 +61,8 @@ class ContinueCardSupplementaryTextContract(unittest.TestCase):
         self.assertNotIn('AutomationProperties.SetName(', self.supplement)
         self.assertIn('Label(title, 15, true, lines: isEpisode ? 2 : 1)', self.tile)
         self.assertIn('var secondary = Label(info, 13);', self.tile)
-        self.assertIn('else button.Click += (_, _) => Go(new(Card: card));', self.tile)
-        self.assertIn('Hint(play, (card.ContinueVersion == null ? "播放 · " : "继续播放 · ") + accessibleTitle);', self.tile)
+        self.assertIn('IsCurrentCard(button, card, token)) Go(new(Card: card));', self.tile)
+        self.assertIn('AttachCardPlaybackMenu(button, card, accessibleTitle, token);', self.tile)
 
 
 if __name__ == "__main__":

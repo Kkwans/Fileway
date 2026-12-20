@@ -776,17 +776,17 @@ public sealed partial class CinemaWindow
                 {
                     var tile = Tile(episode, true, activeToken, activeQueue, resume);
                     AutomationProperties.SetItemStatus(tile, EpisodeStatus(episode, resume));
-                    if (noEpisodeArtwork && tile is Button compactButton)
+                    if (noEpisodeArtwork)
                     {
-                        var standard = compactButton.Content;
+                        var standard = tile.Content;
                         var text = BuildTextEpisode(episode, resume);
-                        var normalAlignment = compactButton.VerticalAlignment;
-                        var normalContentAlignment = compactButton.VerticalContentAlignment;
+                        var normalAlignment = tile.VerticalAlignment;
+                        var normalContentAlignment = tile.VerticalContentAlignment;
                         episodePresentations.Add(useText =>
                         {
-                            compactButton.Content = useText ? text : standard;
-                            compactButton.VerticalAlignment = useText ? VerticalAlignment.Stretch : normalAlignment;
-                            compactButton.VerticalContentAlignment = useText ? VerticalAlignment.Stretch : normalContentAlignment;
+                            tile.Content = useText ? text : standard;
+                            tile.VerticalAlignment = useText ? VerticalAlignment.Stretch : normalAlignment;
+                            tile.VerticalContentAlignment = useText ? VerticalAlignment.Stretch : normalContentAlignment;
                         });
                     }
                     grid.Children.Add(tile);

@@ -20,7 +20,7 @@ def read(name):
 class CinemaRecentWatchProgressContract(unittest.TestCase):
     def setUp(self):
         self.presentation = read("Presentation")
-        self.tile = section(self.presentation, "private FrameworkElement Tile(", "private static string EpisodeResumeText")
+        self.tile = section(self.presentation, "private Button Tile(", "private static string EpisodeResumeText")
         start = self.tile.index("bool completedEpisode")
         self.progress = section(self.tile, "if (card.Progress is", "if (showResume || completedEpisode)", start)
 

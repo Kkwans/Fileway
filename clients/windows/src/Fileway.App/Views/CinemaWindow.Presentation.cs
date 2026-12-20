@@ -17,12 +17,15 @@ namespace Fileway.App.Views;
 public sealed partial class CinemaWindow
 {
     private EventHandler<object>? _advance;
+    private MenuFlyout? _openCardMenu;
 
     private static readonly SolidColorBrush Accent = new(Color.FromArgb(255, 23, 103, 232));
 
     private void StopCarousel()
     {
         _carousel.Stop();
+        _openCardMenu?.Hide();
+        _openCardMenu = null;
         if (_advance != null) _carousel.Tick -= _advance;
         _advance = null;
         _slideRequest?.Cancel();
@@ -448,7 +451,7 @@ public sealed partial class CinemaWindow
         bool CanAdvance() => _rotationWindowActive && MotionEnabled && !_hovered && !_starting && Scroll.VerticalOffset < 10 &&
             AppWindow.IsVisible && AppWindow.Presenter is not Microsoft.UI.Windowing.OverlappedPresenter
                 { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized } &&
-            !IsKeyboardInside(box) && !IsHeroMenuOpen();
+            !IsKeyboardInside(box) && !IsHeroMenuOpen() && _openCardMenu == null;
         async Task ShowAsync(int index, bool automatic)
         {
             if (_closed || token.IsCancellationRequested) return;
@@ -581,7 +584,7 @@ public sealed partial class CinemaWindow
         ToolTipService.SetToolTip(element, name);
     }
 
-    private FrameworkElement Tile(CinemaCard card, bool landscape, CancellationToken token, CinemaEpisodeSequence? queue = null,
+    private Button Tile(CinemaCard card, bool landscape, CancellationToken token, CinemaEpisodeSequence? queue = null,
         bool showResume = false, bool catalog = false, bool homeRail = false, bool continueGallery = false)
     {
         // A full Continue list uses the same watch semantics even with poster-shaped artwork.
@@ -679,13 +682,9 @@ public sealed partial class CinemaWindow
             card.UsesEpisodeOrdinalTitle ? EpisodeDisplayOrdinal(card, Localization.IsEnglish) :
             card.EpisodeNumber is { } number ? $"第 {number} 集  {card.Title}" : card.Title;
         var accessibleTitle = continuing ? card.Title : title;
-        bool hasShortcut = queue == null && (card.ContinueVersion != null || card.CanPlay && card.Ref.Kind != "series");
         var tile = new StackPanel { Spacing = 5 };
         tile.Children.Add(visual);
-        // Reserve a stable hit target beside the title, outside of the image.
-        // The title never reflows when its independent command appears.
-        var footer = new StackPanel { Spacing = 2, MinHeight = hasShortcut ? 36 : 0,
-            Margin = new Thickness(1, 0, hasShortcut ? 36 : 1, 0) };
+        var footer = new StackPanel { Spacing = 2, Margin = new Thickness(1, 0, 1, 0) };
         tile.Children.Add(footer);
         var caption = Label(title, 15, true, lines: isEpisode ? 2 : 1);
         if (catalog || card.Poster == null && card.Backdrop == null) caption.MaxLines = 2;
@@ -711,7 +710,19 @@ public sealed partial class CinemaWindow
             VerticalContentAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Stretch,
             CornerRadius = new CornerRadius(10) };
         button.Style = (Style)Root.Resources["CinemaEpisodeArtworkButtonStyle"];
-        BindArtworkOutline(button, visual);
+        if (isEpisode) BindArtworkOutline(button, visual);
+        else
+        {
+            // Keep the native keyboard focus visual. Only tint the inherited title
+            // foreground on hover, without painting a panel behind the poster.
+            button.Resources.ThemeDictionaries["Default"] = new ResourceDictionary
+            {
+                ["ButtonBackgroundPointerOver"] = CinemaTransparent,
+                ["ButtonBackgroundPressed"] = CinemaTransparent,
+                ["ButtonForegroundPointerOver"] = HeroAccentBrush,
+            };
+            button.Resources.ThemeDictionaries["HighContrast"] = new ResourceDictionary();
+        }
         var detailsName = (queue == null ? "查看详情 · " : card.CanPlay ? "播放 · " : "暂无可用片源 · ") + accessibleTitle;
         AutomationProperties.SetName(button, detailsName);
         if ((homeRail || continueGallery) && continuing && !string.IsNullOrWhiteSpace(supplementary)
@@ -721,68 +732,55 @@ public sealed partial class CinemaWindow
         }
         if (queue != null) button.IsEnabled = card.CanPlay;
         if (queue != null) button.Click += (_, _) => _ = PlayCardAsync(card, token, queue: queue);
-        else button.Click += (_, _) => Go(new(Card: card));
-        if (hasShortcut)
+        else
         {
-            var play = new Button
+            button.Click += (_, _) =>
             {
-                Style = (Style)Root.Resources["CinemaDetailTextButtonStyle"],
-                Content = new LucideIcon { IconName = "play", Width = 16, Height = 16 },
-                Width = 32, Height = 32, MinHeight = 32, Padding = new Thickness(0),
-                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
-                CornerRadius = new CornerRadius(16), Visibility = Visibility.Collapsed,
-                Margin = new Thickness(0, 0, 0, 2),
+                if (_openCardMenu == null && IsCurrentCard(button, card, token)) Go(new(Card: card));
             };
-            play.Click += (_, _) => _ = PlayCardAsync(card, token);
-            Hint(play, (card.ContinueVersion == null ? "播放 · " : "继续播放 · ") + accessibleTitle);
-            var region = new Grid { VerticalAlignment = VerticalAlignment.Top };
-            region.Children.Add(button);
-            region.Children.Add(play);
-            BindHomeRailShortcut(region, button, play, token);
-            return region;
+            if (card.ContinueVersion != null || card.CanPlay && card.Ref.Kind != "series")
+                AttachCardPlaybackMenu(button, card, accessibleTitle, token);
         }
         return button;
     }
 
-    private static void BindHomeRailShortcut(Grid region, Button details, Button play, CancellationToken token)
-    {
-        bool mouseInside = false;
-        void Refresh()
-        {
-            if (!region.IsLoaded || region.XamlRoot is not { } root || token.IsCancellationRequested) return;
-            bool show = mouseInside;
-            // GotFocus/LostFocus may run after another focus change. Read the live
-            // target, and never collapse the shortcut while it actually has focus.
-            for (var target = FocusManager.GetFocusedElement(root) as DependencyObject;
-                 !show && target is not null && !ReferenceEquals(target, region);
-                 target = VisualTreeHelper.GetParent(target))
-            {
-                if (ReferenceEquals(target, play) ||
-                    ReferenceEquals(target, details) && details.FocusState == FocusState.Keyboard)
-                    show = true;
-            }
-            var visibility = show ? Visibility.Visible : Visibility.Collapsed;
-            if (play.Visibility != visibility) play.Visibility = visibility;
-        }
+    private bool IsCurrentCard(Button button, CinemaCard card, CancellationToken token) =>
+        !_closed && !token.IsCancellationRequested && _current?.Token == token &&
+        card.Ref.Scope == _scope && CanVisit(_page) && button.IsLoaded && button.XamlRoot == Root.XamlRoot;
 
-        void ChangeMouse(PointerRoutedEventArgs args, bool inside)
+    private void AttachCardPlaybackMenu(Button button, CinemaCard card, string title, CancellationToken token)
+    {
+        // ContextFlyout handles right-click, Shift+F10, the menu key and focus
+        // restoration on dismissal. No extra tab stop or tooltip on the card.
+        var menu = new MenuFlyout();
+        var play = new MenuFlyoutItem
         {
-            if (args.Pointer.PointerDeviceType != Microsoft.UI.Input.PointerDeviceType.Mouse ||
-                !region.IsLoaded || token.IsCancellationRequested) return;
-            mouseInside = inside;
-            Refresh();
-        }
-        region.PointerEntered += (_, args) => ChangeMouse(args, true);
-        region.PointerExited += (_, args) => ChangeMouse(args, false);
-        region.PointerCanceled += (_, args) => ChangeMouse(args, false);
-        region.GotFocus += (_, _) => Refresh();
-        region.LostFocus += (_, _) => Refresh();
-        region.Loaded += (_, _) => Refresh();
-        region.Unloaded += (_, _) =>
-        {
-            mouseInside = false;
-            play.Visibility = Visibility.Collapsed;
+            Text = card.ContinueVersion == null ? "播放" : "继续播放",
+            Icon = LucideIcon.Action("play"),
         };
+        AutomationProperties.SetName(play, play.Text + " · " + title);
+        AutomationProperties.SetAutomationId(play, "CinemaCardPlay");
+        play.Click += (_, _) =>
+        {
+            if (IsCurrentCard(button, card, token)) _ = PlayCardAsync(card, token);
+        };
+        menu.Items.Add(play);
+        menu.Opening += (_, _) =>
+        {
+            play.IsEnabled = IsCurrentCard(button, card, token);
+            if (play.IsEnabled) _openCardMenu = menu;
+        };
+        menu.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_openCardMenu, menu)) _openCardMenu = null;
+        };
+        button.Unloaded += (_, _) =>
+        {
+            if (!ReferenceEquals(_openCardMenu, menu)) return;
+            _openCardMenu = null;
+            menu.Hide();
+        };
+        button.ContextFlyout = menu;
     }
 
     private static string? ContinueTileWatchTime(CinemaCard card, bool continuing, bool english)
@@ -982,9 +980,9 @@ public sealed partial class CinemaWindow
                 // Move only a still-focused keyboard footer, and do so before hiding it.
                 if (more.FocusState == FocusState.Keyboard && ReferenceEquals(FocusManager.GetFocusedElement(Root.XamlRoot), more))
                 {
-                    Control? target = cards.Length > 0 ? DetailButton(cards[0]) : null;
+                    Control? target = cards.FirstOrDefault();
                     if (target == null && cursor == null)
-                        target = grid.Children.OfType<FrameworkElement>().Select(DetailButton).LastOrDefault(button => button != null)
+                        target = grid.Children.OfType<Button>().LastOrDefault()
                             ?? state.Children.OfType<Button>().FirstOrDefault() ?? header.FilterButton ?? (Control)Search;
                     target?.Focus(FocusState.Keyboard);
                 }

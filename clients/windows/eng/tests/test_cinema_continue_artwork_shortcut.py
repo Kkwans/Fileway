@@ -5,34 +5,34 @@ import unittest
 
 BASE = Path(__file__).resolve().parents[2] / "src" / "Fileway.App" / "Views"
 SOURCE = (BASE / "CinemaWindow.Presentation.cs").read_text(encoding="utf-8")
-TILE = SOURCE.split("private FrameworkElement Tile(", 1)[1].split("private static void BindHomeRailShortcut(", 1)[0]
+TILE = SOURCE.split("private Button Tile(", 1)[1].split("private bool IsCurrentCard(", 1)[0]
 RAILS = (BASE / "CinemaWindow.Rails.cs").read_text(encoding="utf-8")
 CREDITS = (BASE / "CinemaWindow.Detail.cs").read_text(encoding="utf-8").split(
     "private void BuildDetailCredits(", 1)[1].split("private async Task PlayCardAsync(", 1)[0]
 
 
 class ContinueArtworkShortcutContract(unittest.TestCase):
-    def test_only_play_target_has_a_hint_and_never_overlays_artwork(self):
-        self.assertNotIn("Hint(button,", TILE)
+    def test_hover_tints_the_title_without_overlay_or_reserved_action_slot(self):
+        self.assertNotIn("Hint(", TILE)
         self.assertNotIn("ToolTipService.SetToolTip(", TILE)
         self.assertNotIn("HintTruncatedText(", TILE)
         self.assertNotIn("HintOverflow(", TILE)
-        self.assertEqual(TILE.count("Hint("), 1)
         self.assertIn("AutomationProperties.SetName(button, detailsName);", TILE)
-        self.assertIn("MinHeight = hasShortcut ? 36 : 0", TILE)
-        self.assertIn("hasShortcut ? 36 : 1", TILE)
-        self.assertIn("Width = 32, Height = 32", TILE)
-        self.assertIn("HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom", TILE)
-        self.assertNotIn("play.RenderTransform", TILE)
-        self.assertNotIn("BindContinueArtworkShortcut", SOURCE)
-        self.assertNotIn("visual.Children.Add(play)", TILE)
-        self.assertIn("Hint(play,", TILE)
+        self.assertNotIn("hasShortcut", TILE)
+        self.assertIn("Margin = new Thickness(1, 0, 1, 0)", TILE)
+        self.assertIn('["ButtonBackgroundPointerOver"] = CinemaTransparent', TILE)
+        self.assertIn('["ButtonForegroundPointerOver"] = HeroAccentBrush', TILE)
+        self.assertIn('button.Resources.ThemeDictionaries["HighContrast"] = new ResourceDictionary()', TILE)
+        self.assertIn("if (isEpisode) BindArtworkOutline(button, visual);", TILE)
+        self.assertNotIn("BindHomeRailShortcut", SOURCE)
 
-    def test_native_actions_stay_direct_siblings(self):
-        self.assertLess(TILE.index("region.Children.Add(button);"), TILE.index("region.Children.Add(play);"))
-        self.assertIn("else button.Click += (_, _) => Go(new(Card: card));", TILE)
-        self.assertIn("play.Click += (_, _) => _ = PlayCardAsync(card, token);", TILE)
-        self.assertIn("Grid wrapper => wrapper.Children.OfType<Button>().FirstOrDefault()", RAILS)
+    def test_one_native_tab_stop_for_details_and_context_action(self):
+        self.assertEqual(TILE.count("new Button"), 1)
+        self.assertIn("Go(new(Card: card));", TILE)
+        self.assertIn("AttachCardPlaybackMenu(button, card, accessibleTitle, token);", TILE)
+        self.assertIn("items[i] is not Button { IsEnabled: true } button", RAILS)
+        self.assertIn("Control? target = cards.FirstOrDefault();", SOURCE)
+        self.assertNotIn("Grid wrapper", RAILS)
         self.assertIn("visual.Children.Add(fill);", TILE)
         self.assertIn("visual.Children.Add(progress);", TILE)
 

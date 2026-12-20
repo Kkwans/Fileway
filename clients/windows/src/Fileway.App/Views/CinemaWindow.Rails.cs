@@ -11,13 +11,6 @@ namespace Fileway.App.Views;
 
 public sealed partial class CinemaWindow
 {
-    private static Button? DetailButton(FrameworkElement tile) => tile switch
-    {
-        Button button => button,
-        Grid wrapper => wrapper.Children.OfType<Button>().FirstOrDefault(),
-        _ => null,
-    };
-
     private void BindArtworkOutline(Button button, Grid artwork)
     {
         if (_access.HighContrast) return;
@@ -120,7 +113,7 @@ public sealed partial class CinemaWindow
             if (((!back && previous.FocusState == FocusState.Keyboard) || (!forward && next.FocusState == FocusState.Keyboard))
                 && IsKeyboardInside(controls))
             {
-                var target = back ? previous : forward ? next : heading as Button ?? items.Select(DetailButton).FirstOrDefault(b => b != null);
+                var target = back ? previous : forward ? next : heading as Button ?? items.OfType<Button>().FirstOrDefault();
                 target?.Focus(FocusState.Keyboard);
             }
             previous.IsEnabled = back;
@@ -234,7 +227,7 @@ public sealed partial class CinemaWindow
             int first = First();
             for (int i = first; i < Math.Min(items.Length, first + slots); i++)
             {
-                if (DetailButton(items[i]) is not { IsEnabled: true } button) continue;
+                if (items[i] is not Button { IsEnabled: true } button) continue;
                 if (!ReferenceEquals(args.NewFocusedElement, button)) args.TrySetNewFocusedElement(button);
                 break;
             }
@@ -248,7 +241,7 @@ public sealed partial class CinemaWindow
             if (focused < 0) return;
             for (int i = focused + step; i >= 0 && i < items.Length; i += step)
             {
-                if (DetailButton(items[i]) is not { IsEnabled: true } button) continue;
+                if (items[i] is not Button { IsEnabled: true } button) continue;
                 args.Handled = button.Focus(FocusState.Keyboard);
                 return;
             }

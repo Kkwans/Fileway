@@ -40,7 +40,7 @@ class CinemaEpisodeDownloadName(unittest.TestCase):
         button = section(self.detail, "private Button DetailAction(", "private void StyleDetailAction(")
         self.assertIn("var button = Command(text, action, icon, playbackPrimary);", button)
         self.assertIn("if (fullName is not null) Hint(button, fullName);", button)
-        hint = section(self.presentation, "private static void Hint(", "private FrameworkElement Tile(")
+        hint = section(self.presentation, "private static void Hint(", "private Button Tile(")
         self.assertIn("AutomationProperties.SetName(element, name);", hint)
         self.assertIn("ToolTipService.SetToolTip(element, name);", hint)
         self.assertNotIn("Content =", hint)
