@@ -290,7 +290,6 @@ public sealed partial class MainPage
             var receipts = unknownItems.Select(item => item.Receipt).Append(result.Receipt).OfType<OperationReceipt>().Select(receipt => new OperationRef(session.Account, receipt.OperationId)).Distinct().ToArray();
             TrackUnknown(session.Account, receipts);
         }
-        if (!await RefreshOriginAsync(session, directory, generation)) return;
         var message = result.Outcome switch
         {
             OperationOutcome.Confirmed => $"{label}已确认。",
@@ -303,6 +302,14 @@ public sealed partial class MainPage
             if (items.Count > 12) message += $"\n另有 {items.Count - 12} 项；从命令栏‘上次操作的完整结果’查看全部项目。";
         }
         if (result.Error is not null) message += "\n" + result.Error.Message;
+        var outcome = result.Outcome switch
+        {
+            OperationOutcome.Confirmed => $"{label}已确认",
+            OperationOutcome.Partial => $"{label}部分完成",
+            _ => $"{label}结果仍待核实",
+        };
+        if (await RefreshOriginAsync(session, directory, generation, outcome,
+            result.Outcome == OperationOutcome.Confirmed ? null : message) != OriginRefresh.Loaded) return;
         SetNotice(label, message, result.Outcome == OperationOutcome.Confirmed ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
         UpdateOperationAction();
     }
@@ -323,14 +330,41 @@ public sealed partial class MainPage
         foreach (var operation in references) if (!pending.Contains(operation)) pending.Add(operation);
     }
 
-    private async Task<bool> RefreshOriginAsync(ConnectionSession session, RemoteResourceRef directory, long generation,
-        bool requireLoaded = false)
+    private enum OriginRefresh { Superseded, Loaded, Incomplete }
+
+    // This is a read after a receipt, never another attempt at the operation.
+    // Only the still-current origin may combine the result with a listing error.
+    private async Task<OriginRefresh> RefreshOriginAsync(ConnectionSession session, RemoteResourceRef directory, long generation,
+        string? outcome = null, string? details = null, Func<bool>? stillCurrent = null)
     {
-        if (!SameBrowser(session, directory, generation)) return false;
-        var refresh = LoadAsync(directory);
-        var refreshGeneration = _generation;
-        var loaded = await refresh;
-        return (!requireLoaded || loaded) && SameBrowser(session, directory, refreshGeneration);
+        var navigation = _navigationRevision;
+        var expected = generation;
+        bool Current() => SameBrowser(session, directory, expected) && _navigationRevision == navigation &&
+            _session?.Permissions == session.Permissions && (stillCurrent?.Invoke() ?? true);
+        if (!Current()) return OriginRefresh.Superseded;
+        ErrorInfo? failure = null;
+        try
+        {
+            if (_resolvingFolder?.Invoke() != true && SnapshotFolder() is { } visit && visit.Matches(session, directory))
+            {
+                var focus = ParkFolderFocus(rememberRow: true);
+                if (!Current()) return OriginRefresh.Superseded;
+                var refresh = LoadAsync(directory, visit, focus, refreshFailed: error => failure = error);
+                expected = _generation;
+                if (await refresh) return Current() ? OriginRefresh.Loaded : OriginRefresh.Superseded;
+            }
+        }
+        catch (Exception error) { failure = DescribeError(error); }
+        if (!Current()) return OriginRefresh.Superseded;
+
+        var reason = failure?.Code == ErrorCode.Canceled ? "目录刷新已取消。" :
+            failure is null ? "原目录尚未刷新。" : $"目录刷新失败：{failure.Message}";
+        var retry = outcome is null ? "可按 F5 刷新列表。" : "在文件页按 F5 只刷新列表，请勿重复提交。";
+        PresentNotice(Notice, NoticeErrorDetailsButton, outcome ?? "返回文件",
+            reason + " " + retry + (details is null ? "" : "\n" + details),
+            InfoBarSeverity.Warning, failure);
+        UpdateOperationAction();
+        return OriginRefresh.Incomplete;
     }
     private void ConsumeReceipt(AccountKey account, OperationReceipt? receipt)
     {
@@ -498,18 +532,19 @@ public sealed partial class MainPage
                 if (state.Status is ServerTaskStatus.Queued or ServerTaskStatus.Running) continue;
                 if (SameBrowser(session, origin, generation))
                 {
+                    var title = state.Status switch
+                    {
+                        ServerTaskStatus.Completed => "文件任务已完成",
+                        ServerTaskStatus.Failed => "文件任务执行失败",
+                        ServerTaskStatus.Canceled => "文件任务已取消",
+                        ServerTaskStatus.Interrupted => "文件任务已中断",
+                        _ => "文件任务状态待核实",
+                    };
                     if ((state.Status == ServerTaskStatus.Completed || state.ProcessedItems > 0) &&
-                        !await RefreshOriginAsync(session, origin, generation, requireLoaded: true)) return;
+                        await RefreshOriginAsync(session, origin, generation, title, stillCurrent: () => SubmittedTask == task)
+                            != OriginRefresh.Loaded) return;
                     if (SubmittedTask == task)
                     {
-                        var title = state.Status switch
-                        {
-                            ServerTaskStatus.Completed => "文件任务已完成",
-                            ServerTaskStatus.Failed => "文件任务执行失败",
-                            ServerTaskStatus.Canceled => "文件任务已取消",
-                            ServerTaskStatus.Interrupted => "文件任务已中断",
-                            _ => "文件任务状态待核实",
-                        };
                         SetNotice(title, string.Empty, state.Status == ServerTaskStatus.Completed
                             ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
                         UpdateOperationAction();
@@ -547,16 +582,20 @@ public sealed partial class MainPage
                     if (result.Error is null && result.Resolution is (OperationResolution.Confirmed or OperationResolution.NotSent or OperationResolution.ObservedDesiredState or OperationResolution.ObservedTaskState)) pending.Remove(reference);
                     messages.Add(result.Resolution switch { OperationResolution.Confirmed => "服务器操作已确认。", OperationResolution.NotSent => "已核实请求未发送。", OperationResolution.ObservedDesiredState => "已观察到目标状态；请按当前目录结果继续。", OperationResolution.ObservedTaskState => "已查到服务器任务状态。", _ => result.Error?.Message ?? "仍无法确认结果，需要人工核对服务器。" });
                 }
-                if (!await RefreshOriginAsync(session, directory, generation)) return;
-                SetNotice(pending.Count == 0 ? "核实完成" : "结果仍待核实", string.Join("\n", messages), pending.Count == 0 ? InfoBarSeverity.Informational : InfoBarSeverity.Warning);
+                var title = pending.Count == 0 ? "核实完成" : "结果仍待核实";
+                var details = string.Join("\n", messages);
+                if (await RefreshOriginAsync(session, directory, generation, title, details) != OriginRefresh.Loaded) return;
+                SetNotice(title, details, pending.Count == 0 ? InfoBarSeverity.Informational : InfoBarSeverity.Warning);
             }
             else if (SubmittedTask is { } task && task.Account == session.Account && _files is IServerTaskService tasks)
             {
                 var state = await tasks.GetTaskAsync(task, _lifetime.Token);
-                if (!SameBrowser(session, directory, generation)) return;
-                if (state.Status == ServerTaskStatus.Completed && !await RefreshOriginAsync(session, directory, generation)) return;
-                if (SubmittedTask != task) return;
-                Notice.IsOpen = false;
+                if (!SameBrowser(session, directory, generation) || _session?.Permissions != session.Permissions || SubmittedTask != task) return;
+                var refresh = state.Status == ServerTaskStatus.Completed
+                    ? await RefreshOriginAsync(session, directory, generation, "文件任务已完成", stillCurrent: () => SubmittedTask == task)
+                    : OriginRefresh.Loaded;
+                if (refresh == OriginRefresh.Superseded || _resolvingFolder?.Invoke() == true) return;
+                if (refresh == OriginRefresh.Loaded) Notice.IsOpen = false;
                 await ShowNasTasksAsync(task);
             }
         }

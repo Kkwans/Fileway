@@ -868,11 +868,13 @@ public sealed partial class MainPage : Page, IDisposable
         catch (Exception) { /* Session leases are already retired by the connection service. */ }
     });
 
-    private async Task<bool> LoadAsync(RemoteResourceRef directory, BrowserFolderHistory.Visit? visit = null, long? returnFocus = null,
-        Action? firstPageReady = null, CancellationToken openingToken = default)
+    private async Task<bool> LoadAsync(RemoteResourceRef directory, BrowserFolderHistory.Visit? visit = null, FolderFocus? returnFocus = null,
+        Action? firstPageReady = null, Action<ErrorInfo>? refreshFailed = null, CancellationToken openingToken = default)
     {
         if (_files is null || _session is not { } session || _disposed || directory.Account != session.Account) return false;
         if (visit is not null && !visit.Matches(session, directory)) return false;
+        var refreshing = refreshFailed is not null;
+        var keepSearch = refreshing && BrowserSearchPopup.IsOpen && SearchContextIsCurrent;
         _pendingVisit = null;
         var visitNavigation = _navigationRevision;
         ClearFileMoveDrag();
@@ -880,18 +882,29 @@ public sealed partial class MainPage : Page, IDisposable
         _loadCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, openingToken);
         var token = _loadCancellation.Token;
         var generation = ++_generation;
+        if (keepSearch) _browserSearchContext = (generation, session.Id, session.Account);
         _thumbnailController.Invalidate(dropPreviews: true);
         bool CurrentLoad() => !_disposed && generation == _generation && _session?.Id == session.Id && _session.Account == session.Account;
         _loadStateTitle = _loadStateDescription = null;
-        _directory = directory; PathBox.Text = directory.DisplayPath; UpdateBreadcrumbs(); CloseSidebarOverlay();
-        _items.Clear(); _sortedItems = null; _rows.Clear(); SearchBox.Text = visit?.Filter ?? "";
+        _items.Clear(); _sortedItems = null;
         var preferenceRevision = ++_preferenceRevision;
-        RestoreDirectoryTypeFilters(directory);
-        _browserPreferences = visit?.Preferences ?? new BrowserPreferences();
-        ApplyBrowserPresentation();
-        UpdateFolderCommands();
+        if (refreshing)
+        {
+            // Keep this window's live filters, path draft and presentation.
+            // A stored preference can be older or belong to another window.
+            _rows.Clear();
+        }
+        else
+        {
+            _directory = directory; PathBox.Text = directory.DisplayPath; UpdateBreadcrumbs(); CloseSidebarOverlay();
+            _rows.Clear(); SearchBox.Text = visit?.Filter ?? "";
+            RestoreDirectoryTypeFilters(directory);
+            _browserPreferences = visit?.Preferences ?? new BrowserPreferences();
+            ApplyBrowserPresentation();
+            UpdateFolderCommands();
+        }
         _pendingVisit = visit;
-        var preferences = ReadBrowserPreferencesAsync(directory, session, generation, preferenceRevision, token);
+        var preferences = refreshing ? Task.CompletedTask : ReadBrowserPreferencesAsync(directory, session, generation, preferenceRevision, token);
         SetLoading(true); Notice.IsOpen = false; EmptyState.Visibility = Visibility.Collapsed;
         bool loaded = false;
         try
@@ -907,6 +920,7 @@ public sealed partial class MainPage : Page, IDisposable
             {
                 var page = await _files.ListAsync(directory, query with { Cursor = cursor }, token);
                 if (!CurrentLoad()) return false;
+                if (refreshing && _session?.Permissions != session.Permissions) return false;
                 token.ThrowIfCancellationRequested();
                 if (page.Directory.Account != session.Account || page.Items.Any(file => file.Resource.Account != session.Account))
                     throw new FilewayException(new ErrorInfo(ErrorCode.SourceChanged, "文件列表与当前连接不一致。"));
@@ -925,7 +939,7 @@ public sealed partial class MainPage : Page, IDisposable
                 }
             } while (cursor is not null);
             loaded = true;
-            if (CurrentLoad() && _files is INavigationStateService navigation)
+            if (!refreshing && CurrentLoad() && _files is INavigationStateService navigation)
             {
                 var historyNavigation = _navigationRevision;
                 try { await navigation.RememberDirectoryAsync(directory, token); }
@@ -947,7 +961,8 @@ public sealed partial class MainPage : Page, IDisposable
             {
                 _loadStateTitle = "加载已取消";
                 _loadStateDescription = "可重新加载当前目录。已取得的项目会保留。";
-                if (firstPageReady is null) SetNotice(_loadStateTitle, _loadStateDescription, InfoBarSeverity.Informational);
+                if (refreshFailed is not null) refreshFailed(new(ErrorCode.Canceled, _loadStateDescription));
+                else if (firstPageReady is null) SetNotice(_loadStateTitle, _loadStateDescription, InfoBarSeverity.Informational);
             }
         }
         catch (Exception exception)
@@ -957,7 +972,8 @@ public sealed partial class MainPage : Page, IDisposable
                 var error = DescribeError(exception);
                 _loadStateTitle = "无法加载目录";
                 _loadStateDescription = error.Message;
-                if (firstPageReady is null) SetNotice(_loadStateTitle, error, InfoBarSeverity.Error);
+                if (refreshFailed is not null) refreshFailed(error);
+                else if (firstPageReady is null) SetNotice(_loadStateTitle, error, InfoBarSeverity.Error);
             }
         }
         finally { if (CurrentLoad()) { SetLoading(false); ApplyFilter(); } }

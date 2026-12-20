@@ -12,6 +12,18 @@ public sealed partial class MainPage
     private readonly BrowserFolderHistory _history = new();
     private BrowserFolderHistory.Visit? _pendingVisit;
     private long _fileFocusRevision;
+    private readonly record struct FolderFocus(long Revision, PermissionSet Permissions, BrowserFolderHistory.Mark? Row);
+
+    private FolderFocus? ParkFolderFocus(bool rememberRow)
+    {
+        if (_session is not { } session || !CanUseFolderShortcut() ||
+            XamlRoot is not { IsHostVisible: true } root ||
+            ActiveBrowserWindow() != Microsoft.UI.Win32Interop.GetWindowFromWindowId(root.ContentIslandEnvironment.AppWindowId) ||
+            FocusManager.GetFocusedElement(root) is not SelectorItem { FocusState: FocusState.Keyboard, Content: FileRow row } item ||
+            ItemsControl.ItemsControlFromItemContainer(item) != ActiveFiles || !RefreshFolderButton.Focus(FocusState.Keyboard))
+            return null;
+        return new FolderFocus(_fileFocusRevision, session.Permissions, rememberRow ? BrowserFolderHistory.Mark.Of(row.File) : null);
+    }
 
     private void ClearFolderHistory()
     {
@@ -76,12 +88,7 @@ public sealed partial class MainPage
         // Move focus to a visible file command now, before any async work.
         // Only that keyboard path may reclaim it after restoring the viewport.
         var changesView = ReferenceEquals(ActiveFiles, FileList) != (target.Preferences.ViewMode == BrowserViewMode.Details);
-        long? returnFocus = null;
-        if (keyboard && changesView && XamlRoot is { } root &&
-            FocusManager.GetFocusedElement(root) is SelectorItem { FocusState: FocusState.Keyboard, Content: FileRow } item &&
-            ItemsControl.ItemsControlFromItemContainer(item) == ActiveFiles &&
-            RefreshFolderButton.Focus(FocusState.Keyboard))
-            returnFocus = _fileFocusRevision;
+        var returnFocus = keyboard && changesView ? ParkFolderFocus(rememberRow: false) : null;
         await LoadAsync(target.Folder, target, returnFocus);
     }
 
@@ -105,7 +112,7 @@ public sealed partial class MainPage
     [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetActiveWindow", ExactSpelling = true)]
     private static extern nint ActiveBrowserWindow();
 
-    private async Task RestoreFolderAsync(BrowserFolderHistory.Visit target, Task preferences, long generation, long navigation, long? returnFocus)
+    private async Task RestoreFolderAsync(BrowserFolderHistory.Visit target, Task preferences, long generation, long navigation, FolderFocus? returnFocus)
     {
         // Listing and per-folder presentation read in parallel. Don't hold the
         // loading spinner (or any commands) open just to wait for a local read.
@@ -121,6 +128,9 @@ public sealed partial class MainPage
         if (!Current()) return;
 
         var (selected, anchor) = target.Resolve(_items);
+        // Keyboard focus may be on an unselected row in a multi-selection.
+        // Resolve it with exactly the same identity and duplicate checks.
+        var focused = returnFocus?.Row is { } mark ? (target with { FirstVisible = mark }).Resolve(_items).Anchor : null;
         var view = ActiveFiles;
         FileRow? first = null;
         _changingView = true;
@@ -139,6 +149,7 @@ public sealed partial class MainPage
             SetNotice("部分选择未恢复", target.Incomplete ? "选择数量较多或有重复项，请重新选择。" :
                 "项目已变化或不再可见，请确认当前选择。", InfoBarSeverity.Informational);
 
+        first ??= focused is null ? null : _rows.FirstOrDefault(row => ReferenceEquals(row.File, focused));
         first ??= view.SelectedItem as FileRow;
         if (first is null || !DispatcherQueue.TryEnqueue(() =>
         {
@@ -146,13 +157,14 @@ public sealed partial class MainPage
             _pendingVisit = null;
             if (!ReferenceEquals(view, ActiveFiles) || !view.Items.Contains(first)) return;
             view.ScrollIntoView(first, ScrollIntoViewAlignment.Leading);
-            if (returnFocus is null || view.SelectedItems.Count == 0) return;
+            if (returnFocus is not { } focus || (focus.Row is not null ? focused is null : view.SelectedItems.Count == 0)) return;
 
             // The virtualized containers from ScrollIntoView are not available
             // synchronously. Recheck ownership after WinUI realizes them.
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
-                if (_fileFocusRevision != returnFocus || _generation != generation || _navigationRevision != navigation ||
+                if (_fileFocusRevision != focus.Revision || _session?.Permissions != focus.Permissions ||
+                    _generation != generation || _navigationRevision != navigation ||
                     !CanUseFolderShortcut() || !ReferenceEquals(view, ActiveFiles) || (_sidebarOverlay && _sidebarOpen) ||
                     _browserDialog is not null || _storageDialog is not null || XamlRoot is not { IsHostVisible: true } root ||
                     RefreshFolderButton.FocusState != FocusState.Keyboard ||
@@ -167,8 +179,9 @@ public sealed partial class MainPage
                 };
                 for (int i = start; i >= 0 && i <= end && i < view.Items.Count; i++)
                 {
-                    if (view.ContainerFromIndex(i) is not SelectorItem { IsLoaded: true, IsSelected: true } item ||
-                        view.ItemFromContainer(item) is not FileRow row || !selected.Contains(row.File)) continue;
+                    if (view.ContainerFromIndex(i) is not SelectorItem { IsLoaded: true } item ||
+                        view.ItemFromContainer(item) is not FileRow row ||
+                        (focused is not null ? !ReferenceEquals(row.File, focused) : !item.IsSelected || !selected.Contains(row.File))) continue;
                     var top = item.TransformToVisual(view).TransformPoint(default).Y;
                     if (top < -0.5 || top + item.ActualHeight > view.ActualHeight + 0.5) continue;
                     FocusVisibleItem(item);

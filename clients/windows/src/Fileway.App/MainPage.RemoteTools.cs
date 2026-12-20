@@ -34,11 +34,13 @@ public sealed partial class MainPage
         if (_disposed) return;
         var wasTrash = TrashPane.Visibility == Visibility.Visible;
         HideCollections();
+        var generation = _generation;
         foreach (var item in _uploadItems.Values.ToArray()) TryRefreshCompletedUpload(item);
         ActiveFiles.Focus(FocusState.Keyboard);
         // Restoration returns display metadata, never a resource URL. Re-read the
         // original directory instead of deriving wire identity from that response.
-        if (wasTrash && BrowserReady && _directory is { } directory) _ = LoadAsync(directory);
+        if (wasTrash && _generation == generation && _session is { } session && _directory is { } directory)
+            _ = RefreshOriginAsync(session, directory, generation);
     }
 
     private void UpdateRemoteToolsContext()

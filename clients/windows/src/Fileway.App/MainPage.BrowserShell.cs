@@ -19,6 +19,7 @@ public sealed partial class MainPage
     private bool _sidebarOpen;
     private WeakReference<Control>? _sidebarReturnFocus;
     private PathNavigationRequest? _pathNavigation;
+    private Func<bool>? _resolvingFolder;
     private long _navigationRevision;
     private ScrollContentPresenter? _fileListViewport;
     private bool _fileListViewportListening;
@@ -516,6 +517,10 @@ public sealed partial class MainPage
         bool Current() => !_disposed && !_connecting && _generation == generation && _navigationRevision == navigation
             && _session?.Id == session.Id && _session.Account == session.Account
             && (pathRequest is null || ReferenceEquals(_pathNavigation, pathRequest));
+        // A background receipt must not supersede the user's navigation while
+        // its trail is still being resolved against the outgoing generation.
+        Func<bool> resolving = Current;
+        _resolvingFolder = resolving;
         try
         {
             if (!IsValidRawPath(requested.WirePath)) throw new FilewayException(new ErrorInfo(ErrorCode.InvalidRequest, "目录路径无效。"));
@@ -541,6 +546,7 @@ public sealed partial class MainPage
         }
         catch (OperationCanceledException) { return false; }
         catch (Exception error) { if (Current()) SetNotice("无法导航到目录", ErrorMessage(error), InfoBarSeverity.Error); return false; }
+        finally { if (ReferenceEquals(_resolvingFolder, resolving)) _resolvingFolder = null; }
     }
 
     private static bool IsValidRawPath(string raw)

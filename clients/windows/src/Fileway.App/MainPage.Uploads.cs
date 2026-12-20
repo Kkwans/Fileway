@@ -203,7 +203,7 @@ public sealed partial class MainPage
         }
         finally
         {
-            await FinishBatchUploadAsync(session, parent, generation);
+            await FinishBatchUploadAsync(session, parent, generation, context);
         }
     }
 
@@ -486,14 +486,14 @@ public sealed partial class MainPage
         finally
         {
             deferral.Complete();
-            await FinishBatchUploadAsync(session, parent, generation);
+            await FinishBatchUploadAsync(session, parent, generation, context);
         }
     }
 
     private bool _deferBatchRefresh;
     private bool _batchRefreshNeeded;
 
-    private async Task FinishBatchUploadAsync(ConnectionSession session, RemoteResourceRef parent, long generation)
+    private async Task FinishBatchUploadAsync(ConnectionSession session, RemoteResourceRef parent, long generation, UploadContext context)
     {
         var refresh = _batchRefreshNeeded;
         _deferBatchRefresh = _batchRefreshNeeded = false;
@@ -502,14 +502,16 @@ public sealed partial class MainPage
         if (!refresh || !SameBrowser(session, parent, generation)) return;
         try
         {
-            if (!await RefreshOriginAsync(session, parent, generation)) return;
+            if (await RefreshOriginAsync(session, parent, generation, "上传目录已有变更",
+                stillCurrent: () => IsCurrentUploadContext(context)) == OriginRefresh.Superseded) return;
             foreach (var (task, origin) in _uploadOrigins.ToArray())
                 if (origin.Generation == generation && origin.Parent == parent && origin.Session.Id == session.Id)
                     _uploadOrigins[task] = origin with { Generation = _generation };
         }
         catch (Exception error)
         {
-            if (!_disposed && _session?.Id == session.Id) ShowUploadError("上传已提交，目录刷新未完成", error);
+            if (IsCurrentUploadContext(context) && SameBrowser(session, parent, generation) && _session?.Permissions == session.Permissions)
+                ShowUploadError("上传目录已有变更，目录刷新未完成", error);
         }
     }
 
@@ -540,10 +542,10 @@ public sealed partial class MainPage
     private void TryRefreshCompletedUpload(UploadItem item)
     {
         if (item.Status != UploadStatus.Completed || !item.Snapshot.RemotePublished) return;
+        if (!_uploadOrigins.TryGetValue(item.Snapshot.Task, out var origin)
+            || !SameBrowser(origin.Session, origin.Parent, origin.Generation) || _session?.Permissions != origin.Session.Permissions) return;
         // A reload changes the origin generation used while admitting a folder tree.
         if (_deferBatchRefresh) { _batchRefreshNeeded = true; return; }
-        if (!_uploadOrigins.TryGetValue(item.Snapshot.Task, out var origin)
-            || !SameBrowser(origin.Session, origin.Parent, origin.Generation)) return;
         // A folder batch only needs one refresh: wait until no member is still uploading,
         // so a large tree does not reload the directory once per file.
         if (item.Batch is { } batch)
@@ -563,13 +565,15 @@ public sealed partial class MainPage
     {
         try
         {
-            if (IsCurrentUploadContext(item.Context) && SameBrowser(origin.Session, origin.Parent, origin.Generation))
-                await LoadAsync(origin.Parent);
+            await RefreshOriginAsync(origin.Session, origin.Parent, origin.Generation, "上传已完成",
+                stillCurrent: () => IsCurrentUploadContext(item.Context));
         }
         catch (OperationCanceledException) { }
         catch (Exception error)
         {
-            if (IsCurrentUploadContext(item.Context)) ShowUploadError("上传已完成，目录刷新失败", error, item.Snapshot.Task);
+            if (IsCurrentUploadContext(item.Context) && SameBrowser(origin.Session, origin.Parent, origin.Generation) &&
+                _session?.Permissions == origin.Session.Permissions)
+                ShowUploadError("上传已完成，目录刷新失败", error, item.Snapshot.Task);
         }
     }
 
