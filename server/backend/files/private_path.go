@@ -6,8 +6,11 @@ import "github.com/spf13/afero"
 // including current native aliases. Ordinary non-Windows filenames retain their
 // lexical/raw-byte contract.
 func IsPrivateResourcePath(filesystem afero.Fs, name string) bool {
-	if IsUploadPartPath(name) || isPrivateMediaResourcePath(filesystem, name) {
+	if IsUploadPartPath(name) {
 		return true
 	}
-	return resolvedPrivateResourcePath(filesystem, name)
+	if private, checked := checkCanonicalPrivatePath(filesystem, name); checked {
+		return private
+	}
+	return isPrivateMediaResourcePath(filesystem, name) || resolvedPrivateResourcePath(filesystem, name)
 }
