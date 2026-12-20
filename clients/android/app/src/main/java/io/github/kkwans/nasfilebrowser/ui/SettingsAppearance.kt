@@ -1,0 +1,224 @@
+package io.github.kkwans.nasfilebrowser.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.kkwans.nasfilebrowser.R
+import io.github.kkwans.nasfilebrowser.app.ClientModel
+import io.github.kkwans.nasfilebrowser.data.AppSkin
+import io.github.kkwans.nasfilebrowser.data.AppSkinPreference
+import io.github.kkwans.nasfilebrowser.data.AppTheme
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
+import io.github.kkwans.nasfilebrowser.ui.designsystem.colors
+import io.github.kkwans.nasfilebrowser.ui.designsystem.shapes
+import io.github.kkwans.nasfilebrowser.ui.medialibrary.MediaCenterThemeMode
+import io.github.kkwans.nasfilebrowser.ui.medialibrary.MediaThemePreference
+
+@Composable
+internal fun AppearanceThemeSettingsGroup(model: ClientModel) {
+    val context = LocalContext.current
+    val appearance by model.appearance.state.collectAsStateWithLifecycle()
+    val media by remember(context) { MediaThemePreference.observe(context) }.collectAsStateWithLifecycle()
+    val colors = MaterialTheme.colorScheme
+    SettingsGroup("主题与皮肤") {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            SkinPicker()
+            HorizontalDivider(color = colors.outlineVariant)
+            ModePicker(
+                title = "界面模式",
+                options = AppTheme.entries,
+                current = appearance.theme,
+                enabled = appearance.loaded && !appearance.saving,
+                label = {
+                    when (it) {
+                        AppTheme.SYSTEM -> "跟随系统"
+                        AppTheme.LIGHT -> "浅色"
+                        AppTheme.DARK -> "深色"
+                    }
+                },
+                change = model.appearance::save,
+            )
+            appearance.error?.let { message ->
+                Text(message, color = colors.error, style = MaterialTheme.typography.bodySmall)
+                if (!appearance.loaded) FilewayTextButton(onClick = model.appearance::reload) { Text("重试读取") }
+            }
+            ModePicker(
+                title = "影视中心主题",
+                options = MediaCenterThemeMode.entries,
+                current = media,
+                label = { it.label },
+                change = { MediaThemePreference.set(context, it) },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SkinPicker() {
+    val context = LocalContext.current
+    val current = FilewayTheme.skin
+    val dark = MaterialTheme.colorScheme.background.luminance() <= .5f
+    var undo by rememberSaveable { mutableStateOf<AppSkin?>(null) }
+    fun choose(skin: AppSkin) {
+        if (current == skin) return
+        undo = current
+        AppSkinPreference.set(context, skin)
+    }
+
+    Column {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("应用皮肤", style = MaterialTheme.typography.titleMedium)
+            FlowRow {
+                FilewayTextButton(
+                    enabled = undo != null,
+                    onClick = {
+                        undo?.let { AppSkinPreference.set(context, it) }
+                        undo = null
+                    },
+                ) { Text("撤销") }
+                FilewayTextButton(enabled = current != AppSkin.BLUE, onClick = { choose(AppSkin.BLUE) }) {
+                    Text("恢复默认")
+                }
+            }
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
+            val minTile = 76.dp + 44.dp * LocalDensity.current.fontScale
+            val columns = when {
+                maxWidth >= minTile * 4 + 24.dp -> 4
+                maxWidth >= minTile * 2 + 8.dp -> 2
+                else -> 1
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                AppSkin.entries.chunked(columns).forEach { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { skin ->
+                            SkinPreview(skin, dark, current == skin, Modifier.weight(1f)) { choose(skin) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The miniature uses the same surfaces, selection, shape and ink as the applied skin. */
+@Composable
+private fun SkinPreview(skin: AppSkin, dark: Boolean, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val colors = skin.colors(dark)
+    val shape = skin.shapes.small
+    Surface(
+        modifier = modifier.clip(shape).selectable(selected, role = Role.RadioButton, onClick = onClick),
+        color = colors.background,
+        shape = shape,
+        border = if (selected) BorderStroke(2.dp, colors.primary) else BorderStroke(1.dp, colors.outlineVariant),
+    ) {
+        Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                Modifier.fillMaxWidth().background(colors.surface, skin.shapes.extraSmall).padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    Modifier.size(32.dp).background(colors.primaryContainer, RoundedCornerShape(8.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    FilewayIcon(R.drawable.ic_folder, null, Modifier.size(20.dp), tint = colors.primary)
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.fillMaxWidth(.88f).height(5.dp).background(colors.primary, CircleShape))
+                    Box(Modifier.fillMaxWidth(.6f).height(4.dp).background(colors.outlineVariant, CircleShape))
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    skin.label, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (selected) colors.primary else colors.onBackground,
+                )
+                if (selected) FilewayIcon(
+                    R.drawable.ic_check, null, Modifier.size(20.dp).background(colors.primary, CircleShape).padding(2.dp),
+                    tint = colors.onPrimary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T> ModePicker(
+    title: String,
+    options: List<T>,
+    current: T,
+    enabled: Boolean = true,
+    label: (T) -> String,
+    change: (T) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val shape = MaterialTheme.shapes.small
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, style = MaterialTheme.typography.titleMedium)
+        BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
+            val stacked = maxWidth < (24.dp + 56.dp * LocalDensity.current.fontScale) * options.size + 16.dp
+            val option: @Composable (T, Modifier) -> Unit = { value, modifier ->
+                val selected = value == current
+                val ink = if (selected) colors.onPrimaryContainer else colors.onSurface
+                Row(
+                    modifier.clip(shape).background(if (selected) colors.primaryContainer else colors.surfaceContainerLow)
+                        .then(if (selected) Modifier.border(1.dp, colors.primary, shape) else Modifier)
+                        .selectable(selected, enabled, role = Role.RadioButton) { change(value) }
+                        .heightIn(min = 48.dp).padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = if (stacked) Arrangement.SpaceBetween else Arrangement.Center,
+                ) {
+                    Text(
+                        label(value), modifier = if (stacked) Modifier.weight(1f) else Modifier,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, color = ink,
+                    )
+                    if (stacked && selected) FilewayIcon(R.drawable.ic_check, null, Modifier.size(20.dp), tint = ink)
+                }
+            }
+            if (stacked) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    options.forEach { option(it, Modifier.fillMaxWidth()) }
+                }
+            } else {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    options.forEach { option(it, Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+}

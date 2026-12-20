@@ -178,7 +178,7 @@ private fun RailNavPill(
             )
             .semantics { contentDescription = "${label}导航" },
         shape = shape,
-        color = if (selected) colors.primary.copy(alpha = if (light) 0.12f else 0.18f) else Color.Transparent,
+        color = if (selected) colors.primaryContainer else Color.Transparent,
         border = if (selected) BorderStroke(0.5.dp, colors.primary.copy(alpha = if (light) 0.35f else 0.45f)) else null,
     ) {
         Column(
@@ -197,7 +197,7 @@ private fun RailNavPill(
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 ),
-                color = if (selected) colors.primary else colors.onSurfaceVariant,
+                color = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -224,7 +224,7 @@ internal fun FilewayNavigationRail(
     val appearance by model.appearance.state.collectAsStateWithLifecycle()
     val colors = MaterialTheme.colorScheme
     val light = colors.surface.luminance() > 0.5f
-    val railSurface = if (light) Color(0xFFF6F8FC) else Color(0xFF0E131D)
+    val railSurface = colors.background
 
     Row(modifier.fillMaxHeight()) {
         CompositionLocalProvider(
@@ -371,7 +371,7 @@ internal fun FilewayExpandedRail(
     val appearance by model.appearance.state.collectAsStateWithLifecycle()
     val colors = MaterialTheme.colorScheme
     val light = colors.surface.luminance() > 0.5f
-    val railSurface = if (light) Color(0xFFF6F8FC) else Color(0xFF0E131D)
+    val railSurface = colors.background
     val activeMain = state.destination.main
 
     Row(modifier.fillMaxHeight()) {
@@ -513,8 +513,8 @@ internal fun FilewayExpandedRail(
                     }
                 }
                 HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.5f))
-                val segTrackColor = if (light) Color(0xFFEAEFF5) else Color(0xFF1A2230)
-                val segThumbColor = if (light) Color.White else Color(0xFF283347)
+                val segTrackColor = if (light) colors.surfaceContainerHigh else colors.surface
+                val segThumbColor = if (light) colors.surface else colors.surfaceContainerHighest
                 val segThumbBorder = if (light) BorderStroke(0.5.dp, Color.Black.copy(alpha = 0.06f)) else BorderStroke(0.5.dp, Color.White.copy(alpha = 0.12f))
                 Row(
                     Modifier
@@ -600,7 +600,7 @@ private fun ExpandedRailAccountCard(
 ) {
     val colors = MaterialTheme.colorScheme
     val light = colors.surface.luminance() > 0.5f
-    val cardColor = if (light) Color.White.copy(alpha = 0.88f) else Color(0xFF161D2B)
+    val cardColor = colors.surface
     val title = state.accountName.ifBlank { state.profile?.name?.ifBlank { "未登录" } ?: "未登录" }
     val subtitle = when {
         state.connected && state.profile != null && state.profile.name.isNotBlank() && state.profile.name != title -> state.profile.name
@@ -697,7 +697,7 @@ private fun SidebarItem(
                 onClick = onClick,
             ),
         shape = shape,
-        color = if (selected) colors.primary.copy(alpha = if (light) 0.12f else 0.18f) else Color.Transparent,
+        color = if (selected) colors.primaryContainer else Color.Transparent,
         border = if (selected) BorderStroke(0.5.dp, colors.primary.copy(alpha = if (light) 0.32f else 0.42f)) else null,
     ) {
         Row(
@@ -716,7 +716,7 @@ private fun SidebarItem(
                 style = MaterialTheme.typography.bodyMedium.copy(
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 ),
-                color = if (selected) colors.primary else colors.onSurface,
+                color = if (selected) colors.onPrimaryContainer else colors.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

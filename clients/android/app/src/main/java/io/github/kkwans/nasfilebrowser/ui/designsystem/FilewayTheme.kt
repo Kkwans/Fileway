@@ -21,8 +21,9 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.kkwans.nasfilebrowser.data.AppSkin
 
-private val BlueLightColors = lightColorScheme(
+internal val BlueLightColors = lightColorScheme(
     primary = FilewayPalette.blue, onPrimary = Color.White,
     primaryContainer = Color(0xFFEAF2FF), onPrimaryContainer = Color(0xFF154EA9),
     secondary = Color(0xFF526178), onSecondary = Color.White,
@@ -44,7 +45,7 @@ private val BlueLightColors = lightColorScheme(
     scrim = FilewayPalette.darkCanvas,
 )
 
-private val BlueDarkColors = darkColorScheme(
+internal val BlueDarkColors = darkColorScheme(
     primary = FilewayPalette.darkAccent, onPrimary = Color(0xFF102D5B),
     primaryContainer = Color(0xFF203A61), onPrimaryContainer = Color(0xFFCDDEFF),
     secondary = Color(0xFFB7C6DD), onSecondary = Color(0xFF293B54),
@@ -145,10 +146,12 @@ private val DarkStatus = FilewayStatusColors(
     Color(0xFFE7C581), Color(0xFF493B22), Color(0xFFF1D698),
 )
 private val LocalFilewayColors = staticCompositionLocalOf { BlueLightColors }
+private val LocalAppSkin = staticCompositionLocalOf { AppSkin.BLUE }
 private val LocalFilewayText = staticCompositionLocalOf { FilewayTextRoles() }
 private val LocalFilewayStatus = staticCompositionLocalOf { LightStatus }
 
 object FilewayTheme {
+    internal val skin: AppSkin @Composable get() = LocalAppSkin.current
     /** Root roles remain available while legacy page palettes are migrated. */
     val colors: ColorScheme @Composable get() = LocalFilewayColors.current
     val text: FilewayTextRoles @Composable get() = LocalFilewayText.current
@@ -176,8 +179,14 @@ object FilewayMotion {
 }
 
 @Composable fun FilewayTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    val colors = if (darkTheme) BlueDarkColors else BlueLightColors
+    // Image and audio viewers own a fixed scheme, even when entered from a skinned page.
+    FilewayAppTheme(darkTheme, skin = null, content = content)
+}
+
+@Composable internal fun FilewayAppTheme(darkTheme: Boolean, skin: AppSkin?, content: @Composable () -> Unit) {
+    val colors = skin?.colors(darkTheme) ?: if (darkTheme) BlueDarkColors else BlueLightColors
     CompositionLocalProvider(
+        LocalAppSkin provides (skin ?: AppSkin.BLUE),
         LocalFilewayColors provides colors,
         LocalFilewayText provides FilewayTextRoles(),
         LocalFilewayStatus provides if (darkTheme) DarkStatus else LightStatus,
@@ -185,7 +194,7 @@ object FilewayMotion {
     ) {
         MaterialTheme(
             colorScheme = colors, typography = FilewayTypography,
-            shapes = FilewayShapes,
+            shapes = skin?.shapes ?: FilewayShapes,
             content = content,
         )
     }
@@ -196,7 +205,7 @@ object FilewayMotion {
     dark: Boolean,
     content: @Composable () -> Unit,
 ) {
-    val paletteColors = if (dark) BlueDarkColors else BlueLightColors
+    val paletteColors = FilewayTheme.skin.colors(dark)
     CompositionLocalProvider(
         LocalFilewayColors provides paletteColors,
         LocalFilewayText provides FilewayTextRoles(),
@@ -206,7 +215,7 @@ object FilewayMotion {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = FilewayTypography,
-            shapes = FilewayShapes,
+            shapes = FilewayTheme.skin.shapes,
             content = content,
         )
     }

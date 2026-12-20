@@ -491,8 +491,8 @@ private fun FilewayCompactPagerTabsImpl(
     val trackPadding = 3.dp
     val outerShape = RoundedCornerShape(12.dp)
     val thumbShape = RoundedCornerShape(9.dp)
-    val trackColor = if (light) Color(0xFFEAEFF5) else Color(0xFF1A2230)
-    val thumbColor = if (light) Color.White else Color(0xFF283347)
+    val trackColor = if (light) colors.surfaceContainerHigh else colors.surface
+    val thumbColor = if (light) colors.surface else colors.surfaceContainerHighest
     val thumbBorder = if (light) {
         BorderStroke(0.5.dp, Color.Black.copy(alpha = 0.06f))
     } else {
@@ -608,7 +608,6 @@ fun FilewaySwitch(
     enabled: Boolean = true,
 ) {
     val colors = FilewayTheme.colors
-    val light = colors.surface.luminance() > 0.5f
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val trackWidth = 48.dp
@@ -626,11 +625,7 @@ fun FilewaySwitch(
         label = "fileway_switch_thumb_offset",
     )
     val trackColor by animateColorAsState(
-        targetValue = when {
-            checked -> colors.primary
-            light -> Color(0xFFD8DFE9)
-            else -> Color(0xFF394659)
-        },
+        targetValue = if (checked) colors.primary else colors.outlineVariant,
         animationSpec = spring(stiffness = 520f),
         label = "fileway_switch_track_color",
     )
@@ -668,7 +663,7 @@ fun FilewaySwitch(
                     ambientColor = Color.Black.copy(alpha = 0.16f),
                     spotColor = Color.Black.copy(alpha = 0.22f),
                 )
-                .background(Color.White, CircleShape),
+                .background(if (checked) colors.onPrimary else colors.onSurfaceVariant, CircleShape),
         )
     }
 }
@@ -1008,7 +1003,7 @@ fun FilewaySettingsCard(
 ) {
     val colors = FilewayTheme.colors
     val light = colors.surface.luminance() > 0.5f
-    val containerColor = if (light) Color.White else colors.surfaceContainer
+    val containerColor = if (light) colors.surface else colors.surfaceContainer
     val border = if (light) {
         BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.65f))
     } else {
@@ -1052,7 +1047,7 @@ internal fun FilewayGroupedOptionRow(
     val light = colors.surface.luminance() > 0.5f
     val emphasis = if (enabled) 1f else 0.38f
     val selectedBackground = if (selected) {
-        colors.primary.copy(alpha = if (light) 0.08f else 0.14f)
+        colors.primaryContainer
     } else {
         Color.Transparent
     }
@@ -1082,7 +1077,7 @@ internal fun FilewayGroupedOptionRow(
                 Text(
                     title,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = (if (selected) colors.primary else colors.onSurface).copy(alpha = emphasis),
+                    color = (if (selected) colors.onPrimaryContainer else colors.onSurface).copy(alpha = emphasis),
                 )
                 if (!subtitle.isNullOrBlank()) {
                     Text(

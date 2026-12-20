@@ -135,7 +135,7 @@ internal fun filewayWindowGlassBackground(corner: Float, bottomAttached: Boolean
 @Composable internal fun filewayGlassColor(blurred: Boolean): ComposeColor {
     val light = FilewayTheme.colors.surface.luminance() > .5f
     val tablet = io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout.current.useLargeDialogs
-    val base = if (light) ComposeColor(0xFFFAFCFF) else ComposeColor(0xFF161A22)
+    val base = filewayGlassBase(light, if (light) ComposeColor(0xFFFAFCFF) else ComposeColor(0xFF161A22))
     val alpha = when {
         !blurred -> 1f
         tablet -> if (light) .93f else .90f

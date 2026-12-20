@@ -33,6 +33,7 @@ import io.github.kkwans.nasfilebrowser.app.ClientModel
 import io.github.kkwans.nasfilebrowser.app.ClientState
 import io.github.kkwans.nasfilebrowser.data.ConnectionMode
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayRadius
+import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.MediaThemePreference
 
 @Composable
@@ -63,11 +64,11 @@ internal fun SettingsDirectory(
             Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 catalog.categories.forEach { category ->
                     val active = category == selected
-                    val shape = RoundedCornerShape(FilewayRadius.medium)
+                    val shape = MaterialTheme.shapes.small
                     DirectoryRow(
                         title = category.title, icon = category.icon, selected = active, arrow = false,
                         modifier = Modifier.clip(shape)
-                            .background(if (active) colors.primary.copy(alpha = .12f) else Color.Transparent)
+                            .background(if (active) colors.primaryContainer else Color.Transparent)
                             .selectable(active, role = Role.Tab) { onSelect(category.key) },
                     )
                 }
@@ -124,7 +125,7 @@ private fun DirectoryRow(
             Text(
                 title, style = MaterialTheme.typography.titleMedium,
                 fontWeight = if (summary != null || selected) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (selected) colors.primary else colors.onSurface,
+                color = if (selected) colors.onPrimaryContainer else colors.onSurface,
             )
             if (summary != null) Text(summary, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
@@ -153,7 +154,7 @@ private fun categorySummary(
         SettingsCategory.APPEARANCE -> {
             val appearance by model.appearance.state.collectAsStateWithLifecycle()
             val media by remember(context) { MediaThemePreference.observe(context) }.collectAsStateWithLifecycle()
-            if (appearance.loaded) "${appearance.theme.label()} · 影视${media.label} · 返回手势" else "主题、布局与返回手势"
+            if (appearance.loaded) "${FilewayTheme.skin.label} · ${appearance.theme.label()} · 影视${media.label}" else "皮肤、布局与返回手势"
         }
         SettingsCategory.FILES -> {
             val mode by remember(context) { FileVisibilityRules.mode(context) }.collectAsStateWithLifecycle()

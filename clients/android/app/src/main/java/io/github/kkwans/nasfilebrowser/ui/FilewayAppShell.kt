@@ -201,11 +201,11 @@ internal fun FilewayAppShell(
                                     .selectable(chosen, enabled = appearance.loaded && !appearance.saving, role = Role.RadioButton) { model.appearance.save(mode) }
                                     .semantics { contentDescription = if (mode == AppTheme.SYSTEM) "跟随系统主题" else "${label}主题" },
                                     shape = MaterialTheme.shapes.medium,
-                                    color = if (chosen) MaterialTheme.colorScheme.primary.copy(alpha = .12f) else Color.Transparent) {
+                                    color = if (chosen) MaterialTheme.colorScheme.primaryContainer else Color.Transparent) {
                                     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
                                         FilewayIcon(icon, null, Modifier.size(22.dp), tint = if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Text(label, style = MaterialTheme.typography.labelSmall, color = if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(label, style = MaterialTheme.typography.labelSmall, color = if (chosen) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
                             }
@@ -293,8 +293,8 @@ internal fun FilewayAppShell(
 @Composable
 private fun FilewayDrawerItem(title: String, icon: Int, selected: Boolean = false, onClick: () -> Unit) {
     NavigationDrawerItem(
-        colors = NavigationDrawerItemDefaults.colors(selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = .10f),
-            unselectedContainerColor = Color.Transparent, selectedIconColor = MaterialTheme.colorScheme.primary, selectedTextColor = MaterialTheme.colorScheme.primary),
+        colors = NavigationDrawerItemDefaults.colors(selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            unselectedContainerColor = Color.Transparent, selectedIconColor = MaterialTheme.colorScheme.primary, selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer),
         label = { Text(title, style = MaterialTheme.typography.bodyMedium) }, selected = selected, onClick = onClick,
         shape = MaterialTheme.shapes.medium,
         icon = { FilewayIcon(icon, null, Modifier.size(22.dp)) },

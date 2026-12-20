@@ -951,7 +951,7 @@ internal fun LocalDeviceBrowserScreen(
     if (useRail) {
         val colors = MaterialTheme.colorScheme
         val isLightCanvas = colors.surface.luminance() > 0.5f
-        val railSurface = if (isLightCanvas) Color(0xFFF6F8FC) else Color(0xFF0E131D)
+        val railSurface = colors.background
         Row(Modifier.fillMaxSize().background(colors.background)) {
             NavigationRail(
                 modifier = Modifier
@@ -1007,7 +1007,7 @@ internal fun LocalDeviceBrowserScreen(
                                     onClick = { activeTab = tab },
                                 ),
                             shape = shape,
-                            color = if (selected) colors.primary.copy(alpha = if (isLightCanvas) 0.12f else 0.18f) else Color.Transparent,
+                            color = if (selected) colors.primaryContainer else Color.Transparent,
                             border = if (selected) BorderStroke(0.5.dp, colors.primary.copy(alpha = if (isLightCanvas) 0.35f else 0.45f)) else null,
                         ) {
                             Column(
@@ -1025,7 +1025,7 @@ internal fun LocalDeviceBrowserScreen(
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                     ),
-                                    color = if (selected) colors.primary else colors.onSurfaceVariant,
+                                    color = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
                                     maxLines = 1,
                                 )
                             }
