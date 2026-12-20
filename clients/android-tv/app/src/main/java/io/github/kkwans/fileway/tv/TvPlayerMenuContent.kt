@@ -542,6 +542,17 @@ private fun TvSubtitleSync(media: TvMediaController, delayMs: Long, focus: TvPla
     }
 }
 
+// Include the selection mark and padding even before a preset is selected.
+internal fun tvSpeedColumns(editorWidth: Dp, fontScale: Float): Int {
+    val button = 52.dp * fontScale.coerceAtLeast(1f) + 34.dp
+    return when {
+        editorWidth >= button * 6 + 40.dp -> 6
+        editorWidth >= button * 3 + 16.dp -> 3
+        editorWidth >= button * 2 + 8.dp -> 2
+        else -> 1
+    }
+}
+
 @Composable
 private fun TvSpeedEditor(
     presets: List<TvPlayerRow.Choice>, rate: Float, focus: TvPlayerPanelFocus, applyRate: (Float) -> Unit,
@@ -550,9 +561,11 @@ private fun TvSpeedEditor(
     val presetFocus = remember(presets.map { it.key }) { presets.associate { it.key to FocusRequester() } }
     val preferred = focus.initialKey ?: presets.firstOrNull { it.selected }?.key ?: "custom-speed"
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val scaledWidth = maxWidth / LocalDensity.current.fontScale.coerceAtLeast(1f)
-        val split = scaledWidth >= 560.dp
-        val lines = presets.chunked(if (scaledWidth >= 752.dp) 6 else 3)
+        val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val split = maxWidth >= 560.dp * scale
+        val readoutWidth = 144.dp * scale
+        val editorWidth = if (split) maxWidth - readoutWidth - 24.dp else maxWidth
+        val lines = presets.chunked(tvSpeedColumns(editorWidth, scale))
         val readout: @Composable () -> Unit = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("当前倍速", style = tvTextStyle(17, 24), color = TvPlayerDesign.secondary)
@@ -584,7 +597,7 @@ private fun TvSpeedEditor(
         val content = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
         if (split) Row(content.heightIn(min = maxHeight), horizontalArrangement = Arrangement.spacedBy(24.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(148.dp), contentAlignment = Alignment.CenterStart) { readout() }
+            Box(Modifier.width(readoutWidth), contentAlignment = Alignment.CenterStart) { readout() }
             Box(Modifier.weight(1f)) { editor() }
         } else Column(content, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             readout()
@@ -599,20 +612,20 @@ private fun TvSpeedEditor(
     val hovered by interaction.collectIsHoveredAsState()
     Button(onClick = preset.action, interactionSource = interaction,
         modifier = modifier.heightIn(min = 48.dp).border(2.dp,
-            if (focused) TvPlayerDesign.focus else if (preset.selected) TvPlayerDesign.accent else Color.Transparent,
+            if (focused) PanelFocus else Color.Transparent,
             TvShape)
             .hoverable(interaction).tvTouch(preset.action, interaction = interaction).semantics { selected = preset.selected },
         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
         shape = ButtonDefaults.shape(TvShape), scale = ButtonDefaults.scale(focusedScale = 1f),
         border = ButtonDefaults.border(focusedBorder = Border.None),
         colors = ButtonDefaults.colors(
-            containerColor = if (preset.selected) TvPlayerDesign.selected else if (hovered) TvPlayerDesign.raised else Color.White.copy(alpha = .04f),
+            containerColor = if (hovered) TvPlayerDesign.raised else if (preset.selected) TvPlayerDesign.selected else Color.White.copy(alpha = .04f),
             contentColor = TvPlayerDesign.text, focusedContentColor = PanelInk,
             focusedContainerColor = PanelFocus, pressedContainerColor = TvPlayerDesign.accent, pressedContentColor = PanelInk)) {
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically) {
             Text(preset.title, style = tvTextStyle(16, 23, FontWeight.Medium), maxLines = 1)
-            if (preset.selected) Icon(painterResource(Art.drawable.fileway_ic_check), null,
-                Modifier.align(Alignment.CenterEnd).size(14.dp))
+            if (preset.selected) Icon(painterResource(Art.drawable.fileway_ic_check), null, Modifier.size(14.dp))
         }
     }
 }
@@ -718,67 +731,101 @@ private fun TvSpeedEditor(
     }
 }
 
+internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
+    val scale = fontScale.coerceAtLeast(1f)
+    return when {
+        count == 4 && width >= 576.dp * scale + 24.dp -> 2
+        count == 3 && width >= 612.dp * scale + 48.dp -> 3
+        count == 2 && width >= 448.dp * scale + 24.dp -> 2
+        else -> 1
+    }
+}
+
 @Composable private fun TvPlayerSettings(rows: List<TvPlayerRow.Choice>, focus: TvPlayerPanelFocus) {
     val preferred = focus.initialKey?.takeIf { key -> key.startsWith("header/") || rows.any { it.key == key } }
         ?: rows.first().key
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-        val gap = 12.dp
-        val columns = when {
-            rows.size == 4 && maxWidth >= 500.dp * scale -> 2
-            maxWidth >= (rows.size * 178).dp * scale -> rows.size
-            else -> 1
-        }
-        val groups = rows.chunked(columns)
-        val section = ((maxHeight - gap * (groups.size - 1)) / groups.size)
-            .coerceAtLeast(60.dp * scale)
-        val stacked = groups.size == 1 && section >= 132.dp * scale
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(gap)) {
-            groups.forEachIndexed { line, group ->
-                Row(Modifier.fillMaxWidth().height(section), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                    group.forEach { item ->
-                        val interaction = remember(item.key) { MutableInteractionSource() }
-                        val focused by interaction.collectIsFocusedAsState()
-                        val hovered by interaction.collectIsHoveredAsState()
-                        val ink = if (focused) PanelInk else TvPlayerDesign.text
-                        val secondary = if (focused) Color(0xFF284541) else TvPlayerDesign.secondary
-                        Button(
-                            onClick = item.action, interactionSource = interaction,
-                            modifier = focus.target(item.key, item.key == preferred,
-                                Modifier.weight(1f).fillMaxHeight().focusProperties { if (line == 0) up = focus.header }
-                                    .hoverable(interaction).tvTouch(item.action, interaction = interaction)),
-                            contentPadding = PaddingValues(0.dp),
-                            shape = ButtonDefaults.shape(TvShape),
-                            scale = ButtonDefaults.scale(focusedScale = 1f),
-                            border = ButtonDefaults.border(focusedBorder = Border.None),
-                            colors = ButtonDefaults.colors(containerColor = if (hovered) TvPlayerDesign.raised else Color.White.copy(alpha = .063f),
-                                focusedContainerColor = PanelFocus, pressedContainerColor = TvPlayerDesign.accent)
-                        ) {
-                            Row(Modifier.fillMaxSize().padding(horizontal = if (stacked) 16.dp else 20.dp),
-                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                if (!stacked) Icon(painterResource(requireNotNull(item.icon)), null,
-                                    Modifier.size(25.dp), tint = if (focused) ink else TvPlayerDesign.accent)
-                                Column(Modifier.weight(1f).offset(y = (-.75).dp), verticalArrangement = Arrangement.spacedBy(if (stacked) 8.dp else 4.dp)) {
-                                    if (stacked) {
-                                        Icon(painterResource(requireNotNull(item.icon)), null, Modifier.size(28.dp),
-                                            tint = if (focused) ink else TvPlayerDesign.accent)
-                                        Spacer(Modifier.height(2.dp))
-                                    }
-                                    Text(item.title, style = tvTextStyle(18, 25, FontWeight.Medium), color = ink,
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    item.value?.let { text ->
-                                        Text(text, style = tvTextStyle(15, 21, FontWeight.Medium), color = secondary,
-                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                }
-                                Icon(painterResource(Art.drawable.fileway_ic_expand_more), null,
-                                    Modifier.size(21.dp).rotate(-90f), tint = secondary)
-                            }
+        val columns = tvSettingsColumns(rows.size, maxWidth, scale)
+        val stacked = columns == rows.size || maxWidth < 288.dp * scale
+        val lines = rows.chunked(columns)
+        val gap = 16.dp
+        val height = if (stacked) 120.dp * scale else
+            ((maxHeight - gap * (lines.size - 1)) / lines.size).coerceIn(64.dp * scale, 80.dp * scale)
+        Column(Modifier.fillMaxSize().wrapContentHeight(Alignment.CenterVertically)
+            .verticalScroll(rememberScrollState())) {
+            lines.forEachIndexed { line, group ->
+                if (line > 0) Row(Modifier.fillMaxWidth().height(gap),
+                    horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
+                    repeat(columns) {
+                        Spacer(Modifier.weight(1f).padding(horizontal = 16.dp).height(1.dp)
+                            .background(TvPlayerDesign.divider))
+                    }
+                }
+                Row(Modifier.fillMaxWidth().height(height), verticalAlignment = Alignment.CenterVertically) {
+                    group.forEachIndexed { column, item ->
+                        if (column > 0) Spacer(Modifier.width(24.dp).wrapContentWidth().width(1.dp)
+                            .fillMaxHeight(.66f).background(TvPlayerDesign.divider))
+                        key(item.key) {
+                            TvSettingDestination(item, stacked, focus.target(item.key, item.key == preferred,
+                                Modifier.weight(1f).fillMaxHeight().focusProperties {
+                                    if (line == 0) up = focus.header
+                                    if (line == lines.lastIndex) down = FocusRequester.Cancel
+                                    if (column == 0) left = FocusRequester.Cancel
+                                    if (column == group.lastIndex) right = FocusRequester.Cancel
+                                }))
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable private fun TvSettingDestination(item: TvPlayerRow.Choice, stacked: Boolean, modifier: Modifier) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val hovered by interaction.collectIsHoveredAsState()
+    val value = tvInfoValue(item.value)
+    val marquee = (focused || hovered) && !LocalTvMotion.current.reduced
+    Button(
+        onClick = item.action, interactionSource = interaction,
+        modifier = modifier.then(if (focused) Modifier.border(2.dp, PanelFocus, TvShape) else Modifier)
+            .hoverable(interaction).tvTouch(item.action, interaction = interaction)
+            .semantics { contentDescription = "${item.title}，$value" },
+        contentPadding = PaddingValues(0.dp), shape = ButtonDefaults.shape(TvShape),
+        scale = ButtonDefaults.scale(focusedScale = 1f), border = ButtonDefaults.border(focusedBorder = Border.None),
+        colors = ButtonDefaults.colors(
+            containerColor = if (hovered) TvPlayerDesign.raised else Color.Transparent,
+            focusedContainerColor = TvPlayerDesign.selected, pressedContainerColor = Color(0xFF405D57),
+            contentColor = TvPlayerDesign.text, focusedContentColor = TvPlayerDesign.text,
+            pressedContentColor = TvPlayerDesign.text,
+        ),
+    ) {
+        Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            val icon = requireNotNull(item.icon)
+            val tint = if (focused) PanelFocus else TvPlayerDesign.secondary
+            if (stacked) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(painterResource(icon), null, Modifier.size(24.dp), tint = tint)
+                        Text(item.title, style = tvTextStyle(16, 24), color = tint, maxLines = 1)
+                    }
+                    Text(value, if (marquee) Modifier.basicMarquee() else Modifier,
+                        style = tvTextStyle(22, 30, FontWeight.Medium), maxLines = if (marquee) 1 else 2,
+                        overflow = TextOverflow.Ellipsis)
+                }
+            } else {
+                Icon(painterResource(icon), null, Modifier.size(24.dp), tint = tint)
+                Text(item.title, style = tvTextStyle(18, 26, FontWeight.Medium), maxLines = 1)
+                Text(value, Modifier.weight(1f).wrapContentWidth(Alignment.End)
+                    .then(if (marquee) Modifier.basicMarquee() else Modifier),
+                    style = tvTextStyle(16, 23), color = tint, textAlign = TextAlign.End,
+                    maxLines = if (marquee) 1 else 2, overflow = TextOverflow.Ellipsis)
+            }
+            Icon(painterResource(Art.drawable.fileway_ic_expand_more), null,
+                Modifier.size(20.dp).rotate(-90f), tint = if (focused) PanelFocus else TvPlayerDesign.muted)
         }
     }
 }
@@ -1016,7 +1063,16 @@ internal fun tvAudioInfo(state: TvMediaState, player: PlayerState): String? {
                     }
                     TvPlayerInfoField("缓存时间范围", ranges ?: "暂无时间范围")
                     TvPlayerInfoField("传输速度", tvSpeed(cache.bytesPerSecond))
-                    cache.feedback?.let { Text(it, style = tvTextStyle(16, 24), color = TvPlayerDesign.secondary) }
+                    val status = cache.feedback ?: when {
+                        cache.prefetchPaused -> "预缓冲已暂停"
+                        else -> when (cache.io.ahead) {
+                            PlaybackAhead.FOREGROUND -> "前台读取中"
+                            PlaybackAhead.WAITING_FOR_SPACE -> "等待可回收空间"
+                            PlaybackAhead.BUFFERED_TO_END -> "后续已缓冲"
+                            PlaybackAhead.UNKNOWN -> "—"
+                        }
+                    }
+                    TvPlayerInfoField("缓冲状态", status)
                 }
             }
         }

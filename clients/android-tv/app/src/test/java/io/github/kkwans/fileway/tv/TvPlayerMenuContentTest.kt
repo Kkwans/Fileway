@@ -27,6 +27,31 @@ class TvPlayerMenuContentTest {
         assertEquals(listOf("SPEED", "INFO"), rows(music).map { it.key })
     }
 
+    @Test fun panelHeightOnlyDependsOnViewportAndScale() {
+        assertEquals(287.dp, tvPanelHeight(484.dp, 1f))
+        assertEquals(305.dp, tvPanelHeight(484.dp, 1.15f))
+        assertEquals(232.dp, tvPanelHeight(232.dp, 1.15f))
+        assertEquals(0.dp, tvPanelHeight((-1).dp, 1f))
+    }
+
+    @Test fun settingsKeepCompleteRowsAtProjectionScaleAndStackInNarrowWindows() {
+        for (scale in listOf(.9f, 1f, 1.15f)) {
+            assertEquals(2, tvSettingsColumns(4, 824.dp, scale))
+            assertEquals(3, tvSettingsColumns(3, 824.dp, scale))
+            assertEquals(2, tvSettingsColumns(2, 824.dp, scale))
+            for (count in 2..4) assertEquals(1, tvSettingsColumns(count, 360.dp, scale))
+        }
+        assertEquals(1, tvSettingsColumns(3, 720.dp, 1.15f))
+        assertEquals(2, tvSettingsColumns(4, 720.dp, 1.15f))
+    }
+
+    @Test fun speedPresetsReserveSpaceForCheckAndUseOnlyCompleteRows() {
+        assertEquals(6, tvSpeedColumns(824.dp - 144.dp * 1.15f - 24.dp, 1.15f))
+        assertEquals(3, tvSpeedColumns(576.dp, 1.15f))
+        assertEquals(2, tvSpeedColumns(240.dp, 1f))
+        assertEquals(1, tvSpeedColumns(160.dp, 1f))
+    }
+
     @Test fun twoColumnsRequireEnoughTracksAndTwoLegibleLabelsAfterScaling() {
         for (count in 1..3) assertEquals(1, tvTrackColumns(count, 1280.dp, 1f))
         assertEquals(1, tvTrackColumns(4, 743.dp, 1f))

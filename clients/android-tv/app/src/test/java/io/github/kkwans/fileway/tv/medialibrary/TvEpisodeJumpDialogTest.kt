@@ -2,6 +2,7 @@ package io.github.kkwans.fileway.tv.medialibrary
 
 import android.view.KeyEvent
 import androidx.compose.runtime.mutableStateOf
+import androidx.lifecycle.Lifecycle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -9,6 +10,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TvEpisodeJumpDialogTest {
+    @Test fun remoteInputRequiresLiveFocusedDialogAndCurrentOwner() {
+        fun accepts(editable: Boolean = true, closed: Boolean = false, focused: Boolean = true,
+            state: Lifecycle.State = Lifecycle.State.RESUMED, owner: Boolean = true) =
+            acceptsEpisodeRemoteInput(editable, closed, focused, state, owner)
+
+        assertTrue(accepts())
+        assertFalse(accepts(editable = false))
+        assertFalse(accepts(closed = true))
+        assertFalse(accepts(focused = false))
+        assertFalse(accepts(state = Lifecycle.State.STARTED))
+        assertFalse(accepts(state = Lifecycle.State.DESTROYED))
+        assertFalse(accepts(owner = false))
+    }
+
     @Test fun onlyUsableKeysTakeFocus() {
         fun enabled(text: String, busy: Boolean = false, blocked: Boolean = false) =
             (0..11).filter { episodeKeyEnabled(it, text, busy, blocked) }

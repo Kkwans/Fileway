@@ -554,16 +554,27 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
         if (showHeader && !side) TvPlayerScrim(hudVisible, showSummary)
         val controlsReserve = with(LocalDensity.current) { controlsHeight.toDp() }.takeIf { it > 0.dp }
         if (showSummary) TvPlayerPauseSummary(model, catalog, interfaceState.pauseInfoMode, controlsReserve)
+        // Keep the playhead and buffer end on the same player tick, including SDR window offsets.
+        val sourceTimeline = if ((hudVisible || side) && state.sourceDurationMs > 0 &&
+            state.sourceOffsetMs in 0..state.sourceDurationMs) {
+            SourceTimeline(state.sourceDurationMs, state.sourceOffsetMs,
+                player.durationMs.takeIf { it > 0 } ?: state.sourceDurationMs)
+        } else null
+        val confirmed = !switching && !state.busy
+        val buffered = if (confirmed && !player.seeking) sourceTimeline?.toSource(player.bufferedPositionMs) ?: 0L else 0L
+        val sourcePosition = sourceTimeline?.toSource(player.positionMs) ?: 0L
+        val ranges = if (confirmed) cache.ranges else emptyList()
         if (hudVisible) {
             TvPlaybackControls(
+                mediaGeneration = player.mediaGeneration,
                 focus = hud, playing = !player.ended && (player.playing || model.media.player.playWhenReady),
                 ended = player.ended, enabled = playEnabled, seekable = model.media.canSeek, audio = audio, rate = player.rate,
                 series = series, sequence = sequence, previous = available(-1), next = available(1),
                 catalog = catalog != null, quality = quality, audioLabel = currentAudio, subtitleLabel = currentSubtitle,
                 readingSubtitle = state.subtitleLoading || player.subtitleLoading,
-                position = model.media.sourcePosition(), duration = state.sourceDurationMs,
+                position = sourcePosition, duration = state.sourceDurationMs,
                 cue = visibleSeek.takeIf { panel == null }, onDragging = { draggingTimeline = it },
-                buffered = player.bufferedPositionMs + state.sourceOffsetMs, cachedRanges = cache.ranges,
+                buffered = buffered, cachedRanges = ranges,
                 onToggle = ::togglePlayback, onSeek = requestSeek, onSeekTo = ::seekDirect,
                 onPrevious = { travel(-1) }, onNext = { travel(1) },
                 onSources = { showSheet(TvCatalogSheet.SOURCES, actions.getValue(TvPlayerPage.SOURCES)) },
@@ -586,10 +597,10 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
             onInfo = { showPanel(TvPlayerPage.INFO, origin = actions.getValue(TvPlayerPage.INFO)) },
         )
         if (side) TvTimeline(
-            seekTarget ?: model.media.sourcePosition(), state.sourceDurationMs, player.bufferedPositionMs + state.sourceOffsetMs,
+            sourcePosition, state.sourceDurationMs, buffered,
             requestSeek, Modifier.align(Alignment.BottomStart)
                 .padding(start = layout.playerHorizontal, bottom = layout.playerVertical + 10.dp).width(layout.stageWidth()),
-            cache.ranges, ::seekDirect, interfaceState.seekStepSeconds, enabled = false, onToggle = ::togglePlayback,
+            ranges, ::seekDirect, interfaceState.seekStepSeconds, enabled = false, onToggle = ::togglePlayback,
         )
         if (sheet == null && panel == null && playbackError != null && !state.busy) Column(
             Modifier.align(Alignment.Center).widthIn(max = 720.dp).background(TvPlayerDesign.surface, TvShape).padding(24.dp),

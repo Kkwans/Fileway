@@ -5,10 +5,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.horizontalDrag
+import kotlin.math.abs
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -34,6 +33,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -78,7 +78,7 @@ private val pauseLabels = mapOf(
 internal fun TvPreferencesPanel(
     modifier: Modifier, model: TvModel, state: TvState, section: TvSettingsSection,
     first: FocusRequester, calibration: FocusRequester, calibrate: () -> Unit, done: () -> Unit,
-    bytesPerSecond: Long,
+    bytesPerSecond: Long, compact: Boolean,
 ) {
     val display = state.display
     val defaults = remember { TvState() }
@@ -113,8 +113,8 @@ internal fun TvPreferencesPanel(
     val layout = LocalTvLayout.current
     val available = layout.height - layout.contentTop - layout.vertical
     // Reserve five complete 48dp rows on a standard TV. On short windows let the preview scroll too.
-    val previewHeight = (available - 310.dp).coerceIn(76.dp, 110.dp)
-    val scrollPreview = available < 324.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val previewHeight = (available - 310.dp).coerceIn(76.dp, 128.dp)
+    val scrollPreview = available < 302.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
     val preview: @Composable () -> Unit = {
         if (section == TvSettingsSection.PLAYBACK) {
             PauseInfoPreview(model, state, previewMode ?: state.pauseInfoMode, previewHeight, bytesPerSecond)
@@ -124,7 +124,9 @@ internal fun TvPreferencesPanel(
     }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(section.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            if (compact) TvToolbarAction("返回分类", Art.drawable.fileway_ic_arrow_back, done)
+            Text(section.title, Modifier.weight(1f).semantics { heading() },
+                style = tvTextStyle(21, 29, FontWeight.Medium))
             TvRibbonAction(::reset, Modifier.preferencePill().focusProperties { down = first; up = top }, quiet = true) {
                 Icon(painterResource(Art.drawable.fileway_ic_refresh), null, Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
@@ -134,7 +136,7 @@ internal fun TvPreferencesPanel(
         if (!scrollPreview) preview()
         val scroll = rememberScrollState()
         val mark = LocalTvSurfaces.current.secondaryText
-        PreferenceList(Modifier.weight(1f, fill = false).fillMaxWidth().preferencePanel()
+        Column(Modifier.weight(1f, fill = false).fillMaxWidth().preferencePanel()
             .drawWithContent {
                 drawContent()
                 val range = scroll.maxValue
@@ -211,15 +213,6 @@ internal fun TvPreferencesPanel(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun PreferenceList(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
-    // Keep visible rows stationary instead of moving every focused control to the TV pivot.
-    CompositionLocalProvider(LocalBringIntoViewSpec provides FullRowVisibility) {
-        Column(modifier, content = content)
-    }
-}
-
 @Composable
 private fun PreferencePreview(model: TvModel, state: TvState, section: TvSettingsSection, height: Dp) {
     val prefs = LocalTvDisplay.current
@@ -238,7 +231,7 @@ private fun PreferencePreview(model: TvModel, state: TvState, section: TvSetting
     val art = remember(cards, count) {
         cards.asSequence().mapNotNull { it.backdrop ?: it.poster }.distinct().take(count).toList()
     }
-    val backdrop = cards.firstNotNullOfOrNull { it.backdrop }
+    val backdrop = cards.firstNotNullOfOrNull { it.backdrop } ?: art.firstOrNull()
     val enabled = LocalTvInteractive.current
     val icons = remember {
         listOf(Art.drawable.fileway_ic_movie, Art.drawable.fileway_ic_image, Art.drawable.fileway_ic_music,
@@ -249,11 +242,13 @@ private fun PreferencePreview(model: TvModel, state: TvState, section: TvSetting
             Color(0xff405c49), Color(0xff534567), Color(0xff345968))
     }
     Box(Modifier.fillMaxWidth().heightIn(min = height).clip(panelShape)
-        .background(Brush.horizontalGradient(listOf(colors.surface, colors.selected)))) {
+        .background(remember(colors) { Brush.horizontalGradient(listOf(colors.surface, colors.selected)) })) {
         if (backdrop != null) {
             MediaArtwork(backdrop, model.imageLoader, Modifier.matchParentSize(), decorative = true)
-            Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(
-                colors.canvas, colors.canvas.copy(alpha = .84f), colors.canvas.copy(alpha = .2f)))))
+            Box(Modifier.matchParentSize().background(remember(colors) { Brush.horizontalGradient(
+                0f to colors.canvas, .4f to colors.canvas.copy(alpha = .84f),
+                .72f to colors.canvas.copy(alpha = .18f), 1f to colors.canvas.copy(alpha = .08f)
+            ) }))
         }
         Row(Modifier.fillMaxWidth().align(Alignment.Center).padding(horizontal = 20.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -264,11 +259,11 @@ private fun PreferencePreview(model: TvModel, state: TvState, section: TvSetting
                     policy.reduced -> "已减少动效 · 焦点不放大"
                     else -> "流畅优先 · 焦点不放大"
                 }
-                Text(effective, style = MaterialTheme.typography.bodySmall, color = colors.secondary)
+                Text(effective, style = tvTextStyle(16, 23), color = colors.secondary)
             }
             var selected by remember { mutableIntStateOf(0) }
             val tileShape = RoundedCornerShape(8.dp)
-            Row(Modifier.fillMaxWidth(.42f).height(minOf(80.dp, height - 16.dp))
+            Row(Modifier.fillMaxWidth(.42f).height(minOf(88.dp, height - 16.dp))
                 .background(colors.canvas.copy(alpha = .32f), TvShape)
                 .border(1.dp, colors.secondary.copy(alpha = .5f), TvShape)
                 .padding(if (motion) 6.dp else (5 + state.safePercent).dp),
@@ -303,8 +298,9 @@ private fun PreferencePreview(model: TvModel, state: TvState, section: TvSetting
                         if (image != null) {
                             MediaArtwork(image, model.imageLoader, Modifier.fillMaxSize(), fallbackIcon = icon)
                         } else {
-                            Box(Modifier.matchParentSize().background(Brush.linearGradient(
-                                listOf(tones[index], TvRibbonColors.background))))
+                            Box(Modifier.matchParentSize().background(remember(index, tones) {
+                                Brush.linearGradient(listOf(tones[index], TvRibbonColors.background))
+                            }))
                             Icon(painterResource(icon), null, Modifier.size(22.dp), tint = TvRibbonColors.paper)
                         }
                     }
@@ -316,7 +312,8 @@ private fun PreferencePreview(model: TvModel, state: TvState, section: TvSetting
 
 @Composable
 private fun PauseInfoPreview(model: TvModel, state: TvState, mode: TvPauseInfoMode, height: Dp, bytesPerSecond: Long) {
-    val backdrop = LocalTvPreviewCards.current.firstNotNullOfOrNull { it.backdrop }
+    val cards = LocalTvPreviewCards.current
+    val backdrop = cards.firstNotNullOfOrNull { it.backdrop } ?: cards.firstNotNullOfOrNull { it.poster }
     val colors = TvRibbonColors.dark
     val iconOnly = mode == TvPauseInfoMode.ICON_ONLY
     val title = pauseLabels.getValue(mode) + if (mode != state.pauseInfoMode) " · 预览" else ""
@@ -327,28 +324,27 @@ private fun PauseInfoPreview(model: TvModel, state: TvState, mode: TvPauseInfoMo
     }
     Box(Modifier.fillMaxWidth().heightIn(min = height).clip(panelShape).background(colors.selected)) {
         if (backdrop != null) MediaArtwork(backdrop, model.imageLoader, Modifier.matchParentSize(), decorative = true)
-        Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(
-            colors.scrim.copy(alpha = .92f), colors.scrim.copy(alpha = .78f),
-            colors.scrim.copy(alpha = .26f), colors.scrim.copy(alpha = .78f),
-        ))))
+        Box(Modifier.matchParentSize().background(remember(colors) { Brush.horizontalGradient(
+            0f to colors.scrim.copy(alpha = .88f), .38f to colors.scrim.copy(alpha = .74f),
+            .72f to colors.scrim.copy(alpha = .06f), 1f to colors.scrim.copy(alpha = .32f),
+        ) }))
         Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)
             .clearAndSetSemantics { }, verticalAlignment = Alignment.CenterVertically) {
-            TvPlayerReadout(true, state.clockDisplay, state.speedDisplay, state.hudTextSize, true, bytesPerSecond, null)
+            TvPlayerReadout(true, state.clockDisplay, state.speedDisplay, state.hudTextSize, true, bytesPerSecond, null, overVideo = true)
             Spacer(Modifier.weight(1f))
-            TvPlayerReadout(false, state.clockDisplay, state.speedDisplay, state.hudTextSize, true, bytesPerSecond, null)
+            TvPlayerReadout(false, state.clockDisplay, state.speedDisplay, state.hudTextSize, true, bytesPerSecond, null, overVideo = true)
         }
         Row(Modifier.fillMaxWidth().align(Alignment.BottomStart).padding(start = 20.dp, end = 20.dp,
             top = (state.hudTextSize + 6).dp * LocalDensity.current.fontScale + 12.dp, bottom = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(title, color = colors.text, style = MaterialTheme.typography.titleMedium)
-                Text(description, color = TvRibbonColors.paper, style = MaterialTheme.typography.bodyMedium)
+            Box(Modifier.size(48.dp).background(if (iconOnly) colors.accent else colors.surface, CircleShape),
+                contentAlignment = Alignment.Center) {
+                Icon(painterResource(Art.drawable.fileway_ic_pause_filled), null, Modifier.size(26.dp),
+                    tint = if (iconOnly) colors.onAccent else colors.accent)
             }
-            if (iconOnly) {
-                Box(Modifier.size(48.dp).background(TvPlayerDesign.feedback.copy(alpha = .65f), CircleShape)
-                    .border(1.dp, Color.White.copy(alpha = .25f), CircleShape), contentAlignment = Alignment.Center) {
-                    Icon(painterResource(Art.drawable.fileway_ic_pause_filled), null, Modifier.size(24.dp), tint = colors.text)
-                }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, color = colors.text, style = tvTextStyle(20, 27, FontWeight.Medium))
+                Text(description, color = colors.secondary, style = tvTextStyle(16, 23))
             }
         }
     }
@@ -364,16 +360,17 @@ private fun <T : Enum<T>> PreferenceChoices(
     val measurer = rememberTextMeasurer()
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val choiceWidth = with(LocalDensity.current) {
-            choices.values.maxOf { measurer.measure(it, labelStyle).size.width }.toDp() + 52.dp
+            choices.values.maxOf { measurer.measure(it, labelStyle).size.width }.toDp() + 48.dp
         }
         val titleWidth = with(LocalDensity.current) {
-            if (title == null) 0.dp else measurer.measure(title, titleStyle).size.width.toDp() + 32.dp
+            if (title == null) 0.dp else measurer.measure(title, titleStyle).size.width.toDp() + 28.dp
         }
-        val allChoices = choiceWidth * choices.size
+        val gap = 4.dp
+        val allChoices = choiceWidth * choices.size + gap * (choices.size - 1)
         val inline = maxWidth >= titleWidth + allChoices
         val columns = when {
             maxWidth >= allChoices -> choices.size
-            choices.size == 4 && maxWidth >= choiceWidth * 2 -> 2
+            choices.size == 4 && maxWidth >= choiceWidth * 2 + gap -> 2
             else -> 1
         }
         Column {
@@ -386,18 +383,21 @@ private fun <T : Enum<T>> PreferenceChoices(
                 }
                 FlowRow(Modifier.weight(1f).onFocusChanged { if (!it.hasFocus) onPreview?.invoke(null) }
                     .selectableGroup().focusGroup(), maxItemsInEachRow = columns,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    horizontalArrangement = Arrangement.spacedBy(gap)) {
                     choices.forEach { (mode, label) ->
                         val checked = mode == selected
                         TvRibbonAction({ onSelect(mode) }, Modifier.weight(1f)
                             .then(if (checked) Modifier.focusRequester(selectedFocus) else Modifier)
                             .onFocusChanged { if (it.isFocused) onPreview?.invoke(mode) }
-                            .semantics { role = Role.RadioButton }, selected = checked, quiet = true) {
+                            .semantics {
+                                role = Role.RadioButton
+                                contentDescription = if (title != null) "$title，$label" else label
+                            }, selected = checked, quiet = true) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically) {
                                 if (checked) {
-                                    Icon(painterResource(Art.drawable.fileway_ic_check), null, Modifier.size(20.dp))
-                                    Spacer(Modifier.width(4.dp))
+                                    Icon(painterResource(Art.drawable.fileway_ic_check), null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(3.dp))
                                 }
                                 Text(label, style = labelStyle)
                             }
@@ -461,11 +461,8 @@ private fun PreferenceSlider(
     // Several D-pad events can be delivered before the next composition.
     // Accumulate each accepted step and resync on an external preference change.
     var current by remember(range, value) { mutableIntStateOf(value) }
-    val labelStyle = MaterialTheme.typography.labelMedium
-    val measurer = rememberTextMeasurer()
-    val valueWidth = with(LocalDensity.current) {
-        maxOf(72.dp, measurer.measure("${range.last}$unit", labelStyle).size.width.toDp() + 12.dp)
-    }
+    val labelStyle = tvTextStyle(17, 24, FontWeight.Medium)
+    val valueWidth = 86.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
     fun update(index: Int) {
         val newValue = range.first + index.coerceIn(0, steps) * range.step
         if (enabled && newValue != current) {
@@ -473,6 +470,10 @@ private fun PreferenceSlider(
             latest(newValue)
         }
     }
+    val adjust by rememberUpdatedState<(Int) -> Unit>(::update)
+    val motion = LocalTvMotion.current
+    val emphasis = animateFloatAsState(if (focused || hovered) 1f else 0f,
+        tween(motion.duration(110), easing = TvRibbonEasing), label = "slider-focus")
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).preferenceRule().focusRequester(requester)
         .onFocusChanged { focused = it.isFocused }.hoverable(interaction, enabled)
         .tvRemoteKeys { event ->
@@ -483,31 +484,57 @@ private fun PreferenceSlider(
                 else -> false
             }
         }.semantics(mergeDescendants = true) {
-            progressBarRangeInfo = ProgressBarRangeInfo(value.toFloat(), range.first.toFloat()..range.last.toFloat(), steps - 1)
-            setProgress { update(((it - range.first) / range.step).roundToInt()); true }
+            progressBarRangeInfo = ProgressBarRangeInfo(current.toFloat(), range.first.toFloat()..range.last.toFloat(), steps - 1)
+            stateDescription = "$current$unit"
+            if (enabled) setProgress {
+                val before = current
+                update(((it - range.first) / range.step).roundToInt())
+                current != before
+            } else disabled()
         }.focusable(enabled)
         .background(if (focused || hovered) colors.selected else Color.Transparent, TvShape)
         .border(2.dp, if (focused) colors.focus else Color.Transparent, TvShape)
         .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.fillMaxWidth(.32f), style = MaterialTheme.typography.bodyLarge)
-        BoxWithConstraints(Modifier.weight(1f).height(48.dp).pointerInput(enabled, range) {
+        Text(label, Modifier.fillMaxWidth(.32f), style = tvTextStyle(16, 24))
+        Spacer(Modifier.weight(1f).height(48.dp).pointerInput(enabled, range) {
             if (enabled) awaitEachGesture {
                 val down = awaitFirstDown()
-                requester.requestFocus()
-                val inset = 8.dp.toPx()
-                fun drag(x: Float) = update(((x - inset) * steps / (size.width - inset * 2).coerceAtLeast(1f)).roundToInt())
-                down.consume()
-                drag(down.position.x)
-                horizontalDrag(down.id) { it.consume(); drag(it.position.x) }
+                val inset = 10.dp.toPx()
+                var dragging = false
+                while (true) {
+                    val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                    if (change.isConsumed) break
+                    if (!dragging) {
+                        val delta = change.position - down.position
+                        if (abs(delta.y) > viewConfiguration.touchSlop && abs(delta.y) >= abs(delta.x)) break
+                        if (change.pressed && abs(delta.x) <= viewConfiguration.touchSlop) continue
+                        dragging = true
+                        requester.requestFocus()
+                    }
+                    change.consume()
+                    adjust(((change.position.x - inset) * steps / (size.width - inset * 2).coerceAtLeast(1f)).roundToInt())
+                    if (!change.pressed) break
+                }
             }
-        }, contentAlignment = Alignment.CenterStart) {
-            val fraction = (value - range.first).toFloat() / (range.last - range.first)
-            val distance = (maxWidth - 16.dp).coerceAtLeast(0.dp) * fraction
-            Box(Modifier.fillMaxWidth().height(4.dp).background(colors.secondary.copy(alpha = .3f), CircleShape))
-            Box(Modifier.width(distance + 8.dp).height(4.dp).background(colors.accent, CircleShape))
-            Box(Modifier.offset(x = distance).size(16.dp).background(colors.accent, CircleShape))
-        }
-        Text("$value$unit", Modifier.width(valueWidth), color = colors.accent, style = labelStyle,
+        }.drawBehind {
+            val inset = minOf(10.dp.toPx(), size.width / 2)
+            val travel = size.width - inset * 2
+            val active = (current - range.first).toFloat() / range.step
+            val thumb = Offset(inset + travel * active / steps, center.y)
+            val start = Offset(inset, center.y)
+            val width = (4f + emphasis.value).dp.toPx()
+            drawLine(colors.secondary.copy(alpha = .32f), start, Offset(size.width - inset, center.y), width, StrokeCap.Round)
+            drawLine(colors.accent, start, thumb, width, StrokeCap.Round)
+            if (travel / steps >= 8.dp.toPx()) {
+                for (index in 0..steps) {
+                    val tick = if (index <= active) colors.onAccent.copy(alpha = .54f) else colors.secondary
+                    drawCircle(tick, 1.25.dp.toPx(), Offset(inset + travel * index / steps, center.y))
+                }
+            }
+            drawCircle(colors.accent, (7.5f + 2f * emphasis.value).dp.toPx(), thumb)
+            if (focused) drawCircle(colors.onAccent, 3.dp.toPx(), thumb)
+        })
+        Text("$current$unit", Modifier.width(valueWidth), color = colors.accent, style = labelStyle,
             textAlign = androidx.compose.ui.text.style.TextAlign.End)
     }
 }
@@ -522,14 +549,15 @@ internal fun TvCalibration(value: Int, save: (Int) -> Unit, close: () -> Unit) {
     Box(Modifier.fillMaxSize().tvRibbonBackdrop(LocalTvRibbonDark.current), contentAlignment = Alignment.Center) {
         Box(Modifier.fillMaxSize().padding(layout.overscanX, layout.overscanY)
             .border(3.dp, MaterialTheme.colorScheme.primary))
-        Column(Modifier.fillMaxWidth(.62f).preferencePanel().padding(24.dp),
+        Column(Modifier.padding(16.dp).widthIn(max = 620.dp).fillMaxWidth()
+            .preferencePanel().verticalScroll(rememberScrollState()).padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text("校准屏幕边界", style = MaterialTheme.typography.titleLarge)
             Text("左右调整，直到屏幕四边的线条完整可见。", style = MaterialTheme.typography.bodyLarge)
             Box(Modifier.fillMaxWidth().focusRequester(focus)) {
                 PreferenceSlider("屏幕安全区", value, 0..8, "%", close, save)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 TvButton("恢复 5%", { save(5) })
                 TvButton("完成", close)
             }

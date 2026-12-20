@@ -2,7 +2,6 @@ package io.github.kkwans.fileway.tv
 
 import android.view.KeyEvent
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -34,8 +33,11 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalDensity
@@ -245,6 +247,7 @@ internal fun TvHudAction(
 
 @Composable
 internal fun TvPlaybackControls(
+    mediaGeneration: Long,
     focus: TvHudFocus, playing: Boolean, ended: Boolean, enabled: Boolean, seekable: Boolean,
     audio: Boolean, rate: Float, series: Boolean, sequence: Boolean, previous: Boolean, next: Boolean,
     catalog: Boolean, quality: String?, audioLabel: String?, subtitleLabel: String?, readingSubtitle: Boolean,
@@ -300,13 +303,18 @@ internal fun TvPlaybackControls(
             } else Modifier), interactive, short, size = size, fontSize = font,
             allowHint = page != TvPlayerPage.SUBTITLE || !readingSubtitle, quickTrigger = quick)
     }
-    Column(modifier.fillMaxWidth().padding(bottom = layout.playerVertical)
+    // Include the legend in the measured HUD inset even before the first buffer sample.
+    // The bottom-anchored track, seek hit area and transport stay in their original slots.
+    Column(modifier.fillMaxWidth().padding(top = 14.dp, bottom = layout.playerVertical)
         .then(if (!interactive) Modifier.clearAndSetSemantics { } else Modifier)) {
         TvPlayerMainFrame(geo, seeker = {
-            TvTimeline(position, duration, buffered, onSeek,
-                Modifier.fillMaxWidth().padding(horizontal = layout.playerHorizontal)
-                    .focusRequester(focus.timeline).focusProperties { up = top; down = resume },
-                cachedRanges, onSeekTo, seekStepSeconds, seekable && interactive, onToggle, cue, onDragging)
+            key(focus) {
+                TvTimeline(position, duration, buffered, onSeek,
+                    Modifier.fillMaxWidth().padding(horizontal = layout.playerHorizontal)
+                        .focusRequester(focus.timeline).focusProperties { up = top; down = resume },
+                    cachedRanges, onSeekTo, seekStepSeconds, seekable && interactive, onToggle, cue, onDragging,
+                    mediaGeneration)
+            }
         }, leftActions = {
             wing(if (series) "选集" else "队列", Art.drawable.fileway_ic_playlist_play,
                 queue, TvPlayerPage.QUEUE, size = 23.dp)
@@ -369,9 +377,10 @@ internal fun TvTimeline(
     position: Long, duration: Long, buffered: Long, onSeekBy: (Long) -> Unit, modifier: Modifier,
     cachedRanges: List<TvCachedRange>, onSeekTo: (Long) -> Unit, seekStepSeconds: Int, enabled: Boolean,
     onToggle: () -> Unit, cue: TvSeekCue? = null, onDragging: (Boolean) -> Unit = {},
+    mediaGeneration: Long = 0,
 ) {
     var focused by remember { mutableStateOf(false) }
-    var preview by remember(duration, enabled) { mutableStateOf<Long?>(null) }
+    var preview by remember(mediaGeneration, duration, enabled) { mutableStateOf<Long?>(null) }
     val seek by rememberUpdatedState(onSeekTo)
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
@@ -396,15 +405,16 @@ internal fun TvTimeline(
         }
     }
     val side = with(density) { (width.roundToPx() + 14.dp.roundToPx()).toFloat() }
-    val ranges = remember(duration, cachedRanges) {
-        if (duration > 0) cachedRanges.map { it.startMs.toFloat() / duration to it.endMs.toFloat() / duration }
-        else emptyList()
+    val ranges = remember(duration, cachedRanges) { tvDiskCoverage(duration, cachedRanges) }
+    val ahead = tvBufferAheadMs(position, buffered, duration)
+    val bufferLabel = remember(ahead / 1000, ahead > 0, hint != null) {
+        if (hint == null) tvBufferLabel(ahead) else null
     }
     fun target(x: Float, w: Int) = (duration * ((x - side) / (w - side * 2).coerceAtLeast(1f)).coerceIn(0f, 1f)).toLong()
     Row(modifier.height(48.dp).onFocusChanged { focused = it.isFocused }.hoverable(hover, enabled)
-        .pointerInput(duration, enabled, side) {
+        .pointerInput(mediaGeneration, duration, enabled, side) {
             if (duration > 0 && enabled) detectTapGestures { seek(target(it.x, size.width)) }
-        }.pointerInput(duration, enabled, side) {
+        }.pointerInput(mediaGeneration, duration, enabled, side) {
             if (duration > 0 && enabled) detectHorizontalDragGestures(
                 onDragStart = { preview = target(it.x, size.width) },
                 onHorizontalDrag = { change, _ -> change.consume(); preview = target(change.position.x, size.width) },
@@ -424,7 +434,8 @@ internal fun TvTimeline(
             }
         }.semantics(mergeDescendants = true) {
             contentDescription = "播放进度"
-            stateDescription = "$elapsed / $total"
+            stateDescription = listOfNotNull("$elapsed / $total", bufferLabel,
+                "含磁盘缓存区间".takeIf { ranges.isNotEmpty() }).joinToString("，")
             if (!enabled) disabled()
             if (duration > 0) progressBarRangeInfo = ProgressBarRangeInfo((shown.toFloat() / duration).coerceIn(0f, 1f), 0f..1f)
             if (enabled) setProgress { value ->
@@ -432,23 +443,55 @@ internal fun TvTimeline(
             }
         }.focusable(enabled), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         Text(elapsed, Modifier.width(width), style = style, textAlign = TextAlign.Start, maxLines = 1)
-        Box(Modifier.weight(1f).fillMaxHeight()) {
-        Canvas(Modifier.matchParentSize()) {
-            val progress = if (duration > 0) (shown.toFloat() / duration).coerceIn(0f, 1f) else 0f
+        Box(Modifier.weight(1f).fillMaxHeight().drawBehind {
+            val progress = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
+            val cursor = hint?.fraction(duration) ?: progress
             val active = focused || hovered || hint != null
             val thickness = if (active) 4.dp else 3.dp
-            drawLine(Color.Black.copy(alpha = .4f), Offset(0f, size.height / 2), Offset(size.width, size.height / 2),
-                strokeWidth = (thickness + 1.dp).toPx(), cap = StrokeCap.Round)
-            if (active && duration > 0) drawCircle(Color(0x4FBAFFDF), 10.dp.toPx(), Offset(size.width * progress, size.height / 2))
-            drawMediaProgressTrack(progress, Color.White.copy(alpha = .26f), TvPlayerDesign.accent,
-                buffered = if (duration > 0) buffered.toFloat() / duration else null,
-                bufferedFrom = if (duration > 0) position.toFloat() / duration else 0f,
-                bufferedColor = Color.White.copy(alpha = .21f),
-                cachedRanges = ranges, downloadedColor = TvPlayerDesign.accent.copy(alpha = .35f),
-                thickness = thickness, thumbRadius = if (duration <= 0) 0.dp else if (active) 6.dp else 4.5.dp)
-        }
-        if (hint != null && duration > 0) TvSeekHint(hint, duration, Modifier.matchParentSize())
+            val y = size.height / 2
+            drawLine(TvPlayerDesign.feedback, Offset(0f, y), Offset(size.width, y),
+                strokeWidth = (thickness + 2.dp).toPx(), cap = StrokeCap.Round)
+            // Disk spans can overlap both played and playable time, including after a backward seek.
+            val diskY = y - 5.5.dp.toPx()
+            ranges.forEach { (start, end) ->
+                drawLine(DiskColor, Offset(size.width * start, diskY), Offset(size.width * end, diskY), 2.dp.toPx())
+            }
+            drawMediaProgressTrack(progress, Color(0xFF556267), TvPlayerDesign.accent,
+                buffered = if (ahead > 0) buffered.toFloat() / duration else null,
+                bufferedFrom = progress, bufferedColor = BufferColor, thickness = thickness)
+            if (duration > 0) {
+                val center = Offset(size.width * cursor, y)
+                if (active) drawCircle(Color(0x4FBAFFDF), 10.dp.toPx(), center)
+                val radius = (if (active) 6.dp else 4.5.dp).toPx()
+                drawCircle(TvPlayerDesign.feedback, radius + 1.dp.toPx(), center)
+                drawCircle(TvPlayerDesign.accent, radius, center)
+            }
+        }) {
+            if (hint != null && duration > 0) {
+                TvSeekHint(hint, duration, Modifier.matchParentSize())
+            } else if (bufferLabel != null || ranges.isNotEmpty()) {
+                TvBufferCaption(bufferLabel, ranges.isNotEmpty(),
+                    Modifier.align(Alignment.BottomStart).offset(y = (-37).dp))
+            }
         }
         Text(total, Modifier.width(width), style = style, textAlign = TextAlign.End, maxLines = 1)
     }
+}
+
+private val BufferColor = Color(0xFF65C7FF)
+private val DiskColor = Color(0xFFFFD38C)
+
+@Composable
+private fun TvBufferCaption(label: String?, disk: Boolean, modifier: Modifier) {
+    val caption = remember(label, disk) {
+        buildAnnotatedString {
+            if (label != null) withStyle(SpanStyle(color = BufferColor)) { append(label) }
+            if (disk) {
+                if (label != null) append("　")
+                withStyle(SpanStyle(color = DiskColor)) { append("磁盘缓存") }
+            }
+        }
+    }
+    Text(caption, modifier.clearAndSetSemantics { }, style = tvTextStyle(14, 18), maxLines = 1,
+        overflow = TextOverflow.Ellipsis)
 }

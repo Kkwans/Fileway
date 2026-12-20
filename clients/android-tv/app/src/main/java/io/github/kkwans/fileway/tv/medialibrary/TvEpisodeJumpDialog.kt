@@ -16,12 +16,16 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import io.github.kkwans.fileway.design.R as Art
@@ -64,6 +68,10 @@ internal class EpisodeJumpSubmit(
     }
 }
 
+
+internal fun acceptsEpisodeRemoteInput(
+    editable: Boolean, closed: Boolean, windowFocused: Boolean, lifecycle: Lifecycle.State, owner: Boolean,
+) = editable && !closed && windowFocused && lifecycle == Lifecycle.State.RESUMED && owner
 
 internal fun episodeDigit(key: Int): Int? = when (key) {
     in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> key - KeyEvent.KEYCODE_0
@@ -116,7 +124,6 @@ internal class EpisodeDigits(private val draft: MutableState<String>) {
 internal fun TvEpisodeJumpDialog(jump: TvEpisodeJumpState?, onCancelJump: (() -> Unit)?,
     close: () -> Unit, onSubmit: (Int) -> Unit) {
     val active = LocalTvInteractive.current
-    val gateway = LocalTvRemoteGateway.current
     val context = LocalContext.current
     val draft = rememberSaveable { mutableStateOf(jump?.number?.toString().orEmpty()) }
     val digits = remember(draft) { EpisodeDigits(draft) }
@@ -177,13 +184,6 @@ internal fun TvEpisodeJumpDialog(jump: TvEpisodeJumpState?, onCancelJump: (() ->
             else -> digits.append(if (index == ZERO) 0 else index + 1, current)
         }
     }
-    DisposableEffect(gateway, active) {
-        // Other field owners are focus-scoped. Never reinstall a search receiver after navigation.
-        val receiver: (String) -> Unit = { replace(it) }
-        if (active) gateway?.input = receiver
-        onDispose { if (gateway?.input === receiver) gateway.input = null }
-    }
-
     // Keep all keyboard handling in this dialog window. Text entry never creates an IME session.
     val keys = Modifier.focusRequester(popup).onPreviewKeyEvent { event ->
         val native = event.nativeKeyEvent
@@ -210,6 +210,26 @@ internal fun TvEpisodeJumpDialog(jump: TvEpisodeJumpState?, onCancelJump: (() ->
     }
 
     TvMediaPopup("跳到第几集", 376.dp, dismiss, keys, initialFocus = center) {
+        // The host window loses focus while this Dialog owns input.
+        val gateway = LocalTvRemoteGateway.current
+        val window = LocalWindowInfo.current
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        val state by lifecycle.currentStateAsState()
+        if (gateway != null && canEdit && !closed.value && window.isWindowFocused && state == Lifecycle.State.RESUMED) {
+            DisposableEffect(gateway, window, lifecycle) {
+                val receiver = object : (String) -> Unit {
+                    override fun invoke(text: String) {
+                        if (acceptsEpisodeRemoteInput(canEdit, closed.value, window.isWindowFocused,
+                                lifecycle.currentState, gateway.input === this)) {
+                            replace(text)
+                        }
+                    }
+                }
+                gateway.input = receiver
+                onDispose { if (gateway.input === receiver) gateway.input = null }
+            }
+        }
+
         // The close action is the only enabled descendant during a lookup. Wait until
         // the keypad has applied its enabled flags before handing focus back to it.
         LaunchedEffect(active, busy, nextFocus) {

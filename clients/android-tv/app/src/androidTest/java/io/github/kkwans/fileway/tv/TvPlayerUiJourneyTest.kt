@@ -644,12 +644,18 @@ class TvPlayerUiJourneyTest {
                 return if (seconds < 3600) "%02d:%02d".format(java.util.Locale.ROOT, seconds / 60, seconds % 60)
                 else "%d:%02d:%02d".format(java.util.Locale.ROOT, seconds / 3600, seconds / 60 % 60, seconds % 60)
             }
+            val bufferSuffix = Regex(
+                "(?:，连续缓冲(?:不足 1 秒| (?:[1-9]|[1-5][0-9]) 秒|" +
+                    " (?:0[1-9]|[1-5][0-9]|[1-9][0-9]*:[0-5][0-9]):[0-5][0-9]))?(?:，含磁盘缓存区间)?"
+            )
             waitFor("paused elapsed and total times reflect the original source") {
                 val progress = node("播放进度", actionable = true) ?: return@waitFor false
                 val current = tv.media.sourcePosition()
-                val readout = AccessibilityNodeInfoCompat.wrap(progress).stateDescription?.toString()
+                val readout = AccessibilityNodeInfoCompat.wrap(progress).stateDescription?.toString() ?: return@waitFor false
+                val times = readout.substringBefore('，')
                 val range = progress.rangeInfo ?: return@waitFor false
-                sourceDuration > 0 && readout == "${expectedTime(current)} / ${expectedTime(sourceDuration)}" &&
+                sourceDuration > 0 && times == "${expectedTime(current)} / ${expectedTime(sourceDuration)}" &&
+                    bufferSuffix.matches(readout.substring(times.length)) &&
                     abs(range.current - current.toFloat() / sourceDuration) < .01f
             }
             checks += "paused 9-slot HUD and source time range verified at ${device.displayWidth} px: $slots"
