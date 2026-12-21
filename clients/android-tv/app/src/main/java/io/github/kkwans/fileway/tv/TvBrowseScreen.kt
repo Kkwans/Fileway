@@ -85,7 +85,7 @@ private val tileFocusInset = 5.dp
 
 @Composable
 fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, onCatalog: (() -> Unit)? = null,
-    onMediaPersonal: (() -> Unit)? = null) {
+    onMediaPersonal: (() -> Unit)? = null, onMediaDownloads: (() -> Unit)? = null) {
     val state by model.state.collectAsStateWithLifecycle()
     val favorites by model.favorites.state.collectAsStateWithLifecycle()
     val recent by model.recentAccess.state.collectAsStateWithLifecycle()
@@ -289,7 +289,7 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
                                 selectRoute = selectRoute, userEngaged = homeEngaged,
                             )
                             inSettings -> TvSettingsScreen(model, onBack = { if (!backFromPage()) onExit() })
-                            state.route == TvRoute.DOWNLOADS && !state.search -> TvDownloadsScreen(model)
+                            state.route == TvRoute.DOWNLOADS && !state.search -> TvDownloadsScreen(model, onMediaDownloads = onMediaDownloads)
                             photos -> TvPhotoScreen(model, state, files, recent, loading, failure, restoreRequest,
                                 onRetry = { if (failure != null) retry() else refresh() },
                                 onDetails = { file, candidates -> details = file; detailCandidates = candidates })

@@ -166,6 +166,10 @@ internal fun TvSessionShell(model: TvModel, session: SessionContext, playing: Bo
                         onCatalog = { openMedia(TvDestination.HOME) },
                         onMediaPersonal = {
                             openMedia(if (model.state.value.route == TvRoute.FAVORITES) TvDestination.FAVORITES else TvDestination.HISTORY)
+                        },
+                        onMediaDownloads = {
+                            openMedia(TvDestination.LIBRARY)
+                            openMediaDownloadsToken++
                         })
                 }
             }

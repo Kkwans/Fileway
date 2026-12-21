@@ -237,8 +237,14 @@ fun TvMediaDetail(
                             .filter(String::isNotBlank).distinct().joinToString(" · ")
                         if (metadata.isNotBlank()) Text(metadata, style = tvTextStyle(15, 22), color = colors.text,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (ratings.isNotEmpty() || badges.isNotEmpty() || lines.isNotEmpty()) FlowRow(
+                        if (ratings.isNotEmpty() || badges.isNotEmpty() || lines.isNotEmpty() || state.offlineReady) FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (state.offlineReady) Box(Modifier.clip(RoundedCornerShape(6.dp))
+                                .background(colors.accent.copy(alpha = .18f))
+                                .border(.75.dp, colors.accent.copy(alpha = .55f), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 8.dp, vertical = 4.dp)) {
+                                Text("本地已离线", style = MediaType.badge, color = colors.accent, maxLines = 1)
+                            }
                             if (ratings.isNotEmpty()) DetailRatings(ratings) { info = "评分" }
                             if (badges.isNotEmpty() || lines.isNotEmpty()) DetailInfo(badges.take(3).joinToString(" · ").ifBlank { "技术信息" },
                                 "技术信息", Modifier.widthIn(max = 225.dp * fontScale)) { info = "技术信息" }

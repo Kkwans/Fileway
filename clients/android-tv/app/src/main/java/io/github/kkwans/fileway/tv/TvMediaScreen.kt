@@ -551,12 +551,18 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
             detectTapGestures(onTap = { controls = !controls; exitPrompt = false; pulse++ }, onDoubleTap = { toggleLatest() })
         })
         val showHeader = hudVisible || panel != null || side
-        val showSummary = paused && !iconOnly && hudVisible && panel == null && catalog?.detail != null
+        val showCatalogSummary = paused && !iconOnly && hudVisible && panel == null && catalog?.detail != null
+        val showFileSummary = paused && !iconOnly && hudVisible && panel == null && catalog?.detail == null
+        val showSummary = showCatalogSummary || showFileSummary
         if (showHeader && !side) TvPlayerScrim(hudVisible, showSummary)
-        if (showSummary) {
+        if (showCatalogSummary && catalog != null) {
             val controlsReserve = with(LocalDensity.current) { controlsHeight.toDp() }.takeIf { it > 0.dp }
                 ?: (layout.playerVertical + 102.dp)
             TvPlayerPauseSummary(model, catalog, interfaceState.pauseInfoMode, controlsReserve)
+        } else if (showFileSummary) {
+            val controlsReserve = with(LocalDensity.current) { controlsHeight.toDp() }.takeIf { it > 0.dp }
+                ?: (layout.playerVertical + 102.dp)
+            TvPlayerFilePauseSummary(file, state, player, interfaceState.pauseInfoMode, controlsReserve)
         }
         // Keep the playhead and buffer end on the same player tick, including SDR window offsets.
         val sourceTimeline = if ((hudVisible || side) && state.sourceDurationMs > 0 &&

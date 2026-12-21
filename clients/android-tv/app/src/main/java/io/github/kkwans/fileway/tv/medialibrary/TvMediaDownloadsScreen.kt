@@ -152,12 +152,16 @@ internal fun TvMediaDownloadsScreen(
             }
         } else if (works.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Icon(painterResource(Art.drawable.fileway_ic_download), null, Modifier.size(36.dp), tint = colors.secondary)
                     Text(
                         if (showCompleted) "暂无已下载完成的影视" else "当前没有正在下载的任务",
                         style = MediaType.body, color = colors.secondary,
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        MediaAction("返回片库", onBack, primary = true)
+                        MediaAction("查看全部任务", onAllDownloads)
+                    }
                 }
             }
         } else {

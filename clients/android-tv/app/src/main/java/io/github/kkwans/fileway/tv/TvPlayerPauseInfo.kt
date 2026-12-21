@@ -36,7 +36,9 @@ import io.github.kkwans.fileway.design.R as Art
 import io.github.kkwans.fileway.tv.medialibrary.TvMediaRating
 import io.github.kkwans.fileway.tv.medialibrary.tvRating
 import io.github.kkwans.fileway.tv.medialibrary.tvCountryLabel
+import io.github.kkwans.nasfilebrowser.app.ResourceRef
 import io.github.kkwans.nasfilebrowser.data.MediaCredit
+import io.github.kkwans.nasfilebrowser.player.PlayerState
 
 private data class PauseInfo(
     val chapter: String?,
@@ -288,6 +290,67 @@ internal fun TvPlayerPauseSummary(
                 Column(Modifier.fillMaxWidth().padding(top = creditTopGap)) {
                     PauseCredits(model, catalog, visibleCredits, widths, rowNameLines)
                 }
+            }
+        }
+    }
+}
+
+/** Pause summary card for ordinary (non-catalog) files showing specs and local badge. */
+@Composable
+internal fun TvPlayerFilePauseSummary(
+    file: ResourceRef,
+    state: TvMediaState,
+    player: PlayerState,
+    mode: TvPauseInfoMode,
+    bottomReserve: Dp,
+) {
+    if (mode == TvPauseInfoMode.ICON_ONLY) return
+    val layout = LocalTvLayout.current
+    val density = LocalDensity.current
+    val scale = density.fontScale
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val top = layout.playerVertical + if (maxHeight >= 480.dp) 58.dp else 50.dp
+        val bottom = bottomReserve + 14.dp
+        val available = (maxHeight - top - bottom).coerceAtLeast(0.dp)
+        if (available < 30.dp * scale) return@BoxWithConstraints
+        val full = mode == TvPauseInfoMode.FULL
+        val width = minOf(640.dp * scale, maxWidth * .68f - layout.playerHorizontal).coerceAtLeast(1.dp)
+        val specs = remember(state.downloadSource, player.width, player.height, player.sourceVideoCodec, player.sourceDynamicRange, file.size, state.compatible) {
+            buildList {
+                if (state.downloadSource) add("本地离线")
+                if (player.width > 0 && player.height > 0) add("${player.width}×${player.height}")
+                tvCodecLabel(player.sourceVideoCodec)?.let { add(it) }
+                if (state.compatible) add("SDR 兼容")
+                else tvKnownSpec(player.sourceDynamicRange)?.let { add(it) }
+                if (file.size > 0L) add(tvSize(file.size))
+            }
+        }
+        val parentPath = file.path.substringBeforeLast('/').takeIf { full && it.isNotBlank() && !state.downloadSource }
+        val pillShape = RoundedCornerShape(8.dp)
+        Column(
+            Modifier.padding(start = layout.playerHorizontal, top = top, bottom = bottom)
+                .width(width).heightIn(max = available),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(file.name, style = tvTextStyle(21, 29, FontWeight.Medium), color = TvPlayerDesign.text,
+                maxLines = if (full) 2 else 1, overflow = TextOverflow.Ellipsis)
+            if (specs.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    specs.forEach { badge ->
+                        val localBadge = badge == "本地离线"
+                        Box(Modifier.clip(pillShape)
+                            .background(if (localBadge) TvPlayerDesign.accent.copy(alpha = .18f) else Color(0x52111F22))
+                            .border(.75.dp, if (localBadge) TvPlayerDesign.accent.copy(alpha = .55f) else Color.White.copy(alpha = .12f), pillShape)
+                            .padding(horizontal = 10.dp, vertical = 4.dp)) {
+                            Text(badge, style = tvTextStyle(13.5f, 19f, FontWeight.Medium),
+                                color = if (localBadge) TvPlayerDesign.accent else TvPlayerDesign.text, maxLines = 1)
+                        }
+                    }
+                }
+            }
+            if (parentPath != null) {
+                Text(parentPath, style = tvTextStyle(14, 20), color = TvPlayerDesign.secondary,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
     }

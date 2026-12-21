@@ -27,6 +27,7 @@ import io.github.kkwans.fileway.tv.TvDestination
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
 import coil3.ImageLoader
 import coil3.fetch.Fetcher
@@ -186,6 +187,17 @@ import java.util.Locale
         val searching = destination == TvDestination.SEARCH || page == TvMediaPage.Collections
         val ugreenOpen = page == TvMediaPage.UGreen
         val downloadsOpen = page == TvMediaPage.Downloads
+        val downloadItems: List<io.github.kkwans.nasfilebrowser.download.DownloadRecord> =
+            downloads?.state?.collectAsStateWithLifecycle()?.value?.items ?: emptyList()
+        val offlineMediaCount = remember(downloadItems, session) {
+            downloadItems.count {
+                it.mediaDownload && it.complete &&
+                    it.accountKey == session.account.key &&
+                    it.profileId == session.profile.id &&
+                    it.sourceRevision == session.profile.sourceRevision &&
+                    it.localUri.isNotBlank()
+            }
+        }
         val personPage = page as? TvMediaPage.Person
         val collectionPage = (page as? TvMediaPage.Collection)?.ref
         val detailPage = page as? TvMediaPage.Detail
@@ -789,8 +801,11 @@ import java.util.Locale
                                     CinemaChip("绿联影视", { push(TvMediaPage.UGreen) },
                                         Modifier.tvMediaReturnFocus("ugreen", "navigation").focusProperties { up = ribbon.up })
                                     if (downloads != null && onOpenDownload != null) {
-                                        CinemaChip("已下载", { push(TvMediaPage.Downloads) },
-                                            Modifier.tvMediaReturnFocus("media-downloads", "navigation").focusProperties { up = ribbon.up })
+                                        CinemaChip(
+                                            if (offlineMediaCount > 0) "已下载 ($offlineMediaCount)" else "已下载",
+                                            { push(TvMediaPage.Downloads) },
+                                            Modifier.tvMediaReturnFocus("media-downloads", "navigation").focusProperties { up = ribbon.up },
+                                        )
                                     }
                                 }
                             })
@@ -841,8 +856,30 @@ import java.util.Locale
                         }
                         val checkpoint = episodeResume ?: card?.ref?.let(progressByRef::get)
                         val collection = card?.officialCollection?.takeIf { it.ref.libraryId == libraryId }
+                        val offlineEpisodeIds = remember(downloadItems, session, libraryId) {
+                            if (libraryId == null) emptySet()
+                            else downloadItems.asSequence()
+                                .filter {
+                                    it.mediaDownload && it.complete &&
+                                        it.accountKey == session.account.key &&
+                                        it.profileId == session.profile.id &&
+                                        it.sourceRevision == session.profile.sourceRevision &&
+                                        it.mediaLibraryId == libraryId &&
+                                        it.localUri.isNotBlank() &&
+                                        java.io.File(it.localUri).let { f -> f.isFile && f.length() > 0L }
+                                }
+                                .map { it.mediaItemId }
+                                .toSet()
+                        }
+                        val targetItemId = episodeResume?.variant?.ref?.itemId ?: checkpoint?.variant?.ref?.itemId ?: itemId
+                        val offlineReady = targetItemId != null && targetItemId in offlineEpisodeIds
                         val state = TvMediaDetailState(session.owner,
-                            playLabel = if (checkpoint != null) "继续播放" else "播放",
+                            playLabel = when {
+                                offlineReady && checkpoint != null -> "继续本地播放"
+                                offlineReady -> "本地播放"
+                                checkpoint != null -> "继续播放"
+                                else -> "播放"
+                            },
                             progress = checkpoint?.progress?.coerceIn(0f, 1f),
                             collectionItems = listOfNotNull(collection?.let { group ->
                                 TvMediaCard(group.ref.collectionId, group.name, art.forArtwork(card?.artwork), art.forArtwork(card?.backdrop))
@@ -865,9 +902,17 @@ import java.util.Locale
                             seasonsPageVersion = route.seasonsBudget.pageVersion,
                             episodesPageVersion = route.episodesBudget.pageVersion,
                             selectedSeasonId = route.selectedSeason,
-                            episodes = remember(art, route.episodes) { route.episodes.map { art.episodeCard(it) } },
+                            episodes = remember(art, route.episodes, offlineEpisodeIds) {
+                                route.episodes.map { episode ->
+                                    val mapped = art.episodeCard(episode)
+                                    if (episode.ref.itemId in offlineEpisodeIds) {
+                                        mapped.copy(availabilityLabel = "已离线")
+                                    } else mapped
+                                }
+                            },
                             episodesLoading = route.episodesLoading, episodesError = route.episodesError,
                             jump = route.jump,
+                            offlineReady = offlineReady,
                             favorite = userState?.favorite == true, watched = userState?.manualWatched == true,
                             userStateBusy = tvMediaDetailUserStateBusy(route.userStateBusy, route.userStatePending), userStateError = route.userStateError,
                             sourceCount = detailSources.size,
