@@ -104,19 +104,22 @@ internal object TvPlayerDesign {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val resume = { if (!pending) onResume() }
+    // A paused state always presents a play button so the user knows pressing OK resumes playback.
+    @Suppress("UNUSED_PARAMETER") val unused = pauseIcon
     Button(onClick = resume, interactionSource = interaction,
-        modifier = modifier.size(72.dp).border(1.5.dp, if (focused) TvPlayerDesign.accent else Color.White.copy(alpha = .25f), CircleShape)
+        modifier = modifier.size(72.dp).border(if (focused) 2.dp else 1.25.dp,
+            if (focused) TvPlayerDesign.accent else Color.White.copy(alpha = .32f), CircleShape)
             .tvTouch(resume, interaction = interaction)
             .semantics { contentDescription = if (pending) "正在恢复播放" else "继续播放" },
         contentPadding = PaddingValues(0.dp), shape = ButtonDefaults.shape(CircleShape),
         scale = ButtonDefaults.scale(focusedScale = 1f), border = ButtonDefaults.border(focusedBorder = Border.None),
-        colors = ButtonDefaults.colors(containerColor = TvPlayerDesign.feedback.copy(alpha = .65f),
-            focusedContainerColor = TvPlayerDesign.raised.copy(alpha = .78f),
+        colors = ButtonDefaults.colors(containerColor = Color(0xB8091214),
+            focusedContainerColor = TvPlayerDesign.raised.copy(alpha = .86f),
             contentColor = TvPlayerDesign.text, focusedContentColor = TvPlayerDesign.text)) {
         Box(Modifier.fillMaxWidth().height(72.dp), contentAlignment = Alignment.Center) {
             if (pending) Text("恢复中", style = tvTextStyle(16, 24), color = TvPlayerDesign.text)
-            else Icon(painterResource(if (pauseIcon) Art.drawable.fileway_ic_pause_filled else Art.drawable.fileway_ic_play_filled),
-                null, Modifier.size(36.dp))
+            else Icon(painterResource(Art.drawable.fileway_ic_play_filled),
+                null, Modifier.size(36.dp).offset(x = 2.dp))
         }
     }
 }

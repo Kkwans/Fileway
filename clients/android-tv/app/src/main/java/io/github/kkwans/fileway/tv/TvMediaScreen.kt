@@ -556,7 +556,7 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
         if (showSummary) {
             val controlsReserve = with(LocalDensity.current) { controlsHeight.toDp() }.takeIf { it > 0.dp }
                 ?: (layout.playerVertical + 102.dp)
-            TvPlayerPauseSummary(model, catalog, interfaceState.pauseInfoMode, controlsReserve + timelineClearance)
+            TvPlayerPauseSummary(model, catalog, interfaceState.pauseInfoMode, controlsReserve)
         }
         // Keep the playhead and buffer end on the same player tick, including SDR window offsets.
         val sourceTimeline = if ((hudVisible || side) && state.sourceDurationMs > 0 &&
@@ -626,7 +626,7 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
                 busyFeedback && visibleSeek == null -> sharedFeedback()
                 standaloneSubtitleLoading || noticeVisible -> sharedFeedback()
                 pauseVisible -> TvPausedPlayback(::togglePlayback, resumePending,
-                    Modifier.align(Alignment.Center).focusRequester(pauseAction), pauseIcon = iconOnly)
+                    Modifier.align(Alignment.Center).focusRequester(pauseAction))
             }
         }
     }

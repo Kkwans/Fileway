@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -105,17 +104,10 @@ internal fun TvPlayerReadout(
     if (!showTime && !showSpeed) return
     val density = LocalDensity.current
     val shadow = remember(density) {
-        with(density) { Shadow(Color(0xED000000), Offset(0f, 1.dp.toPx()), 2.5.dp.toPx()) }
-    }
-    val backing = if (!overVideo) Modifier else Modifier.drawWithCache {
-        val center = Offset(this.size.width * (if (left) .25f else .75f), this.size.height / 2f)
-        val radius = maxOf(this.size.width * 1.25f, 110.dp.toPx())
-        val shade = Brush.radialGradient(0f to Color(0xA3030A0C), .45f to Color(0x73030A0C),
-            1f to Color.Transparent, center = center, radius = radius)
-        onDrawBehind { drawCircle(shade, radius, center) }
+        with(density) { Shadow(Color(0xD9000000), Offset(0f, 1.dp.toPx()), 3.dp.toPx()) }
     }
     val style = tvTextStyle(size, size + 6, FontWeight.Medium).copy(shadow = shadow)
-    Row(backing, verticalAlignment = Alignment.CenterVertically) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
         if (showTime && left) Text(tvBeijingTime(), style = style, color = TvPlayerDesign.text, maxLines = 1)
         if (showSpeed) {
             val rate = directSpeed?.collectAsStateWithLifecycle()?.value ?: bytesPerSecond

@@ -3,9 +3,11 @@ package io.github.kkwans.fileway.tv
 import android.view.KeyEvent
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -143,8 +145,15 @@ private fun PauseCredits(model: TvModel, catalog: TvPlayerCatalog, people: List<
     widths: List<Dp> = emptyList(), nameLines: List<Int> = emptyList()) {
     if (people.isEmpty()) return
     val sidebar = widths.isEmpty()
+    val cardShape = RoundedCornerShape(12.dp)
     @Composable fun Credit(person: MediaCredit, modifier: Modifier, minNameLines: Int = 1) {
-        Row(modifier, verticalAlignment = Alignment.CenterVertically,
+        val rowModifier = if (sidebar) modifier
+        else modifier
+            .clip(cardShape)
+            .background(Color(0x52111F22))
+            .border(.75.dp, Color.White.copy(alpha = .11f), cardShape)
+            .padding(horizontal = 10.dp, vertical = 7.dp)
+        Row(rowModifier, verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (sidebar) 10.dp else creditLeading - 40.dp)) {
             val endpoint = person.portraitEndpoint
             if (!endpoint.isNullOrBlank()) {
@@ -188,85 +197,98 @@ private fun PauseCredits(model: TvModel, catalog: TvPlayerCatalog, people: List<
     }
 }
 
-/** Leave the lower band free for subtitles raised above the transport. The sheet owns the full text. */
+/** Measure against the actual device viewport and minimize dead space above the controls. */
 @Composable
 internal fun TvPlayerPauseSummary(
     model: TvModel,
     catalog: TvPlayerCatalog,
     mode: TvPauseInfoMode,
-    subtitleInset: Dp,
+    bottomReserve: Dp,
 ) {
     if (mode == TvPauseInfoMode.ICON_ONLY) return
     val info = rememberPauseInfo(catalog)
     val layout = LocalTvLayout.current
     val density = LocalDensity.current
     val scale = density.fontScale
-    val top = layout.playerVertical + if (layout.height >= 480.dp) 66.dp else 56.dp
-    val bottom = subtitleInset + 48.dp * scale
-    val available = layout.height - top - bottom
-    if (available < 30.dp * scale) return
-    val full = mode == TvPauseInfoMode.FULL
-    val width = minOf(544.dp * scale, layout.width * .56f - layout.playerHorizontal).coerceAtLeast(1.dp)
-    val chapterHeight = if (info.chapter != null) 28.dp * scale + 8.dp else 0.dp
-    val metaHeight = if (info.hasScoreLine) 26.dp * scale + 12.dp else 0.dp
-    val body = available - chapterHeight - metaHeight
-    val lineHeight = 26.dp * scale
-    val overviewStyle = tvTextStyle(17, 26)
-    val measurer = rememberTextMeasurer()
-    val widthPx = with(density) { width.roundToPx().coerceAtLeast(1) }
-    val naturalLines = remember(info.overview, overviewStyle, widthPx, measurer, full) {
-        info.overview?.let { text ->
-            measurer.measure(text, style = overviewStyle, maxLines = if (full) 6 else 3,
-                constraints = Constraints(maxWidth = widthPx)).lineCount
-        } ?: 0
-    }
-    val nameStyle = tvTextStyle(16, 22, FontWeight.Medium)
-    val widths = remember(full, info.credits, width, density, measurer) {
-        if (!full) emptyList() else with(density) {
-            tvCreditWidths(width, scale, info.credits.map {
-                maxOf(measurer.measure(it.name, nameStyle, maxLines = 1).size.width,
-                    measurer.measure(tvCreditRole(it), tvTextStyle(14, 20), maxLines = 1).size.width).toDp()
-            })
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val top = layout.playerVertical + if (maxHeight >= 480.dp) 58.dp else 50.dp
+        val bottom = bottomReserve + 14.dp
+        val available = (maxHeight - top - bottom).coerceAtLeast(0.dp)
+        if (available < 30.dp * scale) return@BoxWithConstraints
+        val full = mode == TvPauseInfoMode.FULL
+        val width = minOf(660.dp * scale, maxWidth * .68f - layout.playerHorizontal).coerceAtLeast(1.dp)
+        val chapterHeight = if (info.chapter != null) 28.dp * scale + 8.dp else 0.dp
+        val metaHeight = if (info.hasScoreLine) 28.dp * scale + 12.dp else 0.dp
+        val body = available - chapterHeight - metaHeight
+        val lineHeight = 26.dp * scale
+        val overviewStyle = tvTextStyle(17, 26)
+        val measurer = rememberTextMeasurer()
+        val widthPx = with(density) { width.roundToPx().coerceAtLeast(1) }
+        val naturalLines = remember(info.overview, overviewStyle, widthPx, measurer) {
+            info.overview?.let { text ->
+                measurer.measure(text, style = overviewStyle, maxLines = 20,
+                    constraints = Constraints(maxWidth = widthPx)).lineCount
+            } ?: 0
         }
-    }
-    val rowNameLines = remember(info.credits, widths, density, measurer) {
-        if (widths.isEmpty()) emptyList() else with(density) {
-            info.credits.chunked(widths.size).take(2).map { row ->
-                row.mapIndexed { column, person ->
-                    val pixels = widths[column].roundToPx() - 40.dp.roundToPx() - 8.dp.roundToPx()
-                    measurer.measure(person.name, nameStyle, maxLines = 2,
-                        constraints = Constraints(maxWidth = pixels.coerceAtLeast(1))).lineCount
-                }.max()
+        val nameStyle = tvTextStyle(16, 22, FontWeight.Medium)
+        val widths = remember(full, info.credits, width, density, measurer) {
+            if (!full) emptyList() else with(density) {
+                val pillPadding = 20.dp
+                tvCreditWidths(width, scale, info.credits.map {
+                    maxOf(measurer.measure(it.name, nameStyle, maxLines = 1).size.width,
+                        measurer.measure(tvCreditRole(it), tvTextStyle(14, 20), maxLines = 1).size.width).toDp() + pillPadding
+                })
             }
         }
-    }
-    // Protect two lines of plot and the subtitle band before committing a whole row.
-    val rowHeights = rowNameLines.map { maxOf(40.dp, (22.dp * it + 20.dp) * scale) + 2.dp }
-    val rows = tvCreditRows(body, lineHeight * minOf(2, naturalLines), rowHeights)
-    var remaining = body
-    repeat(rows) { index ->
-        remaining -= rowHeights[index] + if (index == 0) creditTopGap else creditRowGap
-    }
-    val lines = (remaining / lineHeight).toInt().coerceIn(0, naturalLines)
-    val visibleCredits = remember(info.credits, rows, widths) { info.credits.take(rows * widths.size) }
-    Column(Modifier.padding(start = layout.playerHorizontal, top = top)
-        .width(width).heightIn(max = available)) {
-        info.chapter?.let {
-            Text(it, style = tvTextStyle(19, 28, FontWeight.Medium), color = TvPlayerDesign.accent,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(8.dp))
+        val rowNameLines = remember(info.credits, widths, density, measurer) {
+            if (widths.isEmpty()) emptyList() else with(density) {
+                info.credits.chunked(widths.size).take(2).map { row ->
+                    row.mapIndexed { column, person ->
+                        val pixels = widths[column].roundToPx() - 40.dp.roundToPx() - 8.dp.roundToPx() - 20.dp.roundToPx()
+                        measurer.measure(person.name, nameStyle, maxLines = 2,
+                            constraints = Constraints(maxWidth = pixels.coerceAtLeast(1))).lineCount
+                    }.max()
+                }
+            }
         }
-        if (info.hasScoreLine && available - chapterHeight >= 26.dp * scale) {
-            PauseMetadata(info)
-            Spacer(Modifier.height(12.dp))
+        // Reserve comfortable plot readability before adding credit rows; give unused space back to the plot.
+        val rowHeights = rowNameLines.map { maxOf(40.dp, (22.dp * it + 20.dp) * scale) + 16.dp }
+        val reservedPlotLines = if (naturalLines == 0) 0 else minOf(naturalLines, maxOf(3, ((body * .55f) / lineHeight).toInt()))
+        val rows = if (full) tvCreditRows(body, lineHeight * reservedPlotLines, rowHeights) else 0
+        var remaining = body
+        repeat(rows) { index ->
+            remaining -= rowHeights[index] + if (index == 0) creditTopGap else creditRowGap
         }
-        if (lines > 0 && info.overview != null) {
-            Text(info.overview, style = overviewStyle, color = TvPlayerDesign.text,
-                maxLines = lines, overflow = TextOverflow.Ellipsis)
-        }
-        if (visibleCredits.isNotEmpty()) {
-            Spacer(Modifier.height(creditTopGap))
-            PauseCredits(model, catalog, visibleCredits, widths, rowNameLines)
+        val lines = (remaining / lineHeight).toInt().coerceIn(0, naturalLines)
+        val visibleCredits = remember(info.credits, rows, widths) { info.credits.take(rows * widths.size) }
+        Column(Modifier.padding(start = layout.playerHorizontal, top = top, bottom = bottom)
+            .width(width).heightIn(min = minOf(available, 180.dp), max = available),
+            verticalArrangement = if (visibleCredits.isNotEmpty()) Arrangement.SpaceBetween else Arrangement.Top) {
+            Column(Modifier.fillMaxWidth()) {
+                info.chapter?.let {
+                    Text(it, style = tvTextStyle(19, 28, FontWeight.Medium), color = TvPlayerDesign.accent,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(8.dp))
+                }
+                if (info.hasScoreLine && available - chapterHeight >= 26.dp * scale) {
+                    Box(Modifier.clip(RoundedCornerShape(8.dp))
+                        .background(Color(0x52111F22))
+                        .border(.75.dp, Color.White.copy(alpha = .10f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 4.dp)) {
+                        PauseMetadata(info)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
+                if (lines > 0 && info.overview != null) {
+                    Text(info.overview, style = overviewStyle, color = TvPlayerDesign.text,
+                        maxLines = lines, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            if (visibleCredits.isNotEmpty()) {
+                Column(Modifier.fillMaxWidth().padding(top = creditTopGap)) {
+                    PauseCredits(model, catalog, visibleCredits, widths, rowNameLines)
+                }
+            }
         }
     }
 }
