@@ -796,16 +796,59 @@ class TvModel(application: Application) : AndroidViewModel(application) {
             }
             return
         }
-        if (file.mediaKind() == MediaKind.VIDEO) imageLoader.memoryCache?.clear()
+        if (file.mediaKind() == MediaKind.VIDEO) {
+            val bound = context
+            if (bound != null) {
+                val local = findCompletedFileDownload(
+                    downloads.state.value.items,
+                    bound.account.key,
+                    bound.profile.id,
+                    bound.profile.sourceRevision,
+                    file,
+                    ::localDownloadExists,
+                )
+                if (local != null) {
+                    imageLoader.memoryCache?.clear()
+                    recentAccess.record(file)
+                    openDownload(local, autoSwitched = true)
+                    return
+                }
+            }
+            imageLoader.memoryCache?.clear()
+        }
         recentAccess.record(file)
         media.open(file, candidates)
+    }
+    private fun localDownloadExists(uri: String): Boolean {
+        if (uri.isBlank()) return false
+        return if (uri.startsWith("content://")) {
+            runCatching {
+                getApplication<Application>().contentResolver.openFileDescriptor(android.net.Uri.parse(uri), "r")?.use { true } ?: false
+            }.getOrDefault(false)
+        } else {
+            val file = java.io.File(uri.removePrefix("file://"))
+            file.isFile && file.length() > 0L
+        }
+    }
+    fun findLocalCatalogDownload(variant: MediaCatalogVariant): DownloadRecord? {
+        val bound = context ?: return null
+        return findCompletedCatalogDownload(
+            downloads.state.value.items,
+            bound.account.key,
+            bound.profile.id,
+            bound.profile.sourceRevision,
+            variant,
+            ::localDownloadExists,
+        )
     }
     fun openPlayback(row: PlaybackSnapshot) { val file = ResourceRef(row.path, row.wirePath, row.name, false, "", 0); open(file, listOf(file)) }
     fun downloadMedia(requests: List<MediaDownloadRequest>) {
         val bound = context ?: return
         downloads.enqueueMedia(bound, requests) { context === bound && generation == bound.generation }
     }
-    fun openDownload(record: DownloadRecord) { media.openLocal(record) }
+    fun openDownload(record: DownloadRecord, fromStart: Boolean = false, autoSwitched: Boolean = false) {
+        media.openLocal(record, fromStart = fromStart, autoSwitched = autoSwitched)
+    }
     internal fun openHandoff(file:ResourceRef,start:TvMediaStart) {
         ++openRequest
         if(file.mediaKind()==MediaKind.VIDEO)imageLoader.memoryCache?.clear()
@@ -855,6 +898,10 @@ class TvModel(application: Application) : AndroidViewModel(application) {
         preferences.edit().putString(TvPauseInfoMode.PREFERENCE_KEY, mode.name).apply()
         mutable.update { it.copy(pauseInfoMode = mode) }
     }
+    fun setPlayerQueueListMode(value: Boolean) =
+        setDisplayPreferences(state.value.display.copy(playerQueueListMode = value))
+    fun setPlayerEpisodeNumberMode(value: Boolean) =
+        setDisplayPreferences(state.value.display.copy(playerEpisodeNumberMode = value))
     fun setSeekStep(value:Int) {val valid=value.coerceIn(3,30);preferences.edit().putInt("seek_step_seconds",valid).apply();mutable.update{it.copy(seekStepSeconds=valid)} }
     fun setControlsTimeout(value:Int) {val valid=value.coerceIn(2,30);preferences.edit().putInt("controls_timeout_seconds",valid).apply();mutable.update{it.copy(controlsTimeoutSeconds=valid)} }
     fun setDetailsHold(value:Int) {val valid=value.coerceIn(500,2000);preferences.edit().putInt("details_hold_millis",valid).apply();mutable.update{it.copy(detailsHoldMillis=valid)} }

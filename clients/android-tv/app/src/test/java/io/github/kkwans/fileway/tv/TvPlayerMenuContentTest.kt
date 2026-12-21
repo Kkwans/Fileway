@@ -17,31 +17,21 @@ class TvPlayerMenuContentTest {
         fun rows(media: TvMediaState) = tvPlayerSettingsRows(media, PlayerState(rate = 1.37f), 2) { opened += it }
         val video = TvMediaState(file = file)
         val actions = rows(video)
-        assertEquals(listOf("SPEED", "RATIO", "HDR", "INFO"), actions.map { it.key })
+        assertEquals(listOf("SPEED", "RATIO", "HDR"), actions.map { it.key })
         assertEquals("1.37×", actions.first().value)
         assertEquals("裁切", actions[1].value)
         actions.forEach { it.action() }
-        assertEquals(listOf(TvPlayerPage.SPEED, TvPlayerPage.RATIO, TvPlayerPage.HDR, TvPlayerPage.INFO), opened)
-        assertEquals(listOf("SPEED", "RATIO", "INFO"), rows(video.copy(catalogSource = true)).map { it.key })
+        assertEquals(listOf(TvPlayerPage.SPEED, TvPlayerPage.RATIO, TvPlayerPage.HDR), opened)
+        assertEquals(listOf("SPEED", "RATIO"), rows(video.copy(catalogSource = true)).map { it.key })
         val music = TvMediaState(file = file.copy(name = "song.flac", type = "audio"))
-        assertEquals(listOf("SPEED", "INFO"), rows(music).map { it.key })
+        assertEquals(listOf("SPEED"), rows(music).map { it.key })
     }
 
-    @Test fun currentSpecKeepsInfoDestinationAndPrioritizesResolutionOverOptionalCodec() {
+    @Test fun settingsExcludeRedundantInfoJumpTile() {
         val film = TvMediaState(file = file, catalogSource = true)
         val player = PlayerState(width = 3840, height = 2160, sourceVideoCodec = "video/hevc", sourceDynamicRange = "PQ")
-        var opened: TvPlayerPage? = null
-        fun info(media: TvMediaState, snapshot: PlayerState) =
-            tvPlayerSettingsRows(media, snapshot, 0) { opened = it }.last()
-        val row = info(film, player)
-        assertEquals("播放信息", row.title)
-        assertEquals("4K HDR", row.value)
-        assertEquals("HEVC", row.supporting)
-        row.action()
-        assertEquals(TvPlayerPage.INFO, opened)
-        assertNull(info(film.copy(compatible = true), player).supporting)
-        assertNull(info(film, player.copy(sourceVideoCodec = "video/very-long-format")).supporting)
-        assertNull(info(film, player.copy(sourceVideoCodec = "unknown")).supporting)
+        val keys = tvPlayerSettingsRows(film, player, 0) {}.map { it.key }
+        assertTrue("INFO" !in keys)
     }
 
     @Test fun panelHeightOnlyDependsOnViewportAndScale() {

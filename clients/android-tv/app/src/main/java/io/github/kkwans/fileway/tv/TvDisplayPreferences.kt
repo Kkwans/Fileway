@@ -16,6 +16,8 @@ data class TvDisplayPreferences(
     val fadeBackground: Boolean = true,
     val rotateHome: Boolean = false,
     val transparency: Boolean = true,
+    val playerQueueListMode: Boolean = false,
+    val playerEpisodeNumberMode: Boolean = false,
 ) {
     internal fun normalized() = copy(
         fontPercent = fontPercent.roundStep(90, 115, 5),
@@ -24,7 +26,11 @@ data class TvDisplayPreferences(
     )
 
     internal fun resetMotion(): TvDisplayPreferences =
-        TvDisplayPreferences(fontPercent = fontPercent)
+        TvDisplayPreferences(
+            fontPercent = fontPercent,
+            playerQueueListMode = playerQueueListMode,
+            playerEpisodeNumberMode = playerEpisodeNumberMode,
+        )
 
     internal fun saveTo(store: SharedPreferences) {
         store.edit()
@@ -35,6 +41,8 @@ data class TvDisplayPreferences(
             .putBoolean(FADE, fadeBackground)
             .putBoolean(ROTATE, rotateHome)
             .putBoolean(TRANSPARENCY, transparency)
+            .putBoolean(PLAYER_QUEUE_LIST, playerQueueListMode)
+            .putBoolean(PLAYER_EPISODE_NUMBERS, playerEpisodeNumberMode)
             .apply()
     }
 
@@ -46,6 +54,8 @@ data class TvDisplayPreferences(
         private const val FADE = "ui_background_fade"
         private const val ROTATE = "ui_home_rotate"
         private const val TRANSPARENCY = "ui_transparency"
+        private const val PLAYER_QUEUE_LIST = "ui_player_queue_list_mode"
+        private const val PLAYER_EPISODE_NUMBERS = "ui_player_episode_number_mode"
 
         fun restore(values: Map<String, *>): TvDisplayPreferences {
             val defaults = TvDisplayPreferences()
@@ -57,6 +67,8 @@ data class TvDisplayPreferences(
                 fadeBackground = values[FADE] as? Boolean ?: defaults.fadeBackground,
                 rotateHome = values[ROTATE] as? Boolean ?: defaults.rotateHome,
                 transparency = values[TRANSPARENCY] as? Boolean ?: defaults.transparency,
+                playerQueueListMode = values[PLAYER_QUEUE_LIST] as? Boolean ?: defaults.playerQueueListMode,
+                playerEpisodeNumberMode = values[PLAYER_EPISODE_NUMBERS] as? Boolean ?: defaults.playerEpisodeNumberMode,
             ).normalized()
         }
     }

@@ -250,7 +250,8 @@ internal fun ColumnScope.TvPlayerSources(catalog: TvPlayerCatalog, focus: TvPlay
 
 @Composable
 internal fun ColumnScope.TvPlayerEpisodes(model: TvModel, catalog: TvPlayerCatalog, focus: TvPlayerPanelFocus, onBack: () -> Unit) {
-    var numbers by rememberSaveable { mutableStateOf(false) }
+    val interfaceState by model.state.collectAsStateWithLifecycle()
+    val numbers = interfaceState.display.playerEpisodeNumberMode
     val seasonFocus = remember { FocusRequester() }
     val season = catalog.preview
     val episodes = catalog.episodes
@@ -297,7 +298,8 @@ internal fun ColumnScope.TvPlayerEpisodes(model: TvModel, catalog: TvPlayerCatal
                 Text(status, Modifier.padding(horizontal = 8.dp),
                     style = tvTextStyle(14, 20), color = TvPlayerDesign.secondary, maxLines = 1)
             }
-            TvPlayerPanelButton(if (numbers) "剧照选集" else "数字选集", false, { numbers = !numbers },
+            TvPlayerPanelButton(if (numbers) "剧照选集" else "数字选集", false,
+                { model.setPlayerEpisodeNumberMode(!numbers) },
                 focus.target("episode-mode", focus.initialKey == "episode-mode")
                     .focusProperties { up = focus.header }, pill = true)
         }
