@@ -269,7 +269,7 @@ class TvMediaController(
             } finally { pendingDownloadSync = null }
         }
     }
-    fun openLocal(record: DownloadRecord) {
+    fun openLocal(record: DownloadRecord, fromStart: Boolean = false, autoSwitched: Boolean = false) {
         val owner = current()
         val expected = ++epoch
         ++presentationRevision
@@ -284,7 +284,7 @@ class TvMediaController(
         subtitleFallbackSource = -1
         catalogSelection = null
         lastCatalogItem = null
-        retryRequest = TvPlaybackRetry(owner, expected) { openLocal(record) }
+        retryRequest = TvPlaybackRetry(owner, expected) { openLocal(record, fromStart, autoSwitched) }
         val file = ResourceRef("", "", record.name, false, record.type, record.expectedSize, record.modified, record.id)
         mutable.value = TvMediaState(file = file, mode = mutable.value.mode, busy = true, downloadSource = true, mediaEpoch = expected)
         operation = scope.launch(cache.request()) {
@@ -302,13 +302,18 @@ class TvMediaController(
                     val local = account?.let { history.local(it, record.mediaProgressKey, record.progressIdentity) }
                     val legacy = DownloadPlaybackProgress.snapshot(record, record.progressIdentity)
                     val effective = listOfNotNull(local, legacy).maxByOrNull { it.updatedAt }
-                    val start = DownloadPlaybackProgress.resume(effective, remote, record.positionMs, record.progressUpdatedAt, record.progressIdentity)
+                    val start = if (fromStart) 0L else DownloadPlaybackProgress.resume(effective, remote, record.positionMs, record.progressUpdatedAt, record.progressIdentity)
                     val uri = tvDownloadPlaybackUri(record.localUri)
                     if (epoch != expected || current() !== owner) return@withLock
                     player.open(uri, start, videoDecodePolicy = playbackPreferences.videoDecodePolicy.value)
                     localDownload = record
                     lastSaved = null
-                    mutable.update { it.copy(busy = false, notice = if (remote == null) "离线续播已保存，联网后自动同步" else "续播已同步") }
+                    val notice = when {
+                        autoSwitched -> "已自动切换本地离线文件"
+                        remote == null -> "离线续播已保存，联网后自动同步"
+                        else -> "续播已同步"
+                    }
+                    mutable.update { it.copy(busy = false, notice = notice) }
                     watcher = scope.launch {
                         player.state.collect { snapshot ->
                             if (epoch != expected || current() !== owner) return@collect

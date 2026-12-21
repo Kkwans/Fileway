@@ -12,6 +12,7 @@ internal sealed interface TvMediaPage {
     data object Discovery : TvMediaPage
     data object Collections : TvMediaPage
     data object UGreen : TvMediaPage
+    data object Downloads : TvMediaPage
     data class Detail(val ref: MediaCatalogRef, val episode: Boolean = false) : TvMediaPage
     // Keep identity only. A parent entry may outlive a permission change on a child page.
     data class Person(val ref: MediaCatalogPersonRef, val origin: TvPersonOrigin? = null) : TvMediaPage

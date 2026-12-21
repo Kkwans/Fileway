@@ -72,6 +72,10 @@ import java.util.Locale
     onPlayback: (MediaCatalogVariant, Boolean, MediaCatalogContinue?, (() -> Boolean)?) -> Unit,
     onDownload: (List<MediaDownloadRequest>) -> Unit,
     onUGreenPlayback: (io.github.kkwans.nasfilebrowser.data.UGreenVideo, io.github.kkwans.nasfilebrowser.data.UGreenFile, Long) -> Unit,
+    downloads: io.github.kkwans.fileway.tv.TvDownloadController? = null,
+    onOpenDownload: ((io.github.kkwans.nasfilebrowser.download.DownloadRecord) -> Unit)? = null,
+    onAllDownloads: (() -> Unit)? = null,
+    openDownloadsToken: Long = 0L,
 ) {
     val ribbon = LocalTvRibbon.current
     val interactive = LocalTvInteractive.current && ribbon.bodyActive
@@ -181,6 +185,7 @@ import java.util.Locale
         }
         val searching = destination == TvDestination.SEARCH || page == TvMediaPage.Collections
         val ugreenOpen = page == TvMediaPage.UGreen
+        val downloadsOpen = page == TvMediaPage.Downloads
         val personPage = page as? TvMediaPage.Person
         val collectionPage = (page as? TvMediaPage.Collection)?.ref
         val detailPage = page as? TvMediaPage.Detail
@@ -457,6 +462,11 @@ import java.util.Locale
             watchMenu = null
             beginPlayback(entry.variant, fromStart, entry)
         }
+        LaunchedEffect(openDownloadsToken) {
+            if (openDownloadsToken > 0L && downloads != null && navigation.current.page != TvMediaPage.Downloads) {
+                push(TvMediaPage.Downloads)
+            }
+        }
         BackHandler(enabled = interactive) { back() }
         val ticket = navigation.inputRevision
         // The shell can focus its body on the first frame after the player disappears.
@@ -529,6 +539,16 @@ import java.util.Locale
                             route.chooseSearchMode(TvMediaSearchMode.COLLECTIONS)
                             push(TvMediaPage.Collections)
                         }, onBack = ::back)
+                } else if (downloadsOpen && downloads != null && onOpenDownload != null) {
+                    TvMediaDownloadsScreen(
+                        downloads = downloads,
+                        accountKey = session.account.key,
+                        profileId = session.profile.id,
+                        sourceRevision = session.profile.sourceRevision,
+                        onBack = ::back,
+                        onOpenDownload = onOpenDownload,
+                        onAllDownloads = { onAllDownloads?.invoke() },
+                    )
                 } else if (ugreenOpen) {
                     TvMediaUGreenScreen(session, repository, imageLoader, art, ::back, onUGreenPlayback)
                 } else if (itemId == null || !route.supported) {
@@ -768,6 +788,10 @@ import java.util.Locale
                                     }
                                     CinemaChip("绿联影视", { push(TvMediaPage.UGreen) },
                                         Modifier.tvMediaReturnFocus("ugreen", "navigation").focusProperties { up = ribbon.up })
+                                    if (downloads != null && onOpenDownload != null) {
+                                        CinemaChip("已下载", { push(TvMediaPage.Downloads) },
+                                            Modifier.tvMediaReturnFocus("media-downloads", "navigation").focusProperties { up = ribbon.up })
+                                    }
                                 }
                             })
                         route.favoriteNotice?.let { notice ->

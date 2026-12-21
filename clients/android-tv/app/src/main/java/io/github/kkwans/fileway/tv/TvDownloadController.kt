@@ -13,11 +13,19 @@ import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 
+data class TvDownloadPrompt(
+    val id: Long,
+    val title: String,
+    val message: String,
+    val error: Boolean = false,
+)
+
 data class TvDownloadsState(
     val items: List<DownloadRecord> = emptyList(),
     val busy: Boolean = false,
     val error: String? = null,
     val notice: String? = null,
+    val prompt: TvDownloadPrompt? = null,
 )
 
 class TvDownloadController(private val context: Context, private val scope: CoroutineScope) {
@@ -27,6 +35,11 @@ class TvDownloadController(private val context: Context, private val scope: Coro
     private val mutable = MutableStateFlow(TvDownloadsState())
     val state = mutable.asStateFlow()
     private var actionJob: Job? = null
+    private var promptSequence = 0L
+
+    fun dismissPrompt() {
+        mutable.update { it.copy(prompt = null) }
+    }
 
     init {
         scope.launch {
@@ -106,11 +119,18 @@ class TvDownloadController(private val context: Context, private val scope: Coro
                 }
                 if (created > 0) context.startForegroundService(Intent(context, TvDownloadService::class.java))
                 check(created > 0 || existing > 0) { "所选影视已有下载任务" }
-                mutable.update { it.copy(notice = if (created == 0) "所选影视已有下载任务" else "已添加 $created 项影视下载${if (existing > 0) "，跳过 $existing 项已有任务" else ""}") }
+                val workName = requests.firstOrNull()?.workTitle?.takeIf { it.isNotBlank() }?.let { "《$it》" } ?: "所选影视"
+                val message = if (created == 0) "${workName}已在下载队列或已下载完成"
+                else "已将${workName}（共 $created 项）加入下载队列${if (existing > 0) "，跳过 $existing 项已有任务" else ""}"
+                val promptTitle = if (created == 0) "下载任务已存在" else "已加入下载队列"
+                val promptId = ++promptSequence
+                mutable.update { it.copy(notice = message, prompt = TvDownloadPrompt(promptId, promptTitle, message, error = false)) }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
                 val summary = if (created > 0) "已建立 $created / ${requests.size} 项影视下载；" else ""
-                mutable.update { it.copy(error = summary + (failure.message ?: "下载操作失败，请重试")) }
+                val message = summary + (failure.message ?: "下载操作失败，请重试")
+                val promptId = ++promptSequence
+                mutable.update { it.copy(error = message, prompt = TvDownloadPrompt(promptId, "无法加入下载", message, error = true)) }
             }
             finally { mutable.update { it.copy(busy = false) } }
         }
