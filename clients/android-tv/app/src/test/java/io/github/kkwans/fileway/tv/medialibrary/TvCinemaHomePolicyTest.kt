@@ -50,13 +50,13 @@ class TvCinemaHomePolicyTest {
         assertTrue(cinemaBands(TvMediaHomeState("scope", rows = listOf(row.copy(items = emptyList())))).isEmpty())
     }
 
-    @Test fun everyBandHasAnActionStopBeforeLeavingIt() {
+    @Test fun verticalNavigationMovesSymmetricallyThroughBandsAndStopsAtEdges() {
         for (last in 0..4) for (row in 0..last) {
-            assertEquals(CinemaHomeMove.ACTIONS, cinemaHomeVertical(true, false, row, last))
+            assertEquals(if (row == 0) CinemaHomeMove.ACTIONS else CinemaHomeMove.PREVIOUS,
+                cinemaHomeVertical(true, false, row, last))
+            assertEquals(CinemaHomeMove.RIBBON, cinemaHomeVertical(true, true, row, last))
             assertEquals(CinemaHomeMove.CARD, cinemaHomeVertical(false, true, row, last))
-            assertEquals(if (row == 0) CinemaHomeMove.RIBBON else CinemaHomeMove.PREVIOUS,
-                cinemaHomeVertical(true, true, row, last))
-            assertEquals(if (row == last) CinemaHomeMove.LIBRARY else CinemaHomeMove.NEXT,
+            assertEquals(if (row == last) CinemaHomeMove.STAY else CinemaHomeMove.NEXT,
                 cinemaHomeVertical(false, false, row, last))
         }
     }

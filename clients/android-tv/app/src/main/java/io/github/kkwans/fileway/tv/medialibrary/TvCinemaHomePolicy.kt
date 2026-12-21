@@ -42,15 +42,15 @@ internal fun cinemaHomeLayout(layout: TvLayout, fontScale: Float): CinemaHomeLay
     return CinemaHomeLayout(columns, posterWidth, title.coerceIn(1.dp, 72.dp), showMetadata, showPlot, actionGap, shelfGap)
 }
 
-internal enum class CinemaHomeMove { ACTIONS, CARD, PREVIOUS, NEXT, RIBBON, LIBRARY }
+internal enum class CinemaHomeMove { ACTIONS, CARD, PREVIOUS, NEXT, RIBBON, LIBRARY, STAY }
 
 internal fun cinemaHomeVertical(up: Boolean, actions: Boolean, row: Int, lastRow: Int): CinemaHomeMove = when {
-    up && !actions -> CinemaHomeMove.ACTIONS
+    up && actions -> CinemaHomeMove.RIBBON
     up && row > 0 -> CinemaHomeMove.PREVIOUS
-    up -> CinemaHomeMove.RIBBON
+    up -> CinemaHomeMove.ACTIONS
     actions -> CinemaHomeMove.CARD
     row < lastRow -> CinemaHomeMove.NEXT
-    else -> CinemaHomeMove.LIBRARY
+    else -> CinemaHomeMove.STAY
 }
 
 /** A known item wins over its former index. A new band starts in the nearest visible column. */

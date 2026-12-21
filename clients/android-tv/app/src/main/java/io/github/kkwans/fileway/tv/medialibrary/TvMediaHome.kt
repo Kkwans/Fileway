@@ -2,6 +2,8 @@ package io.github.kkwans.fileway.tv.medialibrary
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -9,17 +11,20 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -282,8 +287,11 @@ private fun CinemaHome(
         when (cinemaHomeVertical(up, actions, bands.indexOf(from), bands.lastIndex)) {
             CinemaHomeMove.ACTIONS -> move(from, at, actions = true)
             CinemaHomeMove.CARD -> move(from, at)
-            CinemaHomeMove.PREVIOUS, CinemaHomeMove.RIBBON -> shift(-1)
-            CinemaHomeMove.NEXT, CinemaHomeMove.LIBRARY -> shift(1)
+            CinemaHomeMove.PREVIOUS -> shift(-1)
+            CinemaHomeMove.RIBBON -> { input.cancel(); ribbon.requestTop() }
+            CinemaHomeMove.NEXT -> shift(1)
+            CinemaHomeMove.LIBRARY -> { input.cancel(); ribbon.showLibrary() }
+            CinemaHomeMove.STAY -> Unit
         }
     }
     fun track() { binding?.onOpen?.invoke(id, band.origin) }
@@ -513,16 +521,54 @@ private fun CinemaHome(
             }
             Spacer(Modifier.height(geometry.shelfGap))
             Row(Modifier.fillMaxWidth().height(27.dp * textScale), verticalAlignment = Alignment.CenterVertically) {
-                Text(shelf.title, style = MediaType.sectionTitle, color = colors.text)
-                Spacer(Modifier.width(16.dp))
                 val error = shelf.error ?: failure
-                if (error != null) {
-                    Text(error, Modifier.weight(1f), style = MediaType.secondary, color = colors.secondary,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (bands.size > 1) {
+                    Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        bands.forEach { targetBand ->
+                            val isCurrent = targetBand.id == band.id
+                            if (isCurrent) {
+                                Box(Modifier.clip(CircleShape)
+                                    .background(colors.accent.copy(alpha = .18f))
+                                    .border(.75.dp, colors.accent.copy(alpha = .5f), CircleShape)
+                                    .padding(horizontal = 10.dp, vertical = 2.dp)) {
+                                    Text(targetBand.shelf.title,
+                                        style = MediaType.sectionTitle.copy(fontWeight = FontWeight.Medium),
+                                        color = colors.accent, maxLines = 1)
+                                }
+                            } else {
+                                Text(targetBand.shelf.title,
+                                    Modifier.clip(CircleShape)
+                                        .clickable(enabled = enabled) {
+                                            move(targetBand, targetBand.restoreIndex(savedIds[targetBand.id], positions[targetBand.id], 0))
+                                        }
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                    style = MediaType.secondary, color = colors.secondary, maxLines = 1)
+                            }
+                        }
+                        if (error != null) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(error, style = MediaType.secondary, color = colors.secondary,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        } else if (band.row == MediaCatalogRowId.FAVORITES && delayedBusy(shelf.loading)) {
+                            Spacer(Modifier.width(8.dp))
+                            TvLoadingLabel("正在加载收藏", inline = true)
+                        }
+                    }
                 } else {
-                    if (band.row == MediaCatalogRowId.FAVORITES && delayedBusy(shelf.loading)) {
+                    Text(shelf.title, style = MediaType.sectionTitle, color = colors.text)
+                    Spacer(Modifier.width(16.dp))
+                    if (error != null) {
+                        Text(error, Modifier.weight(1f), style = MediaType.secondary, color = colors.secondary,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    } else if (band.row == MediaCatalogRowId.FAVORITES && delayedBusy(shelf.loading)) {
                         TvLoadingLabel("正在加载收藏", Modifier.weight(1f), inline = true)
                     } else Spacer(Modifier.weight(1f))
+                }
+                if (row < bands.lastIndex) {
+                    Text("↓ 下一分区", Modifier.padding(end = 14.dp), style = MediaType.secondary,
+                        color = colors.secondary.copy(alpha = .75f), maxLines = 1)
                 }
                 if (count > 1 || shelf.hasMore) {
                     Text((index + 1).toString().padStart(2, '0'), style = MediaType.itemTitle, color = colors.text)
