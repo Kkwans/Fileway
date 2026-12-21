@@ -12,11 +12,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
@@ -134,10 +137,18 @@ internal fun TvUpdateScreen(model: TvModel, onBack: () -> Unit) {
                     Modifier.fillMaxWidth().preferencePanel().padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
                         TvUpdateVersion("当前版本", BuildConfig.VERSION_NAME, Modifier.weight(1f))
+                        Text("→", style = MaterialTheme.typography.titleLarge, color = LocalTvSurfaces.current.secondaryText)
                         TvUpdateVersion("目标版本", manifest.versionName, Modifier.weight(1f))
                         TvUpdateVersion("安装包", tvSize(manifest.size), Modifier.weight(1f))
+                        Box(Modifier.clip(RoundedCornerShape(8.dp))
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = .16f))
+                            .padding(horizontal = 10.dp, vertical = 5.dp)) {
+                            Text(manifest.channel.title, style = tvTextStyle(13, 18, FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.primary)
+                        }
                     }
                     if (manifest.notes.isNotBlank()) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -234,16 +245,41 @@ private fun TvUpdateVersion(label: String, version: String, modifier: Modifier) 
 
 @Composable
 private fun TvUpdateNotesInline(notes: String) {
+    val blocks = remember(notes) { parseTvMarkdown(notes) }
+    val primary = MaterialTheme.colorScheme.onSurface
+    val secondary = LocalTvSurfaces.current.secondaryText
+    val accent = MaterialTheme.colorScheme.primary
+    val codeBg = LocalTvSurfaces.current.raised
+    val divider = LocalTvSurfaces.current.outline.copy(alpha = .45f)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        notes.lineSequence().filter(String::isNotBlank).forEach { line ->
-            val heading = line.trimStart().startsWith("#")
-            val bullet = line.trimStart().startsWith("-") || line.trimStart().startsWith("*")
-            Text(
-                if (bullet) "• ${line.trimStart().drop(1).trim()}" else line,
-                style = if (heading) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
-                fontWeight = if (heading) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (heading) MaterialTheme.colorScheme.onSurface else LocalTvSurfaces.current.secondaryText,
-            )
+        blocks.forEachIndexed { index, block ->
+            when (block) {
+                is TvMarkdownBlock.Heading -> {
+                    if (index > 0) Spacer(Modifier.height(if (block.level <= 2) 6.dp else 2.dp))
+                    Text(
+                        tvMarkdownInline(block.text, codeBg, accent),
+                        style = if (block.level <= 2) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
+                        fontWeight = if (block.level <= 2) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (block.level <= 2) primary else accent,
+                    )
+                }
+                is TvMarkdownBlock.Bullet -> Row(
+                    Modifier.fillMaxWidth().padding(start = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Text(block.marker, Modifier.width(if (block.marker == "•") 10.dp else 22.dp),
+                        style = MaterialTheme.typography.bodyMedium, color = accent, fontWeight = FontWeight.Medium)
+                    Text(tvMarkdownInline(block.text, codeBg, accent), Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyMedium, color = secondary)
+                }
+                is TvMarkdownBlock.Paragraph -> Text(
+                    tvMarkdownInline(block.text, codeBg, accent),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = secondary,
+                )
+                TvMarkdownBlock.Divider -> Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(1.dp).background(divider))
+            }
         }
     }
 }
