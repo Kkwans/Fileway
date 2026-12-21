@@ -950,6 +950,31 @@ internal fun tvInfoValue(value: String?): String = when (value?.trim()?.lowercas
     else -> value.orEmpty().trim()
 }
 
+internal fun tvActiveStreamInfo(state: TvMediaState, player: PlayerState): String {
+    val route = if (state.compatible) "SDR 兼容流" else "原始流"
+    val codec = tvCodecLabel(player.sourceVideoCodec)
+    val range = if (state.compatible) "SDR" else player.sourceDynamicRange
+    val resolution = if (player.width > 0 && player.height > 0) {
+        tvSourceQuality(player.width, player.height, null, range)
+    } else {
+        tvKnownSpec(range)?.let { raw ->
+            when (raw.lowercase(Locale.ROOT)) {
+                "pq" -> "HDR（PQ）"
+                "hlg" -> "HDR（HLG）"
+                "sdr" -> "SDR"
+                "dolby-vision" -> "杜比视界"
+                else -> raw
+            }
+        }
+    }
+    val summary = listOfNotNull(
+        route,
+        resolution,
+        codec?.takeUnless { resolution?.contains(it, ignoreCase = true) == true },
+    ).joinToString(" · ")
+    return if (player.firstFrameRendered) summary else "$summary（等待首帧）"
+}
+
 /** During SDR conversion the player describes the converted stream, not the original file. */
 internal fun tvSourceVideoInfo(state: TvMediaState, player: PlayerState): String {
     val codec = tvCodecLabel(state.info?.optString("videoCodec"))
@@ -1021,7 +1046,10 @@ internal fun tvAudioInfo(state: TvMediaState, player: PlayerState): String? {
                     .distinct().joinToString(" · "))
                 if (video) {
                     TvPlayerInfoField("原片视频", tvSourceVideoInfo(state, player))
-                    if (state.fileSource) TvPlayerInfoField("请求模式", state.mode.title)
+                    if (state.fileSource) {
+                        TvPlayerInfoField("请求模式", state.mode.title)
+                        TvPlayerInfoField("实际播放流", tvActiveStreamInfo(state, player))
+                    }
                 }
                 tvAudioInfo(state, player)?.let { TvPlayerInfoField("当前音轨", it) }
                 val duration = state.sourceDurationMs.takeIf { it > 0 }

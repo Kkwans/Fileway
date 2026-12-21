@@ -398,9 +398,10 @@ fun TvMediaDetail(
                             castRow.bringIntoView()
                         }
                     }
-                    LazyRow(state = casts, modifier = Modifier.bringIntoViewRequester(castRow)
+                    LazyRow(state = casts, modifier = Modifier.padding(horizontal = safe.horizontal)
+                        .bringIntoViewRequester(castRow)
                         .padding(bottom = safe.vertical).onFocusChanged { if (!it.hasFocus) focusedPerson = null }.focusGroup(),
-                        contentPadding = MediaLayout.rowPadding,
+                        contentPadding = PaddingValues(vertical = MediaLayout.focusGutter),
                         horizontalArrangement = Arrangement.spacedBy(MediaLayout.itemGap)) {
                         items(state.people, key = { it.id }, contentType = { "person" }) { person ->
                             DetailPortrait(person, imageLoader, onPerson, width) { focusedPerson = person.id }

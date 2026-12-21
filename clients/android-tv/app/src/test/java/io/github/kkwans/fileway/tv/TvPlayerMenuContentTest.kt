@@ -122,4 +122,21 @@ class TvPlayerMenuContentTest {
         assertEquals("不支持", tvInfoValue("Unsupported"))
         assertEquals("暂无信息", tvInfoValue("null"))
     }
+
+    @Test fun activeStreamInfoDistinguishesRouteAndFirstFrame() {
+        val original = TvMediaState(file = file, compatible = false)
+        val hdrPlayer = PlayerState(width = 3840, height = 2160, sourceVideoCodec = "video/hevc",
+            sourceDynamicRange = "pq", firstFrameRendered = false)
+        assertEquals("原始流 · 4K HDR · HEVC（等待首帧）", tvActiveStreamInfo(original, hdrPlayer))
+        assertEquals("原始流 · 4K HDR · HEVC", tvActiveStreamInfo(original, hdrPlayer.copy(firstFrameRendered = true)))
+
+        val sdr = original.copy(compatible = true)
+        val sdrPlayer = PlayerState(width = 1920, height = 1080, sourceVideoCodec = "video/avc",
+            sourceDynamicRange = "sdr", firstFrameRendered = true)
+        assertEquals("SDR 兼容流 · 1080P · H.264", tvActiveStreamInfo(sdr, sdrPlayer))
+        assertEquals("SDR 兼容流 · 1080P · H.264（等待首帧）", tvActiveStreamInfo(sdr, sdrPlayer.copy(firstFrameRendered = false)))
+
+        val unknown = PlayerState(width = 0, height = 0, sourceVideoCodec = "", sourceDynamicRange = "", firstFrameRendered = false)
+        assertEquals("原始流（等待首帧）", tvActiveStreamInfo(original, unknown))
+    }
 }
