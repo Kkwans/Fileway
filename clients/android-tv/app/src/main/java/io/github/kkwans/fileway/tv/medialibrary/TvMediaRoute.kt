@@ -36,10 +36,12 @@ import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.Options
 import coil3.request.SuccessResult
+import coil3.request.allowRgb565
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.kkwans.fileway.tv.LocalTvInteractive
 import io.github.kkwans.fileway.tv.TvRemoteDialogKeys
+import io.github.kkwans.fileway.tv.tvCatalogRequestCacheLimit
 import io.github.kkwans.fileway.tv.tvTextStyle
 import io.github.kkwans.nasfilebrowser.app.SessionContext
 import io.github.kkwans.nasfilebrowser.data.*
@@ -1133,8 +1135,11 @@ internal class TvCatalogArtworkRequests(
     // A new request owner is allocated on account, device-session or
     // visibility changes. No cache key can escape its authorization scope.
     private val memoryScope = java.util.UUID.randomUUID().toString()
-    private val requests = object : LinkedHashMap<String, TvMediaArtwork>(96, .75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, TvMediaArtwork>?): Boolean = size > 96
+    private val cacheLimit = tvCatalogRequestCacheLimit(
+        context.getSystemService(android.app.ActivityManager::class.java)?.isLowRamDevice == true,
+    )
+    private val requests = object : LinkedHashMap<String, TvMediaArtwork>(cacheLimit, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, TvMediaArtwork>?): Boolean = size > cacheLimit
     }
     fun forEndpoint(endpoint: String): TvMediaArtwork {
         val key = "endpoint/$endpoint"
@@ -1162,6 +1167,7 @@ private object TvCatalogPortraitFetcher : Fetcher.Factory<TvCatalogPortraitData>
             try {
                 lease = data.session.api.assetLease(data.endpoint)
                 val request = ImageRequest.Builder(options.context).data(lease.url).size(options.size)
+                    .precision(options.precision).allowRgb565(options.allowRgb565)
                     .memoryCachePolicy(CachePolicy.DISABLED).diskCachePolicy(CachePolicy.DISABLED).build()
                 val result = imageLoader.execute(request)
                 return if (result is SuccessResult) ImageFetchResult(result.image, result.isSampled, result.dataSource)
@@ -1180,6 +1186,7 @@ private object TvCatalogArtworkFetcher : Fetcher.Factory<TvCatalogArtworkData> {
             try {
                 lease = data.session.api.assetLease(data.repository.artworkEndpoint(data.artwork))
                 val request = ImageRequest.Builder(options.context).data(lease.url).size(options.size)
+                    .precision(options.precision).allowRgb565(options.allowRgb565)
                     // Only the inner request can reuse decoded pixels. Both the
                     // permission check above and the post-fetch check below
                     // still run, and the lease URL never becomes a cache key.

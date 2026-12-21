@@ -1,11 +1,13 @@
 package io.github.kkwans.fileway.tv
 
+import android.app.ActivityManager
 import android.app.Application
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import coil3.ImageLoader
 import coil3.memory.MemoryCache
+import coil3.request.allowRgb565
 import io.github.kkwans.nasfilebrowser.app.*
 import io.github.kkwans.nasfilebrowser.core.TransportException
 import io.github.kkwans.nasfilebrowser.data.*
@@ -164,7 +166,17 @@ class TvModel(application: Application) : AndroidViewModel(application) {
     val recentAccess = RecentAccessController(viewModelScope) { context === it }
     internal val updates = TvUpdateRuntime.get(application)
     val media = TvMediaController(application, viewModelScope, history) { context }
-    val imageLoader = ImageLoader.Builder(application).memoryCache { MemoryCache.Builder().maxSizeBytes(16L * 1024 * 1024).build() }.build()
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val imageLoader = run {
+        val lowRam = application.getSystemService(ActivityManager::class.java)?.isLowRamDevice == true
+        val maxHeap = Runtime.getRuntime().maxMemory()
+        val cores = Runtime.getRuntime().availableProcessors()
+        ImageLoader.Builder(application)
+            .memoryCache { MemoryCache.Builder().maxSizeBytes(tvImageMemoryCacheBytes(lowRam, maxHeap)).build() }
+            .decoderCoroutineContext(Dispatchers.IO.limitedParallelism(tvImageDecodeParallelism(lowRam, cores)))
+            .allowRgb565(true)
+            .build()
+    }
     val remoteGateway = TvRemoteGateway(this, application)
     val remote = TvRemoteHost(application, viewModelScope, remoteGateway::execute, remoteGateway::snapshot)
     val sessionEpoch:Long get()=(context?.generation ?: generation).toLong()

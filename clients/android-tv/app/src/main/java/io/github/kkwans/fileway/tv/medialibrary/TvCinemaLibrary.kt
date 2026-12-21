@@ -222,8 +222,9 @@ private fun LibrarySelectionEffects(
         if (cursor.reconcile(pending, id)) onTarget(index, pending)
     }
     val currentId by rememberUpdatedState { works.getOrNull(currentIndex())?.id }
-    LaunchedEffect(cursor, id) {
-        if (id != null && cursor.previewId != null && cursor.previewId != id) delay(75)
+    val backdropDwell = tvLibraryBackdropDwellMs(LocalTvMotion.current.lite)
+    LaunchedEffect(cursor, id, backdropDwell) {
+        if (id != null && cursor.previewId != null && cursor.previewId != id) delay(backdropDwell)
         if (currentId() == id) cursor.previewId = id
     }
 }

@@ -38,6 +38,7 @@ import androidx.tv.material3.Text
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import coil3.compose.asPainter
+import coil3.request.allowRgb565
 import coil3.request.crossfade
 import io.github.kkwans.fileway.design.R as Art
 import io.github.kkwans.fileway.tv.*
@@ -81,7 +82,7 @@ internal fun CinemaTitleArtwork(
         val width = with(density) { maxWidth.roundToPx() }.coerceIn(1, 1280)
         val height = with(density) { maxHeight.roundToPx() }.coerceIn(1, 320)
         val request = remember(artwork, width, height) {
-            artwork?.request?.newBuilder()?.size(width, height)?.crossfade(false)?.build()
+            artwork?.request?.newBuilder()?.size(width, height)?.allowRgb565(false)?.crossfade(false)?.build()
         }
         var ready by remember(request, loader) { mutableStateOf(false) }
         if (!ready) fallback()
@@ -133,8 +134,12 @@ internal fun CinemaBackdrop(
     val motion = LocalTvMotion.current
     val context = LocalContext.current
     val density = LocalDensity.current
-    val width = with(density) { layout.width.roundToPx() }.coerceIn(1, if (motion.lite) 1280 else 1920)
-    val height = with(density) { layout.height.roundToPx() }.coerceIn(1, if (motion.lite) 720 else 1080)
+    val (width, height) = tvBackdropTargetSize(
+        with(density) { layout.width.roundToPx() },
+        with(density) { layout.height.roundToPx() },
+        library = library,
+        lite = motion.lite,
+    )
     val duration = if (motion.fade) motion.duration(if (library) 190 else 220) else 0
     val shade = if (library) libraryShade else homeShade
     val artwork = card.backdrop
