@@ -71,7 +71,7 @@ class PlayerPictureModeTest {
         assertEquals(PictureModeStatus.UNCONFIRMED, active(ready.copy(videoOutput = pq)).status)
         val inferred = active(ready.copy(videoOutput = sdr.copy(glToneMapped = true)))
         assertEquals(PictureModeStatus.INFERRED, inferred.status)
-        assertFalse(inferred.sdrSelected)
+        assertTrue(inferred.sdrSelected)
         assertTrue(inferred.canRestore)
     }
 

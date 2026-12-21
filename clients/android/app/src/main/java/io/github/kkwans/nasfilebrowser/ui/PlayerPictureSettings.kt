@@ -207,8 +207,10 @@ internal fun PlayerHdrAdvancedSettings(
     settings: HdrDisplaySettings,
     display: HdrDisplayInfo,
     busy: Boolean,
-    onPolicyChange: (HdrDisplayPolicy) -> Unit,
-    onHeadroomChange: (Float) -> Unit,
+    canDarkBoost: Boolean,
+    darkBoostBlockedReason: String?,
+    onEnableDarkBoost: () -> Unit,
+    onPolicyAndHeadroomChange: (HdrDisplayPolicy, Float) -> Unit,
     onBrightnessLockChange: (Boolean) -> Unit,
 ) {
     val supportsHeadroom = Build.VERSION.SDK_INT >= 35
@@ -242,11 +244,19 @@ internal fun PlayerHdrAdvancedSettings(
 
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("暗场提亮", style = MaterialTheme.typography.bodyMedium, color = PlayerGlassInk.textSecondary)
-                    Text("增强预设仅支持 SDR 片源。转换动态范围不会开启增强。",
-                        style = FilewayTheme.text.metadata, color = PlayerGlassInk.textSecondary)
+                    Text("暗场提亮", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = if (canDarkBoost && !busy) PlayerGlassInk.textPrimary else PlayerGlassInk.textSecondary)
+                    Text(
+                        if (canDarkBoost) "一键切换至 SDR 兼容管线并提亮暗部细节"
+                        else darkBoostBlockedReason ?: "当前片源暂不支持暗场提亮",
+                        style = FilewayTheme.text.metadata, color = PlayerGlassInk.textSecondary,
+                    )
                 }
-                Switch(checked = false, enabled = false, onCheckedChange = null)
+                Switch(
+                    checked = false,
+                    enabled = canDarkBoost && !busy,
+                    onCheckedChange = { if (it) onEnableDarkBoost() },
+                )
             }
 
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -263,8 +273,8 @@ internal fun PlayerHdrAdvancedSettings(
                 PictureAdjustmentSliderRow(
                     title = "HDR 高光倍率请求",
                     subtitle = display.ratio?.let {
-                        "系统报告 HDR / SDR 比值 ${String.format(Locale.US, "%.2f×", it)}，实际效果由系统决定"
-                    } ?: "实际效果取决于片源、屏幕和系统策略",
+                        "仅作用于视频画面，系统报告 HDR / SDR 比值 ${String.format(Locale.US, "%.2f×", it)}"
+                    } ?: "仅作用于视频画面，实际效果取决于屏幕和系统策略",
                     badge = if (!customHeadroom) "自动" else String.format(Locale.US, "%.1f×", headroomDraft),
                     highlighted = customHeadroom,
                     value = headroomDraft,
@@ -272,11 +282,20 @@ internal fun PlayerHdrAdvancedSettings(
                     maximum = 6.0f,
                     enabled = !busy,
                     onChange = { next ->
-                        headroomDraft = next
-                        if (!customHeadroom) onPolicyChange(HdrDisplayPolicy.STABLE_HDR)
-                        onHeadroomChange(next)
+                        headroomDraft = next.coerceIn(1.2f, 6.0f)
+                        onPolicyAndHeadroomChange(HdrDisplayPolicy.STABLE_HDR, headroomDraft)
                     },
                 )
+                if (customHeadroom) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(
+                            onClick = { onPolicyAndHeadroomChange(HdrDisplayPolicy.SYSTEM, headroomDraft) },
+                            enabled = !busy,
+                        ) {
+                            Text("恢复系统自动", color = PlayerGlassInk.accent)
+                        }
+                    }
+                }
             }
         }
     }

@@ -446,8 +446,26 @@ private tailrec fun Context.activity(): Activity? = when (this) {
     var brightness by remember(window) { mutableFloatStateOf(window?.attributes?.screenBrightness ?: -1f) }
     var hdrBrightnessLocked by remember(window) { mutableStateOf(false) }
     var beforeHdrBrightness by remember(window) { mutableFloatStateOf(-1f) }
-    fun actualBrightness(): Float = brightness.takeIf { it >= 0f }
-        ?: (Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128) / 255f).coerceIn(.02f, 1f)
+    fun actualBrightness(): Float {
+        brightness.takeIf { it >= 0f }?.let { return it }
+        val floatVal = runCatching {
+            Settings.System.getFloat(context.contentResolver, "screen_brightness_float", Float.NaN)
+        }.getOrDefault(Float.NaN)
+        if (floatVal.isFinite() && floatVal in 0f..1f) return floatVal.coerceIn(.02f, 1f)
+        val raw = Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
+        val maxInt = runCatching {
+            val resId = context.resources.getIdentifier("config_screenBrightnessSettingMaximum", "integer", "android")
+            if (resId != 0) context.resources.getInteger(resId) else 255
+        }.getOrDefault(255).let { configured ->
+            when {
+                raw > 4095 -> maxOf(configured, 16383)
+                raw > 255 -> maxOf(configured, 4095)
+                configured > 0 -> configured
+                else -> 255
+            }
+        }
+        return (raw.toFloat() / maxInt.toFloat()).coerceIn(.02f, 1f)
+    }
     fun changeBrightness(value: Float, hdrLock: Boolean = false) {
         if (!hdrLock) hdrBrightnessLocked = false
         window?.let { owner ->
@@ -466,24 +484,29 @@ private tailrec fun Context.activity(): Activity? = when (this) {
             changeBrightness(beforeHdrBrightness)
         }
     }
-    // Apply Android 15+ (API 35) desired HDR headroom when user selects STABLE_HDR custom peak brightness.
-    DisposableEffect(window, hdrFrame, hdrSettings.policy, hdrSettings.headroom) {
-        if (android.os.Build.VERSION.SDK_INT >= 35 && window != null) {
-            runCatching {
-                val targetHeadroom = if (hdrFrame && hdrSettings.policy == io.github.kkwans.nasfilebrowser.data.HdrDisplayPolicy.STABLE_HDR) {
-                    hdrSettings.headroom.coerceIn(1.1f, 8f)
-                } else {
-                    0f
-                }
-                val attrs = window.attributes
-                if (attrs.desiredHdrHeadroom != targetHeadroom) {
-                    attrs.desiredHdrHeadroom = targetHeadroom
-                    window.attributes = attrs
+    // Apply Android 15+ (API 35) desired HDR headroom directly to the video SurfaceView
+    // so SDR chrome and panels never flicker or shift brightness during HDR playback.
+    // Capture/restore original window headroom exactly once per window lifecycle.
+    DisposableEffect(window, model.player) {
+        val originalWindowHeadroom = if (android.os.Build.VERSION.SDK_INT >= 35 && window != null) {
+            runCatching { window.attributes.desiredHdrHeadroom }.getOrDefault(0f)
+        } else 0f
+        onDispose {
+            model.player.videoHeadroom(0f)
+            if (android.os.Build.VERSION.SDK_INT >= 35 && window != null) {
+                runCatching {
+                    val attrs = window.attributes
+                    if (attrs.desiredHdrHeadroom != originalWindowHeadroom) {
+                        attrs.desiredHdrHeadroom = originalWindowHeadroom
+                        window.attributes = attrs
+                    }
                 }
             }
         }
-        onDispose {
-            if (android.os.Build.VERSION.SDK_INT >= 35 && window != null) {
+    }
+    LaunchedEffect(window, model.player, hdrFrame, hdrSettings.policy, hdrSettings.headroom) {
+        if (android.os.Build.VERSION.SDK_INT >= 35) {
+            if (window != null) {
                 runCatching {
                     val attrs = window.attributes
                     if (attrs.desiredHdrHeadroom != 0f) {
@@ -492,10 +515,14 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                     }
                 }
             }
+            val targetHeadroom = if (hdrFrame && hdrSettings.policy == io.github.kkwans.nasfilebrowser.data.HdrDisplayPolicy.STABLE_HDR) {
+                hdrSettings.headroom.coerceIn(1.2f, 6.0f)
+            } else {
+                0f
+            }
+            model.player.videoHeadroom(targetHeadroom)
         }
     }
-    SideEffect { model.player.videoHeadroom(0f) }
-    DisposableEffect(model.player) { onDispose { model.player.videoHeadroom(0f) } }
     fun changeVolume(value: Float) {
         audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, value.roundToInt().coerceIn(0, maximumVolume), 0)
         mediaVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
@@ -2119,20 +2146,15 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                     settings = hdrSettings,
                                     display = hdrDisplay,
                                     busy = savingHdrBrightnessLock,
-                                    onPolicyChange = { policy ->
-                                        savingHdrBrightnessLock = true
+                                    canDarkBoost = pictureMode.canRequest,
+                                    darkBoostBlockedReason = pictureMode.blocked ?: pictureMode.sdrUnavailable,
+                                    onEnableDarkBoost = { model.enableHdrDarkBoost(state.mediaGeneration) },
+                                    onPolicyAndHeadroomChange = { policy, headroom ->
                                         uiScope.launch {
-                                            try { model.playbackPreferences.saveHdrDisplayPolicy(policy) }
-                                            catch (cancelled: CancellationException) { throw cancelled }
+                                            try {
+                                                model.playbackPreferences.saveHdrPolicyAndHeadroom(policy, headroom.coerceIn(1.2f, 6.0f))
+                                            } catch (cancelled: CancellationException) { throw cancelled }
                                             catch (_: Exception) { notices.show("HDR 策略未能保存，请重试") }
-                                            finally { savingHdrBrightnessLock = false }
-                                        }
-                                    },
-                                    onHeadroomChange = { headroom ->
-                                        uiScope.launch {
-                                            try { model.playbackPreferences.saveHdrHeadroom(headroom.coerceIn(1.1f, 8f)) }
-                                            catch (cancelled: CancellationException) { throw cancelled }
-                                            catch (_: Exception) { Unit }
                                         }
                                     },
                                     onBrightnessLockChange = { value ->
@@ -2609,47 +2631,9 @@ internal fun formatTransferSpeed(bps: Long): String = when {
     }
     val availableHeight = (viewportHeight - top).coerceAtLeast(1)
     val panelHeight = if (landscape || back != null) availableHeight else (availableHeight * .85f).roundToInt()
-    // A floating native window is required for region-bounded background blur.
-    // The material helper then explicitly applies edge-to-edge and panel gravity.
-    Dialog(onDismissRequest = dismiss, properties = DialogProperties(dismissOnBackPress = false, usePlatformDefaultWidth = false, decorFitsSystemWindows = true)) {
-        val keyboard = LocalSoftwareKeyboardController.current
-        val imeVisible = WindowInsets.isImeVisible
-        val dialogView = LocalView.current
-        var imeDismissRequested by remember { mutableStateOf(false) }
-        LaunchedEffect(imeVisible) {
-            // Compose visibility can briefly bounce false -> true while IME
-            // hides. Only a genuinely visible native IME starts a new cycle.
-            if (imeVisible && androidx.core.view.ViewCompat.getRootWindowInsets(dialogView)
-                    ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true) {
-                imeDismissRequested = false
-            }
-        }
-        // This dialog owns its Back dispatcher and IME insets. Keep an edit's
-        // first Back local to the keyboard, then return through the panel.
-        val backMotion = remember { FilewayBackMotion() }
-        BackHandler(motion = backMotion, animate = !imeVisible) {
-            val rootIme = androidx.core.view.ViewCompat.getRootWindowInsets(dialogView)
-                ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime())
-            // Native insets hide before Compose's IME animation finishes. The
-            // first Back still belongs to that IME; later Back must not be eaten
-            // by its old visible snapshot. Keep this acknowledgement across pages.
-            val hideIme = when (rootIme) {
-                true -> true
-                false -> imeVisible && !imeDismissRequested
-                null -> imeVisible && !imeDismissRequested
-            }
-            if (hideIme) { imeDismissRequested = true; keyboard?.hide() }
-            else (back ?: dismiss)()
-        }
+    val useInlineHdrPanel = LocalPlayerHdrFeedback.current
+    val panelContent: @Composable (panelBlurred: Boolean, imeVisible: Boolean, backMotion: FilewayBackMotion) -> Unit = { panelBlurred, imeVisible, backMotion ->
         val panelCorner = 20.dp
-        val panelWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
-        val panelBlurred = rememberPlayerPanelBlur(panelWindow, landscape, panelWidth, panelRight, top, floating, cornerRadius = panelCorner)
-        PlayerWindowBars(panelWindow, immersive, !lightPanel)
-        SideEffect {
-            @Suppress("DEPRECATION")
-            panelWindow?.navigationBarColor = android.graphics.Color.TRANSPARENT
-            if (android.os.Build.VERSION.SDK_INT >= 29) panelWindow?.isNavigationBarContrastEnforced = false
-        }
         Box(Modifier.requiredWidth(with(density) { panelWidth.toDp() })
             .filewayBackMotion(backMotion, panel = true, bottom = !landscape && !floating)
             .heightIn(max = with(density) { panelHeight.toDp() })
@@ -2713,13 +2697,97 @@ internal fun formatTransferSpeed(bps: Long): String = when {
             }
             }
             }
-            // The active dialog owns feedback while open; keep the same state
+            // The active panel owns feedback while open; keep the same state
             // so failed track requests remain visible and accessible above it.
             PlayerSnackbarHost(feedback, Modifier.align(if (landscape) Alignment.BottomEnd else Alignment.BottomCenter)
                 .fillMaxWidth()
                 .padding(bottom = with(density) { (if (imeVisible) 0 else bottom).toDp() })
                 .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = feedbackBottomInset + 16.dp))
         }
+    }
+    if (useInlineHdrPanel) {
+        // Under HDR playback, avoid creating a separate Dialog Window or cross-window blur
+        // compositor layer, which triggers SurfaceFlinger HDR/brightness renegotiation flicker.
+        val keyboard = LocalSoftwareKeyboardController.current
+        val imeVisible = WindowInsets.isImeVisible
+        val hostView = LocalView.current
+        var imeDismissRequested by remember { mutableStateOf(false) }
+        LaunchedEffect(imeVisible) {
+            if (imeVisible && androidx.core.view.ViewCompat.getRootWindowInsets(hostView)
+                    ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true) {
+                imeDismissRequested = false
+            }
+        }
+        val backMotion = remember { FilewayBackMotion() }
+        BackHandler(motion = backMotion, animate = !imeVisible) {
+            val rootIme = androidx.core.view.ViewCompat.getRootWindowInsets(hostView)
+                ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime())
+            val hideIme = when (rootIme) {
+                true -> true
+                false -> imeVisible && !imeDismissRequested
+                null -> imeVisible && !imeDismissRequested
+            }
+            if (hideIme) { imeDismissRequested = true; keyboard?.hide() }
+            else (back ?: dismiss)()
+        }
+        Box(
+            Modifier.fillMaxSize()
+                .pointerInput(dismiss) { detectTapGestures(onTap = { dismiss() }) }
+                .imePadding()
+                .padding(
+                    top = with(density) { (if (!floating && landscape) top else 0).toDp() },
+                    end = with(density) { (if (!floating && landscape) panelRight else 0).toDp() },
+                ),
+            contentAlignment = if (floating) Alignment.Center
+                else if (landscape) Alignment.TopEnd
+                else Alignment.BottomCenter,
+        ) {
+            panelContent(false, imeVisible, backMotion)
+        }
+        return
+    }
+    // A floating native window is required for region-bounded background blur.
+    // The material helper then explicitly applies edge-to-edge and panel gravity.
+    Dialog(onDismissRequest = dismiss, properties = DialogProperties(dismissOnBackPress = false, usePlatformDefaultWidth = false, decorFitsSystemWindows = true)) {
+        val keyboard = LocalSoftwareKeyboardController.current
+        val imeVisible = WindowInsets.isImeVisible
+        val dialogView = LocalView.current
+        var imeDismissRequested by remember { mutableStateOf(false) }
+        LaunchedEffect(imeVisible) {
+            // Compose visibility can briefly bounce false -> true while IME
+            // hides. Only a genuinely visible native IME starts a new cycle.
+            if (imeVisible && androidx.core.view.ViewCompat.getRootWindowInsets(dialogView)
+                    ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true) {
+                imeDismissRequested = false
+            }
+        }
+        // This dialog owns its Back dispatcher and IME insets. Keep an edit's
+        // first Back local to the keyboard, then return through the panel.
+        val backMotion = remember { FilewayBackMotion() }
+        BackHandler(motion = backMotion, animate = !imeVisible) {
+            val rootIme = androidx.core.view.ViewCompat.getRootWindowInsets(dialogView)
+                ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime())
+            // Native insets hide before Compose's IME animation finishes. The
+            // first Back still belongs to that IME; later Back must not be eaten
+            // by its old visible snapshot. Keep this acknowledgement across pages.
+            val hideIme = when (rootIme) {
+                true -> true
+                false -> imeVisible && !imeDismissRequested
+                null -> imeVisible && !imeDismissRequested
+            }
+            if (hideIme) { imeDismissRequested = true; keyboard?.hide() }
+            else (back ?: dismiss)()
+        }
+        val panelCorner = 20.dp
+        val panelWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        val panelBlurred = rememberPlayerPanelBlur(panelWindow, landscape, panelWidth, panelRight, top, floating, cornerRadius = panelCorner)
+        PlayerWindowBars(panelWindow, immersive, !lightPanel)
+        SideEffect {
+            @Suppress("DEPRECATION")
+            panelWindow?.navigationBarColor = android.graphics.Color.TRANSPARENT
+            if (android.os.Build.VERSION.SDK_INT >= 29) panelWindow?.isNavigationBarContrastEnforced = false
+        }
+        panelContent(panelBlurred, imeVisible, backMotion)
     }
 }
 @Composable private fun Choice(title: String, detail: String, selected: Boolean, enabled: Boolean = true, choose: () -> Unit) {

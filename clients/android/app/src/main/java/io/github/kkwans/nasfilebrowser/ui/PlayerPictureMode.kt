@@ -31,7 +31,7 @@ internal data class PlayerPictureMode(
     val warning: Boolean,
 ) {
     val autoSelected get() = status == PictureModeStatus.AUTO || status == PictureModeStatus.RESTORED
-    val sdrSelected get() = status == PictureModeStatus.CONFIRMED
+    val sdrSelected get() = status == PictureModeStatus.CONFIRMED || status == PictureModeStatus.INFERRED
     val canRestore get() = requested && blocked == null
     val canRequest get() = !requested && blocked == null && sdrUnavailable == null
 }

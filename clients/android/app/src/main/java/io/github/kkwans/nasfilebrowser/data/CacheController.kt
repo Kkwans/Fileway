@@ -155,12 +155,24 @@ class CacheController(private val context: Context, private val scope: Coroutine
                         stored
                     }
                 }
-                withContext(Dispatchers.IO) { TemporaryImages.cleanupAbandoned(context); resize(settings); scheduleCacheCleanup(context, settings.cleanupHours) }
+                withContext(Dispatchers.IO) {
+                    runCatching { TemporaryImages.cleanupAbandoned(context) }.onFailure { err ->
+                        if (io.github.kkwans.nasfilebrowser.BuildConfig.DEBUG)
+                            android.util.Log.w("FilewayCache", "cleanupAbandoned failed: ${err.javaClass.name}")
+                    }
+                    resize(settings)
+                    runCatching { scheduleCacheCleanup(context, settings.cleanupHours) }.onFailure { err ->
+                        if (io.github.kkwans.nasfilebrowser.BuildConfig.DEBUG)
+                            android.util.Log.w("FilewayCache", "scheduleCacheCleanup failed: ${err.javaClass.name}")
+                    }
+                }
                 mutable.update { it.copy(settings = settings, loading = false, error = null, revision = it.revision + 1) }
                 ready.complete(Unit)
                 refresh()
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
+                if (io.github.kkwans.nasfilebrowser.BuildConfig.DEBUG)
+                    android.util.Log.e("FilewayCache", "initialize failed: ${e.javaClass.name}: ${e.message}")
                 mutable.update { it.copy(loading = false, error = "缓存初始化失败，请重试") }
                 ready.completeExceptionally(e)
             }

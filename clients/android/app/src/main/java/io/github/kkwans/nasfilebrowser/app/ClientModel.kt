@@ -1112,13 +1112,24 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             var acquired: CatalogPlaybackLease? = null
             try {
                 mediaClosing?.join()
-                cache.awaitReady()
+                val cacheReady = try {
+                    cache.awaitReady()
+                    true
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (err: Exception) {
+                    if (BuildConfig.DEBUG) android.util.Log.w("FilewayCatalogOpen",
+                        "req=$request stage=cache_not_ready type=${err.javaClass.name}, falling back to direct")
+                    false
+                }
                 currentCoroutineContext().ensureActive()
                 if (!sessionCurrent(bound) || mediaRequest != request) return@launch
+                if (BuildConfig.DEBUG) android.util.Log.i("FilewayCatalogOpen", "req=$request stage=resolvePlayback_start weak=${selected.weakIdentity}")
                 val resolved = when (val result = repository.resolvePlayback(selected, trackProgress = true,
                     fromStart = fromStart, checkpoint = checkpoint)) {
                     is MediaReadResult.Success -> result.value
                     is MediaReadResult.Failure -> {
+                        if (BuildConfig.DEBUG) android.util.Log.w("FilewayCatalogOpen",
+                            "req=$request stage=resolvePlayback_fail kind=${result.error.kind} status=${result.error.status} unknown=${result.error.mutationMayHaveCommitted}")
                         if (sessionCurrent(bound) && mediaRequest == request) {
                             mutable.value = mutable.value.copy(busy = false, stage = "",
                                 error = when {
@@ -1130,25 +1141,32 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                         return@launch
                     }
                 }
+                if (BuildConfig.DEBUG) android.util.Log.i("FilewayCatalogOpen",
+                    "req=$request stage=openPlaybackLease_start size=${resolved.size} weak=${resolved.weakIdentity}")
                 val connection = repository.openPlaybackLease(resolved)
                 acquired = connection
                 currentCoroutineContext().ensureActive()
                 if (!sessionCurrent(bound) || mediaRequest != request) return@launch
                 val verified = selected.takeIf { it.matchesAdmission(resolved) }
+                if (BuildConfig.DEBUG) android.util.Log.i("FilewayCatalogOpen",
+                    "req=$request stage=cache_prepare_start verified=${verified != null} size=${resolved.size}")
                 val cacheIdentity = resolved.pictureVersion().cacheIdentity(selected.mappingRevision, verified != null)
-                val sourceFactory = videoStreamCache.prepare(
+                val sourceFactory = if (cacheReady) videoStreamCache.prepare(
                     bound.owner, cacheIdentity,
                     "${selected.ref.libraryId}/${selected.ref.itemId}/${selected.editionId}/${selected.variantId}/${selected.bindingId}",
                     connection.url, resolved.size, null, 0L, 0L,
                     ready = { sessionCurrent(bound) && mediaRequest == request && player.state.value.firstFrameRendered },
-                    playbackPosition = { player.state.value.positionMs })
+                    playbackPosition = { player.state.value.positionMs }) else null
                 if (!sessionCurrent(bound) || mediaRequest != request) return@launch
                 // Cache preparation can suspend. Recheck the account and device before using this admission.
+                if (BuildConfig.DEBUG) android.util.Log.i("FilewayCatalogOpen", "req=$request stage=playbackEndpoint_check")
                 checkNotNull(repository.playbackEndpoint(resolved))
                 // A fresh lease owns its timeline. Never seek it to a position from the old session.
                 val restore = decoderRestore?.takeIf {
                     verified != null && it.catalogVariant === verified && it.matchesCurrentSelection()
                 }?.let { it.copy(player = it.player.copy(positionMs = connection.startPositionMs)) }
+                if (BuildConfig.DEBUG) android.util.Log.i("FilewayCatalogOpen",
+                    "req=$request stage=player_open restore=${restore != null} startMs=${connection.startPositionMs}")
                 val setupFailed = if (restore != null) {
                     openDecoderRestoring(connection.url, restore, sourceFactory)
                 } else {
@@ -1188,15 +1206,24 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                 }
             } catch (error: Exception) {
                 if (error is CancellationException) {
+                    if (BuildConfig.DEBUG) android.util.Log.w("FilewayCatalogOpen",
+                        "req=$request stage=cancelled active=${currentCoroutineContext().isActive} session=${sessionCurrent(bound)} busy=${mutable.value.busy}")
                     // The repository also uses cancellation to reject an obsolete device session.
                     if (currentCoroutineContext().isActive && sessionCurrent(bound) && mediaRequest == request && mutable.value.busy)
                         mutable.value = mutable.value.copy(busy = false, stage = "",
                             error = "片源确认已中断，请返回影视详情重新选择片源")
                     throw error
                 }
+                if (BuildConfig.DEBUG) android.util.Log.e("FilewayCatalogOpen",
+                    "req=$request stage=exception type=${error.javaClass.name} cause=${error.cause?.javaClass?.name}")
                 if (sessionCurrent(bound) && mediaRequest == request) {
-                    mutable.value = mutable.value.copy(busy = false, stage = "",
-                        error = "无法打开片源，请重试或选择其他片源")
+                    val userError = when {
+                        error is ServiceException && error.status in setOf(401, 403) -> "登录状态已失效或无片源权限，请重新登录"
+                        error is ServiceException && error.status == 404 -> "片源不存在或已被移动，请刷新影视库"
+                        error is java.io.IOException -> "网络连接失败，无法打开片源，请检查网络后重试"
+                        else -> "无法打开片源，请重试或选择其他片源"
+                    }
+                    mutable.value = mutable.value.copy(busy = false, stage = "", error = userError)
                 }
             } finally {
                 acquired?.release()
@@ -1754,6 +1781,36 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             "picture=${player.pictureState.value.phase} mapping=${player.sdrToneMappingState.value.phase}")
     }
 
+    fun enableHdrDarkBoost(expectedGeneration: Long) {
+        val id = ++pictureOperation
+        val state = player.state.value
+        val previous = player.pictureState.value
+        if (expectedGeneration != state.mediaGeneration || expectedGeneration != previous.mediaGeneration) {
+            tracePicture(id, PictureEvent.STALE, expectedGeneration, PictureRoute.GL_SDR, PictureReopenReason.USER)
+            return
+        }
+        val phase = player.sdrToneMappingState.value.phase
+        val blocked = pictureSwitchBlocked(state, previous, phase, android.os.Build.VERSION.SDK_INT,
+            mutable.value.busy || pictureReopenJob?.isActive == true,
+            temporaryPreview = temporaryMedia != null) ?: sdrSourceUnavailable(state.sourceDynamicRange)
+        if (blocked != null) {
+            tracePicture(id, PictureEvent.BLOCKED, expectedGeneration, PictureRoute.GL_SDR, PictureReopenReason.USER)
+            if (previous.phase in setOf(VideoPicturePhase.ORIGINAL, VideoPicturePhase.ACTIVE) &&
+                phase != SdrToneMappingPhase.SWITCHING) player.reportPictureRequestError(blocked)
+            return
+        }
+        val source = pictureSource(expectedGeneration) ?: run {
+            tracePicture(id, PictureEvent.NO_SOURCE, expectedGeneration, PictureRoute.GL_SDR, PictureReopenReason.USER)
+            player.reportPictureRequestError("当前来源暂不支持切换，请重新打开视频"); return
+        }
+        val darkBoost = VideoPictureAdjustments(
+            brightness = 0.14f, contrast = 0.08f, saturation = 0.06f, exposure = 0.48f, warmth = 0f,
+        )
+        player.beginPictureTransition(enabled = true)
+        startPictureReopen(source, darkBoost, previous, PictureReopenReason.USER,
+            route = PictureRoute.GL_SDR, operationId = id)
+    }
+
     fun setSdrToneMapping(enabled: Boolean, expectedGeneration: Long) {
         val id = ++pictureOperation
         val route = if (enabled) PictureRoute.DECODER_SDR else PictureRoute.ORIGINAL
@@ -1963,7 +2020,12 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                     val key = file.wirePath.ifEmpty { file.path }
                     val local = history.local(bound.account, key, remote.identity)
                     val resume = PlaybackHistory.resume(local, remote)
-                    cache.awaitReady()
+                    try { cache.awaitReady() }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (err: Exception) {
+                        if (BuildConfig.DEBUG) android.util.Log.w("FilewayCatalogOpen",
+                            "req=$request stage=queued_cache_not_ready type=${err.javaClass.name}")
+                    }
                     currentCoroutineContext().ensureActive()
                     if (generation != expected || mediaRequest != request || context !== bound) return@launch
                     // A cached broker lease independently downloads 2 MiB blocks and

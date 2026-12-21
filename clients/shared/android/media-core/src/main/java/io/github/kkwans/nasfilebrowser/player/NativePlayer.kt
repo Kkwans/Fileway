@@ -215,6 +215,12 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
         if (format.cryptoType != C.CRYPTO_TYPE_NONE || format.drmInitData != null ||
             player.currentMediaItem?.localConfiguration?.drmConfiguration != null)
             return "受保护的视频不支持普通画面调节"
+        val mappedToSdr = requestedSdrMutable.value &&
+            sdrToneMappingMutable.value.phase == SdrToneMappingPhase.ACTIVE &&
+            mutable.value.videoOutput?.colorTransfer == C.COLOR_TRANSFER_SDR
+        if (mappedToSdr) {
+            return if (mutable.value.firstFrameRendered) null else "等待视频首帧"
+        }
         val alternatives = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
             .flatMap { group -> (0 until group.length).map(group::getTrackFormat) }
         if (alternatives.size > 1 && alternatives.any {
@@ -569,9 +575,23 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
                 val reason = if (output.glToneMapped && transfer !in setOf(C.COLOR_TRANSFER_ST2084, C.COLOR_TRANSFER_HLG))
                     "当前输出 SDR，但片源色彩信息不足，HDR 或杜比视界映射效果未确认" else null
                 sdrToneMappingMutable.value = SdrToneMappingState(SdrToneMappingPhase.ACTIVE, reason)
+                if (picture != null && pictureMutable.value.phase == VideoPicturePhase.AWAITING_FIRST_FRAME) {
+                    val restriction = pictureRestriction(player)
+                    if (restriction == null) pictureMutable.value = pictureMutable.value.copy(
+                        phase = VideoPicturePhase.ACTIVE, supported = true, reason = null)
+                    else recoverPicture(player, epoch, restriction)
+                } else if (picture == null && pictureMutable.value.phase == VideoPicturePhase.ORIGINAL) {
+                    val restriction = pictureRestriction(player)
+                    pictureMutable.value = pictureMutable.value.copy(supported = restriction == null, reason = restriction)
+                }
                 return@evaluate
             }
-            if (!allowFallback) return@evaluate
+            if (!allowFallback) {
+                if (output?.colorTransfer != null && sdrToneMappingMutable.value.phase == SdrToneMappingPhase.ACTIVE) {
+                    sdrToneMappingMutable.value = SdrToneMappingState(SdrToneMappingPhase.UNCONFIRMED, "当前视频输出已变为非 SDR")
+                }
+                return@evaluate
+            }
             if (!sdrUseGl && !fallbackAttempted) {
                 fallbackAttempted = true
                 sdrToneMappingMutable.value = SdrToneMappingState(SdrToneMappingPhase.SWITCHING, "正在尝试兼容模式")
@@ -581,6 +601,9 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
             sdrToneMappingMutable.value = SdrToneMappingState(SdrToneMappingPhase.UNCONFIRMED,
                 if (output?.colorTransfer == null) "未收到 SDR 输出信息，无法确认转换是否生效"
                 else "当前视频输出仍非 SDR，转换未生效")
+            if (picture != null && pictureMutable.value.phase == VideoPicturePhase.AWAITING_FIRST_FRAME) {
+                recoverPicture(player, epoch, "未能确认 SDR 输出，正在恢复原画")
+            }
         }
         player.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
         player.setHandleAudioBecomingNoisy(true)
@@ -619,10 +642,11 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
                         handler.postDelayed({ if (current()) evaluateSdrOutput(true) }, 750)
                     }
                     if (picture != null && pictureMutable.value.phase == VideoPicturePhase.AWAITING_FIRST_FRAME) {
+                        val awaitingSdr = requestSdr && sdrToneMappingMutable.value.phase == SdrToneMappingPhase.SWITCHING
                         val restriction = pictureRestriction(player)
                         if (restriction == null) pictureMutable.value = pictureMutable.value.copy(
                             phase = VideoPicturePhase.ACTIVE, supported = true, reason = null)
-                        else recoverPicture(player, epoch, restriction)
+                        else if (!awaitingSdr) recoverPicture(player, epoch, restriction)
                     } else if (picture == null && pictureTransition && pictureMutable.value.phase == VideoPicturePhase.RESTORING) {
                         if (!requestSdr && sdrToneMappingMutable.value.phase == SdrToneMappingPhase.FAILED)
                             sdrToneMappingMutable.value = SdrToneMappingState(SdrToneMappingPhase.FAILED,
@@ -753,7 +777,12 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
                 if (current()) mutable.value = mutable.value.copy(audioDecoder = decoderName)
             }
             override fun onVideoDecoderReleased(eventTime: AnalyticsListener.EventTime, decoderName: String) {
-                if (current() && mutable.value.videoDecoder == decoderName) mutable.value = mutable.value.copy(videoDecoder = "未知", videoDecoderKind = "未知", videoOutput = null)
+                if (current() && mutable.value.videoDecoder == decoderName) {
+                    mutable.value = mutable.value.copy(videoDecoder = "未知", videoDecoderKind = "未知", videoOutput = null)
+                    if (requestedSdrMutable.value && sdrToneMappingMutable.value.phase == SdrToneMappingPhase.ACTIVE) {
+                        sdrToneMappingMutable.value = SdrToneMappingState(SdrToneMappingPhase.UNCONFIRMED, "解码器已释放，等待重新确认输出")
+                    }
+                }
             }
             override fun onAudioDecoderReleased(eventTime: AnalyticsListener.EventTime, decoderName: String) {
                 if (current() && mutable.value.audioDecoder == decoderName) mutable.value = mutable.value.copy(audioDecoder = "未知")
