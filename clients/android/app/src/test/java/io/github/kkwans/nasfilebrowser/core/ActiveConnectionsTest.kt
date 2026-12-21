@@ -14,16 +14,23 @@ class ActiveConnectionsTest {
         assertEquals(ActiveConnections(0, 0, 0, 0), parseActiveConnections(JSONObject("""{"connections":[]}""")))
     }
 
-    @Test fun countsAllModesWithoutTrackingPeerIdentityOrByteCounters() {
+    @Test fun countsAllModesAndTotalsAndMatchesExactPeerIp() {
         val status = JSONObject(
             """{"connections":[
-                {"mode":"direct","rxBytes":100},{"mode":"peer-relay"},{"mode":"direct"},
-                {"mode":"derp"},{"mode":"unknown"},{"mode":"future"},{}
+                {"ip":"100.64.0.10","mode":"direct","rxBytes":100,"txBytes":25},{"mode":"peer-relay","rxBytes":40},
+                {"mode":"direct"},{"ip":"100.64.0.20","mode":"derp","txBytes":15},{"mode":"unknown"},{"mode":"future"},{}
             ]}"""
         )
         val counts = parseActiveConnections(status)
-        assertEquals(ActiveConnections(2, 1, 1, 3), counts)
-        status.getJSONArray("connections").getJSONObject(0).put("rxBytes", 200)
-        assertEquals(counts, parseActiveConnections(status))
+        assertEquals(2, counts?.direct)
+        assertEquals(1, counts?.derp)
+        assertEquals(1, counts?.peerRelay)
+        assertEquals(3, counts?.unknown)
+        assertEquals(140L, counts?.totalRxBytes)
+        assertEquals(40L, counts?.totalTxBytes)
+        assertEquals("direct", counts?.modeForHost("100.64.0.10"))
+        assertEquals("derp", counts?.modeForHost("100.64.0.20"))
+        assertNull(counts?.modeForHost("100.64.0.99"))
+        assertNull(counts?.modeForHost(null))
     }
 }

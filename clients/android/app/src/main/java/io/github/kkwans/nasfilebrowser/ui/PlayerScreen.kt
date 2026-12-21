@@ -2245,6 +2245,30 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                             item { SourceField("文件", file.name) }
                             if (isRemoteStream) {
                                 val io = streamCache.io
+                                val bps = streamCache.bytesPerSecond.coerceAtLeast(0L)
+                                val rateText = if (bps == 0L) "0 B/s" else {
+                                    val mbps = bps * 8.0 / 1_000_000.0
+                                    "${readableSize(bps)}/s · ${String.format(java.util.Locale.US, "%.1f", mbps)} Mb/s"
+                                }
+                                val aheadSeconds = ((state.bufferedPositionMs - state.positionMs).coerceAtLeast(0L)) / 1000.0
+                                val totalRead = io.foregroundBytes + io.cacheReadBytes
+                                val hitText = if (totalRead > 0L) {
+                                    "${(io.cacheReadBytes * 100L / totalRead).coerceIn(0L, 100L)}%（${readableSize(io.cacheReadBytes)}）"
+                                } else readableSize(io.cacheReadBytes)
+                                val activeNet = model.networkState.value
+                                val routeText = if (activeNet.connected) {
+                                    val conns = activeNet.activeConnections
+                                    when {
+                                        conns == null -> "Tailscale 已连接（路径未确认）"
+                                        conns.direct > 0 && conns.derp == 0 && conns.peerRelay == 0 -> "Tailscale · UDP 直连"
+                                        conns.peerRelay > 0 && conns.derp == 0 -> "Tailscale · Peer Relay 中继"
+                                        conns.derp > 0 -> "Tailscale · 含 DERP 中继"
+                                        else -> "Tailscale · 模式未知"
+                                    }
+                                } else "直连 / 局域网"
+                                item { SourceField("连接路径", routeText) }
+                                item { SourceField("实时接收速率", rateText) }
+                                item { SourceField("前方可播缓冲", String.format(java.util.Locale.US, "%.1f 秒", aheadSeconds)) }
                                 item { SourceField("后台预读", when (io.activity) {
                                     PrefetchActivity.STARTING -> "等待播放就绪"
                                     PrefetchActivity.READING -> "预读中"
@@ -2263,7 +2287,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                     PrefetchActivity.DISABLED -> "已关闭"
                                 }) }
                                 item { SourceField("播放读取 / 后台预读", "${readableSize(io.foregroundBytes)} / ${readableSize(io.prefetchBytes)}") }
-                                item { SourceField("从缓存读取", readableSize(io.cacheReadBytes)) }
+                                item { SourceField("缓存命中读取", hitText) }
                                 item { SourceField("预读额度剩余", readableSize((streamCache.limitBytes - streamCache.usedBytes).coerceAtLeast(0))) }
                                 item { SourceField("视频缓存总上限", readableSize(playbackBudgetMB * 1024L * 1024L)) }
                                 streamCache.error?.let { message -> item { Text(message, style = MaterialTheme.typography.bodySmall) } }

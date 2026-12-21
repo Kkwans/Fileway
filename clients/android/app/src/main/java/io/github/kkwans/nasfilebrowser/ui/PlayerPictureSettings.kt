@@ -2,6 +2,8 @@ package io.github.kkwans.nasfilebrowser.ui
 
 import android.os.Build
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -10,6 +12,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.kkwans.nasfilebrowser.data.*
@@ -23,9 +28,10 @@ private data class SdrPicturePreset(val name: String, val value: VideoPictureAdj
 
 private val SDR_PRESETS = listOf(
     SdrPicturePreset("标准原画", VideoPictureAdjustments()),
-    SdrPicturePreset("暗场提亮", VideoPictureAdjustments(brightness = 0.14f, contrast = 0.08f, saturation = 0.06f, exposure = 0.48f, warmth = 0f)),
+    SdrPicturePreset("暗场提亮", VideoPictureAdjustments(brightness = 0.14f, contrast = 0.08f, saturation = 0.06f, exposure = 0.48f, warmth = 0f, gamma = 0.25f)),
     SdrPicturePreset("鲜艳通透", VideoPictureAdjustments(brightness = 0.06f, contrast = 0.22f, saturation = 0.30f, exposure = 0.12f, warmth = 0f)),
-    SdrPicturePreset("影院暖调", VideoPictureAdjustments(brightness = 0.02f, contrast = 0.14f, saturation = -0.05f, exposure = 0.05f, warmth = 0.28f)),
+    SdrPicturePreset("影院暖调", VideoPictureAdjustments(brightness = 0.02f, contrast = 0.14f, saturation = -0.05f, exposure = 0.05f, warmth = 0.28f, vignette = 0.18f)),
+    SdrPicturePreset("黑白胶片", VideoPictureAdjustments(contrast = 0.16f, grayscale = 1f, vignette = 0.25f)),
 )
 
 private fun isClosePreset(a: VideoPictureAdjustments, b: VideoPictureAdjustments): Boolean =
@@ -33,7 +39,10 @@ private fun isClosePreset(a: VideoPictureAdjustments, b: VideoPictureAdjustments
         abs(a.contrast - b.contrast) < 0.03f &&
         abs(a.saturation - b.saturation) < 0.03f &&
         abs(a.exposure - b.exposure) < 0.03f &&
-        abs(a.warmth - b.warmth) < 0.03f
+        abs(a.warmth - b.warmth) < 0.03f &&
+        abs(a.gamma - b.gamma) < 0.03f &&
+        abs(a.grayscale - b.grayscale) < 0.03f &&
+        abs(a.vignette - b.vignette) < 0.03f
 
 @Composable
 internal fun PlayerPictureSettings(
@@ -135,15 +144,28 @@ internal fun PlayerPictureSettings(
                 }
                 HorizontalDivider(color = PlayerGlassInk.divider)
                 PictureAdjustmentSliderRow(
-                    title = "曝光增益",
-                    subtitle = "提亮画面，增益过高可能丢失亮部细节",
-                    badge = if (draft.exposure <= 0.005f) "1.00×" else String.format(Locale.US, "%.2f×", 1f + draft.exposure * 0.95f),
-                    highlighted = draft.exposure > 0.005f,
-                    value = draft.exposure * 100f,
-                    minimum = 0f,
+                    title = "曝光 (EV)",
+                    subtitle = "按 2^EV 线性增益调节，点击右侧数值可重置",
+                    badge = if (abs(draft.exposure) <= 0.01f) "0.00 EV" else String.format(Locale.US, "%+.2f EV", draft.exposure),
+                    highlighted = abs(draft.exposure) > 0.01f,
+                    value = draft.exposure,
+                    minimum = -1.5f,
+                    maximum = 1.5f,
+                    enabled = active && state.supported,
+                    onChange = { update(draft.copy(exposure = it)) },
+                    onReset = { update(draft.copy(exposure = 0f)) },
+                )
+                PictureAdjustmentSliderRow(
+                    title = "暗部伽马",
+                    subtitle = "向右提亮暗部层次，向左压深暗场",
+                    badge = formatSignedPercent(draft.gamma),
+                    highlighted = abs(draft.gamma) > 0.01f,
+                    value = draft.gamma * 100f,
+                    minimum = -100f,
                     maximum = 100f,
                     enabled = active && state.supported,
-                    onChange = { update(draft.copy(exposure = it / 100f)) },
+                    onChange = { update(draft.copy(gamma = it / 100f)) },
+                    onReset = { update(draft.copy(gamma = 0f)) },
                 )
                 PictureAdjustmentSliderRow(
                     title = "画面亮度",
@@ -154,6 +176,7 @@ internal fun PlayerPictureSettings(
                     maximum = 100f,
                     enabled = active && state.supported,
                     onChange = { update(draft.copy(brightness = it / 100f)) },
+                    onReset = { update(draft.copy(brightness = 0f)) },
                 )
                 PictureAdjustmentSliderRow(
                     title = "对比度",
@@ -164,6 +187,7 @@ internal fun PlayerPictureSettings(
                     maximum = 100f,
                     enabled = active && state.supported,
                     onChange = { update(draft.copy(contrast = it / 100f)) },
+                    onReset = { update(draft.copy(contrast = 0f)) },
                 )
                 PictureAdjustmentSliderRow(
                     title = "色彩饱和度",
@@ -174,6 +198,29 @@ internal fun PlayerPictureSettings(
                     maximum = 100f,
                     enabled = active && state.supported,
                     onChange = { update(draft.copy(saturation = it / 100f)) },
+                    onReset = { update(draft.copy(saturation = 0f)) },
+                )
+                PictureAdjustmentSliderRow(
+                    title = "灰度 / 黑白",
+                    badge = "${(draft.grayscale * 100f).roundToInt()}%",
+                    highlighted = draft.grayscale > 0.005f,
+                    value = draft.grayscale * 100f,
+                    minimum = 0f,
+                    maximum = 100f,
+                    enabled = active && state.supported,
+                    onChange = { update(draft.copy(grayscale = it / 100f)) },
+                    onReset = { update(draft.copy(grayscale = 0f)) },
+                )
+                PictureAdjustmentSliderRow(
+                    title = "暗角氛围",
+                    badge = "${(draft.vignette * 100f).roundToInt()}%",
+                    highlighted = draft.vignette > 0.005f,
+                    value = draft.vignette * 100f,
+                    minimum = 0f,
+                    maximum = 100f,
+                    enabled = active && state.supported,
+                    onChange = { update(draft.copy(vignette = it / 100f)) },
+                    onReset = { update(draft.copy(vignette = 0f)) },
                 )
                 PictureAdjustmentSliderRow(
                     title = "色温微调",
@@ -188,8 +235,44 @@ internal fun PlayerPictureSettings(
                     maximum = 100f,
                     enabled = active && state.supported,
                     onChange = { update(draft.copy(warmth = it / 100f)) },
+                    onReset = { update(draft.copy(warmth = 0f)) },
                 )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                var comparingOriginal by remember(state.mediaGeneration) { mutableStateOf(false) }
+                val latestDraft by rememberUpdatedState(draft)
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (comparingOriginal) PlayerGlassInk.accentBg else PlayerGlassInk.chipBg,
+                        border = BorderStroke(0.5.dp, if (comparingOriginal) PlayerGlassInk.accentBorder else PlayerGlassInk.border),
+                        modifier = Modifier
+                            .semantics { contentDescription = "按住对比原图" }
+                            .pointerInput(active, state.supported) {
+                                if (!active || !state.supported) return@pointerInput
+                                detectTapGestures(
+                                    onPress = {
+                                        comparingOriginal = true
+                                        onAdjust(VideoPictureAdjustments())
+                                        try {
+                                            awaitRelease()
+                                        } finally {
+                                            comparingOriginal = false
+                                            onAdjust(latestDraft)
+                                        }
+                                    },
+                                )
+                            },
+                    ) {
+                        Text(
+                            if (comparingOriginal) "正在查看原图…" else "按住看原图",
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                            color = if (comparingOriginal) PlayerGlassInk.accent else PlayerGlassInk.textPrimary,
+                        )
+                    }
                     TextButton(
                         onClick = { draft = VideoPictureAdjustments(); issued++; onReset() },
                         enabled = active && state.supported && draft != VideoPictureAdjustments(),
@@ -312,6 +395,7 @@ private fun PictureAdjustmentSliderRow(
     enabled: Boolean,
     onChange: (Float) -> Unit,
     subtitle: String? = null,
+    onReset: (() -> Unit)? = null,
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -321,9 +405,13 @@ private fun PictureAdjustmentSliderRow(
                     Text(subtitle, style = FilewayTheme.text.metadata, color = PlayerGlassInk.textSecondary)
                 }
             }
+            val resettable = highlighted && enabled && onReset != null
             Surface(
                 shape = RoundedCornerShape(8.dp),
                 color = if (highlighted) PlayerGlassInk.accentBg else PlayerGlassInk.chipBg,
+                modifier = if (resettable) Modifier
+                    .clickable(onClick = { onReset?.invoke() })
+                    .semantics { contentDescription = "点击重置$title" } else Modifier,
             ) {
                 Text(
                     badge,

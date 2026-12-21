@@ -103,8 +103,9 @@ class CacheController(private val context: Context, private val scope: Coroutine
         preferencesName = "phone-video-stream-cache", limits = PlaybackCacheLimits(
             defaultBytes = CacheSettings().playbackMB * CACHE_MB, minimumBytes = CACHE_MB,
             maximumBytes = 10240L * CACHE_MB, fragmentBytes = CACHE_MB,
-            retention = PlaybackCacheRetention(rewindMinutes = 30, exitMinutes = CacheSettings().cleanupHours * 60)),
-        persistLimit = false, initialPrefetchEnabled = false)
+            retention = PlaybackCacheRetention(rewindMinutes = 30, exitMinutes = CacheSettings().cleanupHours * 60),
+            trimForNextWriteOnly = true),
+        persistLimit = false, initialPrefetchEnabled = false, boundForegroundRanges = true)
     private val legacyPlayback = MutableStateFlow(0L to 0)
     // The index is owned by this controller and all access is under lock.
     private var imageIndex: List<CachedImage>? = null

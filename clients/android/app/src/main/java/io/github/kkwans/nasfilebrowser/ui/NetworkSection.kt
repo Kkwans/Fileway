@@ -121,7 +121,18 @@ import io.github.kkwans.nasfilebrowser.core.NetworkState
         }
         if (counts.isEmpty()) "暂无活跃连接" else {
             Text(counts.joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
-            "统计应用内所有活跃连接，当前 NAS 的路径尚未确认。"
+            if (connections.totalRxBytes > 0L || connections.totalTxBytes > 0L) {
+                Text(
+                    "累计接收 ${readableSize(connections.totalRxBytes)} · 发送 ${readableSize(connections.totalTxBytes)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (connections.derp > 0) {
+                "检测到 DERP 中继连接，高码率视频速率可能受中继带宽与延迟影响。"
+            } else {
+                "统计应用内所有活跃连接，当前 NAS 的路径尚未确认。"
+            }
         }
     }
     Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

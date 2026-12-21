@@ -235,8 +235,8 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
     }
 
     private fun pictureEffects(value: VideoPictureAdjustments): List<Effect> = buildList {
-        if (value.exposure != 0f || value.warmth != 0f) {
-            val gain = 1f + value.exposure * 0.95f
+        if (kotlin.math.abs(value.exposure) > 0.005f || kotlin.math.abs(value.warmth) > 0.005f) {
+            val gain = Math.pow(2.0, value.exposure.toDouble()).toFloat().coerceIn(0.25f, 3.0f)
             val r = (gain * (1f + value.warmth * 0.16f)).coerceAtLeast(0.1f)
             val g = gain.coerceAtLeast(0.1f)
             val b = (gain * (1f - value.warmth * 0.16f)).coerceAtLeast(0.1f)
@@ -245,6 +245,9 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
         if (value.brightness != 0f) add(Brightness(value.brightness * .45f))
         if (value.contrast != 0f) add(Contrast(value.contrast * .65f))
         if (value.saturation != 0f) add(HslAdjustment.Builder().adjustSaturation(value.saturation * 65f).build())
+        if (kotlin.math.abs(value.gamma) > 0.005f || value.grayscale > 0.005f || value.vignette > 0.005f) {
+            add(PictureToneGlEffect(value.gamma, value.grayscale, value.vignette))
+        }
     }
 
     fun beginPictureTransition(enabled: Boolean, error: String? = null) {

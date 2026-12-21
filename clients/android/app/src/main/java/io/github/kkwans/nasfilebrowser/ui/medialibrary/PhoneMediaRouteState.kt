@@ -848,7 +848,9 @@ internal class PhoneMediaRouteState(
         else loadCollectionHub(reset = retryHubReset || collectionHubCursor == null)
     }
 
-    fun loadCollectionHub(reset: Boolean, refresh: Boolean = false) {
+    fun loadCollectionHub(reset: Boolean, refresh: Boolean = false) = loadCollectionHubInternal(reset, refresh, staleRetried = false)
+
+    private fun loadCollectionHubInternal(reset: Boolean, refresh: Boolean, staleRetried: Boolean) {
         if (!supported || (!reset && collectionHubCursor == null)) return
         if (collectionHubJob?.isActive == true) {
             if (!refresh || retryHubReset) return
@@ -912,6 +914,11 @@ internal class PhoneMediaRouteState(
                                 collectionHubCursor = null
                                 localCache?.putCollections(repository, library, emptyList())
                                 retryHubReset = true
+                                if (!staleRetried && result.error.kind in setOf(MediaFailureKind.CURSOR_STALE, MediaFailureKind.CURSOR_EXPIRED)) {
+                                    collectionHubLoading = false
+                                    loadCollectionHubInternal(reset = true, refresh = true, staleRetried = true)
+                                    return@launch
+                                }
                             } else if (pages > 0 && collectionHub.isEmpty()) {
                                 collectionHub = snapshot()
                                 collectionHubCursor = cursor
@@ -1134,9 +1141,9 @@ internal class PhoneMediaRouteState(
         if (catalogJob?.isActive != true && supported) loadCatalog(reset = !retryCatalogPage)
     }
 
-    fun loadCatalog(reset: Boolean, discardCurrent: Boolean = false) = loadCatalogPage(reset, discardCurrent, null)
+    fun loadCatalog(reset: Boolean, discardCurrent: Boolean = false) = loadCatalogPage(reset, discardCurrent, null, staleRetried = false)
 
-    private fun loadCatalogPage(reset: Boolean, discardCurrent: Boolean, promoted: CatalogPreview?) {
+    private fun loadCatalogPage(reset: Boolean, discardCurrent: Boolean, promoted: CatalogPreview?, staleRetried: Boolean = false) {
         if (!supported || (!reset && (catalogRefreshing || catalogLoading || catalogCursor == null))) return
         catalogJob?.cancel()
         val continuation = if (reset) null else catalogCursor
@@ -1209,6 +1216,15 @@ internal class PhoneMediaRouteState(
                             catalogPages.keys.removeAll { it.selection == expectedSelection }
                             localCache?.putCatalog(repository, expectedSelection.libraryId, expectedSelection.kind,
                                 expectedSelection.sort, filterKey, emptyList())
+                            if (!staleRetried && result.error.kind in setOf(
+                                    MediaFailureKind.CURSOR_STALE, MediaFailureKind.CURSOR_EXPIRED, MediaFailureKind.CONFLICT,
+                                )) {
+                                // Bounded 1-time silent refresh from page 1 when the server cursor rotated during filter/browse.
+                                catalogLoading = false
+                                catalogRefreshing = false
+                                loadCatalogPage(reset = true, discardCurrent = true, promoted = null, staleRetried = true)
+                                return@launch
+                            }
                         }
                         retryCatalogPage = !reset && catalogCursor != null
                         if (!reset || catalog.isEmpty()) {

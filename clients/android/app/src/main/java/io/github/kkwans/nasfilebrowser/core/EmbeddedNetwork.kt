@@ -34,7 +34,24 @@ data class NetworkState(
     }
 }
 
-data class ActiveConnections(val direct: Int, val derp: Int, val peerRelay: Int, val unknown: Int)
+data class ActivePeerSummary(val ip: String, val mode: String, val txBytes: Long = 0L, val rxBytes: Long = 0L)
+
+data class ActiveConnections(
+    val direct: Int,
+    val derp: Int,
+    val peerRelay: Int,
+    val unknown: Int,
+    val totalTxBytes: Long = 0L,
+    val totalRxBytes: Long = 0L,
+    val peers: List<ActivePeerSummary> = emptyList(),
+) {
+    /** Match only by exact peer IP without exposing the IP string in UI or logs. */
+    fun modeForHost(host: String?): String? {
+        val target = host?.trim().orEmpty()
+        if (target.isEmpty()) return null
+        return peers.firstOrNull { it.ip == target }?.mode
+    }
+}
 
 internal fun parseActiveConnections(status: JSONObject): ActiveConnections? {
     // Go uses omitempty for zero active peers. Older bridges also omit the field.
@@ -43,16 +60,25 @@ internal fun parseActiveConnections(status: JSONObject): ActiveConnections? {
     var derp = 0
     var peerRelay = 0
     var unknown = 0
+    var totalTx = 0L
+    var totalRx = 0L
+    val summaries = ArrayList<ActivePeerSummary>(peers.length())
     for (index in 0 until peers.length()) {
         val peer = peers.optJSONObject(index) ?: return null
-        when (peer.opt("mode")) {
-            "direct" -> direct++
-            "derp" -> derp++
-            "peer-relay" -> peerRelay++
-            else -> unknown++
+        val mode = when (peer.opt("mode")) {
+            "direct" -> { direct++; "direct" }
+            "derp" -> { derp++; "derp" }
+            "peer-relay" -> { peerRelay++; "peer-relay" }
+            else -> { unknown++; "unknown" }
         }
+        val tx = peer.optLong("txBytes", 0L).coerceAtLeast(0L)
+        val rx = peer.optLong("rxBytes", 0L).coerceAtLeast(0L)
+        totalTx += tx
+        totalRx += rx
+        val ip = peer.optString("ip", "").trim()
+        if (ip.isNotEmpty()) summaries += ActivePeerSummary(ip, mode, tx, rx)
     }
-    return ActiveConnections(direct, derp, peerRelay, unknown)
+    return ActiveConnections(direct, derp, peerRelay, unknown, totalTx, totalRx, summaries)
 }
 
 class EmbeddedNetwork(context: Context) {
