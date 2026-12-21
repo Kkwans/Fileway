@@ -342,12 +342,31 @@ private fun PauseInfoPreview(model: TvModel, state: TvState, mode: TvPauseInfoMo
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(48.dp).background(if (iconOnly) colors.accent else colors.surface, CircleShape),
                 contentAlignment = Alignment.Center) {
-                Icon(painterResource(Art.drawable.fileway_ic_pause_filled), null, Modifier.size(26.dp),
+                Icon(painterResource(Art.drawable.fileway_ic_play_filled), null,
+                    Modifier.size(26.dp).offset(x = 1.5.dp),
                     tint = if (iconOnly) colors.onAccent else colors.accent)
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(title, color = colors.text, style = tvTextStyle(20, 27, FontWeight.Medium))
-                Text(description, color = colors.secondary, style = tvTextStyle(16, 23))
+                if (iconOnly) {
+                    Text(description, color = colors.secondary, style = tvTextStyle(15, 21))
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.clip(RoundedCornerShape(4.dp)).background(Color(0x66111F22))
+                            .border(.5.dp, Color.White.copy(alpha = .14f), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)) {
+                            Text("评分 · 年份 · 类型", color = colors.text, style = tvTextStyle(12, 16))
+                        }
+                        if (mode == TvPauseInfoMode.FULL) {
+                            Box(Modifier.clip(RoundedCornerShape(4.dp)).background(Color(0x66111F22))
+                                .border(.5.dp, Color.White.copy(alpha = .14f), RoundedCornerShape(4.dp))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)) {
+                                Text("演职员卡片", color = colors.secondary, style = tvTextStyle(12, 16))
+                            }
+                        }
+                    }
+                    Text(description, color = colors.secondary, style = tvTextStyle(14, 20), maxLines = 1)
+                }
             }
         }
     }

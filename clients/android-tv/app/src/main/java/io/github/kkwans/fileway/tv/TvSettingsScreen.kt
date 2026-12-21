@@ -37,6 +37,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.*
@@ -48,11 +53,11 @@ internal enum class TvSettingsSection(val title: String, val icon: Int, val subt
     INTERFACE("显示与布局", Art.drawable.fileway_ic_monitor, ""),
     MOTION("动效与焦点", Art.drawable.fileway_ic_sliders, ""),
     PLAYBACK("播放偏好", Art.drawable.fileway_ic_play_arrow, ""),
-    REMOTE("设备与连接", Art.drawable.fileway_ic_cast, ""),
     CACHE("视频缓存", Art.drawable.fileway_ic_storage, "预缓冲容量、保留时间与清理"),
-    DEVICE("设备信息", Art.drawable.fileway_ic_info, "显示、音频与视频解码能力"),
-    UPDATES("应用更新", Art.drawable.fileway_ic_update, "检查并安装新版本"),
-    ACCOUNT("登录信息", Art.drawable.fileway_ic_person, "当前服务器、账号与版本"),
+    REMOTE("手机遥控", Art.drawable.fileway_ic_cast, "使用手机端 Fileway 远程控制电视与输入"),
+    UPDATES("应用更新", Art.drawable.fileway_ic_update, "检查新版本、查看更新日志与下载目录"),
+    DEVICE("设备信息", Art.drawable.fileway_ic_info, "硬件、显示 HDR 与视频解码能力"),
+    ACCOUNT("账号与关于", Art.drawable.fileway_ic_person, "当前服务器、账号与版本"),
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -84,9 +89,12 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit) {
     val navigation = remember { TvSettingsSection.entries.associateWith { FocusRequester() } }
     val scope = rememberCoroutineScope()
     var clearConfirm by remember { mutableStateOf(false) }
+    var logoutConfirm by remember { mutableStateOf(false) }
+    var updateScreenOpen by rememberSaveable { mutableStateOf(false) }
     var cacheError by remember { mutableStateOf<String?>(null) }
     var savingExit by remember { mutableStateOf(false) }
     var exitError by remember { mutableStateOf<String?>(null) }
+    val updatesState by model.updates.state.collectAsStateWithLifecycle()
 
     fun saveExit(minutes: Int?) {
         if (savingExit) return
@@ -120,6 +128,23 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit) {
     }
 
     LaunchedEffect(cache.limitBytes) { cacheInput = (cache.limitBytes / TvVideoCache.MIB).toString() }
+    if (logoutConfirm) Dialog(onDismissRequest = { logoutConfirm = false }) {
+        TvRemoteDialogKeys { logoutConfirm = false }
+        Surface(shape = TvShape) {
+            Column(Modifier.widthIn(max = 440.dp).padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("确认退出登录？", style = MaterialTheme.typography.titleLarge)
+                Text("退出后需要重新连接服务器并登录。已下载的本地文件不会丢失。",
+                    style = MaterialTheme.typography.bodyMedium, color = LocalTvSurfaces.current.secondaryText)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TvButton("取消", { logoutConfirm = false })
+                    TvButton("退出登录", {
+                        logoutConfirm = false
+                        model.disconnect()
+                    })
+                }
+            }
+        }
+    }
     if (clearConfirm) Dialog(onDismissRequest = { clearConfirm = false }) {
         Surface(shape = TvShape) {
             Column(Modifier.widthIn(max = 440.dp).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -178,10 +203,16 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit) {
         replacePane(links.getValue(current))
         detail = null
     }
-    if (current == TvSettingsSection.UPDATES) {
+    if (updateScreenOpen) {
         ribbon.Hide()
-        BackHandler(interactive) { closeDetail() }
-        TvUpdateScreen(model, ::closeDetail)
+        BackHandler(interactive) {
+            updateScreenOpen = false
+            replacePane(body)
+        }
+        TvUpdateScreen(model) {
+            updateScreenOpen = false
+            replacePane(body)
+        }
         return
     }
     fun returnToMenu() {
@@ -241,38 +272,52 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit) {
                 Text("设置", style = MaterialTheme.typography.titleLarge)
             }
             Spacer(Modifier.height(8.dp))
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Column(Modifier.fillMaxWidth().preferencePanel().padding(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TvSettingsSection.entries.take(4).forEach { category ->
-                        TvRibbonAction({
-                            section = category
-                            detail = null
-                            replacePane(body)
-                            if (compact) opened = true
-                        }, Modifier.fillMaxWidth()
-                            .focusRequester(navigation.getValue(category))
-                            .tvRemoteKeys { event ->
-                                if (compact && event.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) {
-                                    replacePane(body)
-                                    opened = true
-                                    true
-                                } else false
-                            }
-                            .onFocusChanged {
-                                if (it.isFocused) {
-                                    if (section != category || detail != null) restore = null
-                                    section = category
-                                    detail = null
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val groups = listOf(
+                    "观影与显示" to listOf(
+                        TvSettingsSection.INTERFACE, TvSettingsSection.MOTION,
+                        TvSettingsSection.PLAYBACK, TvSettingsSection.CACHE,
+                    ),
+                    "连接与系统" to listOf(
+                        TvSettingsSection.REMOTE, TvSettingsSection.UPDATES,
+                        TvSettingsSection.DEVICE, TvSettingsSection.ACCOUNT,
+                    ),
+                )
+                groups.forEach { (groupTitle, sections) ->
+                    Column(Modifier.fillMaxWidth().preferencePanel().padding(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(groupTitle, Modifier.padding(start = 12.dp, top = 6.dp, bottom = 2.dp),
+                            style = tvTextStyle(12, 16, FontWeight.Medium), color = LocalTvSurfaces.current.secondaryText)
+                        sections.forEach { category ->
+                            TvRibbonAction({
+                                section = category
+                                detail = null
+                                replacePane(body)
+                                if (compact) opened = true
+                            }, Modifier.fillMaxWidth()
+                                .focusRequester(navigation.getValue(category))
+                                .tvRemoteKeys { event ->
+                                    if (compact && event.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) {
+                                        replacePane(body)
+                                        opened = true
+                                        true
+                                    } else false
                                 }
-                            }.focusProperties {
-                                if (category == TvSettingsSection.INTERFACE) up = ribbon.up
-                                if (!compact) right = body
-                            }, selected = section == category, quiet = true) {
-                            Icon(painterResource(category.icon), null, Modifier.size(TvOptionIconSize))
-                            Spacer(Modifier.width(8.dp))
-                            Text(category.title, Modifier.weight(1f), style = tvTextStyle(17, 25))
-                            if (section == category) Box(Modifier.size(6.dp).background(LocalContentColor.current, CircleShape))
+                                .onFocusChanged {
+                                    if (it.isFocused) {
+                                        if (section != category || detail != null) restore = null
+                                        section = category
+                                        detail = null
+                                    }
+                                }.focusProperties {
+                                    if (category == TvSettingsSection.INTERFACE) up = ribbon.up
+                                    if (!compact) right = body
+                                }, selected = section == category, quiet = true) {
+                                Icon(painterResource(category.icon), null, Modifier.size(TvOptionIconSize))
+                                Spacer(Modifier.width(8.dp))
+                                Text(category.title, Modifier.weight(1f), style = tvTextStyle(16, 23))
+                                if (section == category) Box(Modifier.size(6.dp).background(LocalContentColor.current, CircleShape))
+                            }
                         }
                     }
                 }
@@ -341,7 +386,20 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit) {
                             TvSettingsSection.CACHE -> {
                                 item(key = "capacity", contentType = "capacity") {
                                     TvSettingsGroup("视频预缓冲") {
-                                        Text("已使用 ${tvSize(cache.usedBytes)} / ${tvSize(cache.limitBytes)}", style = MaterialTheme.typography.bodyLarge)
+                                        val ratio = if (cache.limitBytes > 0L) {
+                                            (cache.usedBytes.toDouble() / cache.limitBytes).toFloat().coerceIn(0f, 1f)
+                                        } else 0f
+                                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                            Text("已使用 ${tvSize(cache.usedBytes)} / ${tvSize(cache.limitBytes)}",
+                                                Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                                            Text("${(ratio * 100).toInt()}%", style = tvTextStyle(14, 20, FontWeight.Medium),
+                                                color = MaterialTheme.colorScheme.primary)
+                                        }
+                                        Box(Modifier.fillMaxWidth().height(5.dp).clip(CircleShape)
+                                            .background(LocalTvSurfaces.current.outline.copy(alpha = .45f))) {
+                                            Box(Modifier.fillMaxWidth(ratio).height(5.dp)
+                                                .background(MaterialTheme.colorScheme.primary, CircleShape))
+                                        }
                                         TvSettingsChoices("缓存容量", listOf(500 to "500 MB", 1024 to "1 GB", 2048 to "2 GB", 4096 to "4 GB")
                                             .map { (mib, label) -> label to (cache.limitBytes == mib * TvVideoCache.MIB) }) { label ->
                                             val mib = when (label) {
@@ -423,54 +481,96 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit) {
                                 }
                             }
                             TvSettingsSection.REMOTE -> {
-                                item(key = "connections", contentType = "connections") {
-                                    Column(Modifier.preferencePanel().padding(6.dp)) {
-                                        val inline = (if (compact) layout.contentWidth else layout.contentWidth - categoryWidth - gap) >=
-                                            420.dp * density.fontScale.coerceAtLeast(1f)
-                                        TvSettingsSection.entries.drop(4).forEach { destination ->
-                                            TvOptionRow(destination.title, {
-                                                replacePane(body)
-                                                detail = destination
-                                            },
-                                                Modifier.focusRequester(links.getValue(destination)), icon = destination.icon,
-                                                supporting = if (inline) null else destination.subtitle,
-                                                value = if (inline) destination.subtitle else null,
-                                                destination = true, dense = true)
-                                        }
-                                    }
-                                }
                                 item(key = "remote", contentType = "remote") {
-                                    Column(Modifier.fillMaxWidth().preferencePanel().padding(6.dp)) {
+                                    TvSettingsGroup("配对手机") {
                                         val status = if (controllers.isEmpty()) "尚未配对手机" else "已配对 ${controllers.size} 台手机"
                                         val error = host.error?.takeIf { it.isNotBlank() }
-                                        // Keep pairing status within the focused row's scroll bounds.
                                         TvOptionRow("连接手机", model.remote::requestPairing,
-                                            supporting = error ?: "手机遥控 · $status", value = if (error != null) status else null,
+                                            supporting = error ?: "打开配对二维码或配对码 · $status",
+                                            value = if (error != null) status else null,
                                             icon = Art.drawable.fileway_ic_phone,
                                             destination = true, dense = true)
-                                        controllers.forEach { controller ->
-                                            key(controller.id) {
-                                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                                    Text(controller.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                                                    Spacer(Modifier.width(12.dp))
-                                                    TvButton("解除配对", { model.remote.revokeController(controller.id) },
-                                                        Modifier.semantics { contentDescription = "解除与${controller.name}的配对" })
+                                        if (controllers.isEmpty()) {
+                                            Text("配对后可在手机端控制播放、进度条、音量增益和字幕设置。",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = LocalTvSurfaces.current.secondaryText)
+                                        } else {
+                                            controllers.forEachIndexed { index, controller ->
+                                                key(controller.id) {
+                                                    if (index > 0) Box(Modifier.fillMaxWidth().height(.75.dp)
+                                                        .background(LocalTvSurfaces.current.outline.copy(alpha = .4f)))
+                                                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                        Icon(painterResource(Art.drawable.fileway_ic_phone), null,
+                                                            Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                                                        Text(controller.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge,
+                                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                        TvButton("解除配对", { model.remote.revokeController(controller.id) },
+                                                            Modifier.semantics { contentDescription = "解除与${controller.name}的配对" })
+                                                    }
                                                 }
                                             }
                                         }
                                     }
                                 }
                             }
+                            TvSettingsSection.UPDATES -> {
+                                item(key = "updates", contentType = "updates") {
+                                    TvSettingsGroup("版本状态") {
+                                        TvKeyValueRow("当前版本", BuildConfig.VERSION_NAME)
+                                        val statusText = when {
+                                            updatesState.offers.isNotEmpty() ->
+                                                "发现 ${updatesState.offers.size} 个可用更新（${updatesState.offers.first().manifest.versionName}）"
+                                            updatesState.phase == TvUpdatePhase.CHECKING -> "正在检查更新…"
+                                            updatesState.phase == TvUpdatePhase.DOWNLOADING -> "正在下载更新…"
+                                            updatesState.phase == TvUpdatePhase.READY -> "安装包已就绪，等待安装"
+                                            updatesState.phase == TvUpdatePhase.ERROR -> updatesState.message ?: "检查失败"
+                                            else -> updatesState.message ?: "点击下方按钮检查最新版本"
+                                        }
+                                        TvKeyValueRow("更新状态", statusText)
+                                        TvKeyValueRow("下载目录", updatesState.directory)
+                                        Spacer(Modifier.height(4.dp))
+                                        TvButton("检查更新与更新日志", {
+                                            updateScreenOpen = true
+                                            if (!updatesState.busy && updatesState.phase != TvUpdatePhase.DISCONNECTED) {
+                                                model.updates.check()
+                                            }
+                                        }, icon = Art.drawable.fileway_ic_update)
+                                    }
+                                }
+                            }
                             TvSettingsSection.DEVICE -> {
                                 item(key = "device", contentType = "device") {
-                                    Column(Modifier.fillMaxWidth().preferencePanel().padding(16.dp)) {
-                                        var info by remember { mutableStateOf<String?>(null) }
-                                        val context = LocalContext.current
-                                        LaunchedEffect(interactive) { if (interactive) info = withContext(Dispatchers.IO) { tvDeviceInfo(context) } }
-                                        val details = info
-                                        if (details != null) {
-                                            Text(details, style = MaterialTheme.typography.bodyMedium, color = LocalTvSurfaces.current.secondaryText)
-                                        } else if (interactive) {
+                                    var info by remember { mutableStateOf<String?>(null) }
+                                    val context = LocalContext.current
+                                    LaunchedEffect(interactive) { if (interactive) info = withContext(Dispatchers.IO) { tvDeviceInfo(context) } }
+                                    val details = info
+                                    if (details != null) {
+                                        val parsed = remember(details) { parseTvDeviceInfo(details) }
+                                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                            if (parsed.hardware.isNotEmpty()) TvSettingsGroup("硬件与系统") {
+                                                parsed.hardware.forEach { (k, v) -> TvKeyValueRow(k, v) }
+                                            }
+                                            if (parsed.capabilities.isNotEmpty()) TvSettingsGroup("显示与解码能力") {
+                                                parsed.capabilities.forEach { (k, v) -> TvKeyValueRow(k, v) }
+                                            }
+                                            if (parsed.decoders.isNotEmpty()) TvSettingsGroup("视频解码器（${parsed.decoders.size}）") {
+                                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    parsed.decoders.forEach { codec ->
+                                                        Box(Modifier.clip(RoundedCornerShape(8.dp))
+                                                            .background(LocalTvSurfaces.current.raised)
+                                                            .padding(horizontal = 10.dp, vertical = 5.dp)) {
+                                                            Text(codec, style = tvTextStyle(13, 18),
+                                                                color = LocalTvSurfaces.current.secondaryText)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } else if (interactive) {
+                                        Column(Modifier.fillMaxWidth().preferencePanel().padding(16.dp)) {
                                             Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
                                                 if (delayedBusy(true)) TvLoadingLabel("正在读取设备信息")
                                             }
@@ -481,12 +581,11 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit) {
                             TvSettingsSection.ACCOUNT -> {
                                 item(key = "account", contentType = "account") {
                                     TvSettingsGroup("当前服务器") {
-                                        Text(state.profile?.address.orEmpty(), style = MaterialTheme.typography.bodyLarge)
-                                        TvSectionTitle("账号")
-                                        Text(model.context?.api?.identity?.username.orEmpty(), style = MaterialTheme.typography.bodyLarge)
-                                        TvOptionRow("退出登录", model::disconnect, icon = Art.drawable.fileway_ic_arrow_back)
-                                        Text("栖卷 TV ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall,
-                                            color = LocalTvSurfaces.current.secondaryText)
+                                        TvKeyValueRow("服务器地址", state.profile?.address.orEmpty().ifBlank { "未连接" })
+                                        TvKeyValueRow("当前账号", model.context?.api?.identity?.username.orEmpty().ifBlank { "—" })
+                                        TvKeyValueRow("应用版本", "栖卷 TV ${BuildConfig.VERSION_NAME}")
+                                        Spacer(Modifier.height(4.dp))
+                                        TvOptionRow("退出登录", { logoutConfirm = true }, icon = Art.drawable.fileway_ic_close)
                                     }
                                 }
                             }
@@ -526,12 +625,24 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit) {
 }
 
 @Composable
+private fun TvKeyValueRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.widthIn(min = 96.dp), style = MaterialTheme.typography.bodyMedium,
+            color = LocalTvSurfaces.current.secondaryText)
+        Text(value, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge,
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
 private fun CacheChoice(label: String, checked: Boolean, choose: () -> Unit) {
     TvRibbonAction(choose, selected = checked, quiet = true) {
-        Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
-            if (checked) Icon(painterResource(Art.drawable.fileway_ic_check), null, Modifier.fillMaxSize())
+        if (checked) {
+            Icon(painterResource(Art.drawable.fileway_ic_check), null, Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
         }
-        Spacer(Modifier.width(4.dp))
         Text(label, style = MaterialTheme.typography.labelLarge)
     }
 }
@@ -577,6 +688,38 @@ private fun CacheChoice(label: String, checked: Boolean, choose: () -> Unit) {
         }
         LaunchedEffect(Unit) { withFrameNanos {}; decrease.requestFocus() }
     }
+}
+
+internal data class TvDeviceInfoSections(
+    val hardware: List<Pair<String, String>> = emptyList(),
+    val capabilities: List<Pair<String, String>> = emptyList(),
+    val decoders: List<String> = emptyList(),
+)
+
+internal fun parseTvDeviceInfo(raw: String): TvDeviceInfoSections {
+    val lines = raw.lines().map(String::trim).filter(String::isNotEmpty)
+    if (lines.isEmpty()) return TvDeviceInfoSections()
+    val decoderHeader = lines.indexOf("视频解码器")
+    val metaLines = if (decoderHeader >= 0) lines.take(decoderHeader) else lines
+    val decoders = if (decoderHeader >= 0) lines.drop(decoderHeader + 1) else emptyList()
+    val hardware = mutableListOf<Pair<String, String>>()
+    val capabilities = mutableListOf<Pair<String, String>>()
+    val capabilityKeys = setOf("逻辑画布", "显示 HDR 能力", "音频扩展")
+    metaLines.forEachIndexed { index, line ->
+        val split = line.indexOf('：')
+        when {
+            split > 0 -> {
+                val key = line.substring(0, split).trim()
+                val value = line.substring(split + 1).trim()
+                if (key in capabilityKeys) capabilities.add(key to value)
+                else hardware.add(key to value)
+            }
+            index == 0 -> hardware.add("设备型号" to line)
+            index == 1 -> hardware.add("系统版本" to line)
+            else -> hardware.add("信息" to line)
+        }
+    }
+    return TvDeviceInfoSections(hardware, capabilities, decoders)
 }
 
 fun tvDeviceInfo(context: Context): String {
