@@ -651,18 +651,19 @@ private fun TvSpeedEditor(
             pill = true)
     }
     if (listMode) {
-        val listScroll = rememberLazyListState()
-        LaunchedEffect(preferredIndex, focus.pending, prefersHeader) {
-            if (preferredIndex >= 0 && focus.pending && !prefersHeader) {
-                snapshotFlow { listScroll.layoutInfo.viewportSize.height }.first { it > 0 }
-                if (listScroll.layoutInfo.visibleItemsInfo.none { it.index == preferredIndex / 2 }) {
-                    listScroll.scrollToItem(preferredIndex / 2)
-                }
-            }
-        }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
             val columns = if (maxWidth >= 680.dp * scale) 2 else 1
+            val targetRow = if (preferredIndex >= 0) preferredIndex / columns else -1
+            val listScroll = rememberLazyListState()
+            LaunchedEffect(targetRow, focus.pending, prefersHeader) {
+                if (targetRow >= 0 && focus.pending && !prefersHeader) {
+                    snapshotFlow { listScroll.layoutInfo.viewportSize.height }.first { it > 0 }
+                    if (listScroll.layoutInfo.visibleItemsInfo.none { it.index == targetRow }) {
+                        listScroll.scrollToItem(targetRow)
+                    }
+                }
+            }
             val groups = remember(items, columns) { items.indices.chunked(columns) }
             LazyColumn(Modifier.fillMaxSize(), state = listScroll,
                 verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 2.dp)) {

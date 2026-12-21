@@ -12,18 +12,24 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,8 +38,14 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.liveRegion
@@ -251,7 +263,42 @@ private fun TvUpdateNotesInline(notes: String) {
     val accent = MaterialTheme.colorScheme.primary
     val codeBg = LocalTvSurfaces.current.raised
     val divider = LocalTvSurfaces.current.outline.copy(alpha = .45f)
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val scroll = rememberScrollState()
+    val scrollable by remember(scroll) { derivedStateOf { scroll.maxValue in 1 until Int.MAX_VALUE } }
+    var focused by remember { mutableStateOf(false) }
+    val step = with(LocalDensity.current) { 72.dp.toPx() * fontScale }
+    Column(
+        Modifier.fillMaxWidth()
+            .heightIn(max = 260.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .then(if (scrollable && focused) Modifier.border(1.5.dp, accent, RoundedCornerShape(10.dp)) else Modifier)
+            .onFocusChanged { focused = it.isFocused }
+            .tvRemoteKeys { event ->
+                if (!scrollable) return@tvRemoteKeys false
+                when (event.nativeKeyEvent.keyCode) {
+                    android.view.KeyEvent.KEYCODE_DPAD_UP -> scroll.dispatchRawDelta(-step) != 0f
+                    android.view.KeyEvent.KEYCODE_DPAD_DOWN -> scroll.dispatchRawDelta(step) != 0f
+                    else -> false
+                }
+            }
+            .focusable(enabled = scrollable)
+            .drawWithCache {
+                onDrawWithContent {
+                    drawContent()
+                    if (!scrollable || scroll.maxValue <= 0) return@onDrawWithContent
+                    val x = size.width - 3.dp.toPx()
+                    val thumb = (size.height * size.height / (size.height + scroll.maxValue))
+                        .coerceIn(minOf(size.height, 24.dp.toPx()), size.height)
+                    val top = (size.height - thumb) * scroll.value / scroll.maxValue
+                    drawLine(divider, Offset(x, 0f), Offset(x, size.height), 1.5.dp.toPx(), StrokeCap.Round)
+                    drawLine(if (focused) accent else secondary.copy(alpha = .65f),
+                        Offset(x, top), Offset(x, top + thumb), 2.5.dp.toPx(), StrokeCap.Round)
+                }
+            }
+            .padding(end = 10.dp, top = 4.dp, bottom = 4.dp, start = if (scrollable) 6.dp else 0.dp)
+            .verticalScroll(scroll),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         blocks.forEachIndexed { index, block ->
             when (block) {
                 is TvMarkdownBlock.Heading -> {
