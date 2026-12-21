@@ -1,6 +1,7 @@
 package io.github.kkwans.nasfilebrowser.ui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -40,5 +41,12 @@ class TvRemoteGeometryTest {
         assertEquals(110, layout.buttonsTop)
         assertEquals(168, layout.diameter)
         assertEquals(41, layout.dialTop)
+    }
+
+    @Test fun volumeReferenceMarkAppearsOnlyWhenGainExceedsNormalMaximum() {
+        assertNull(remoteVolumeReferenceFraction(100))
+        assertNull(remoteVolumeReferenceFraction(80))
+        assertEquals(100f / 150f, remoteVolumeReferenceFraction(150)!!, 0.0001f)
+        assertEquals(0.5f, remoteVolumeReferenceFraction(200)!!, 0.0001f)
     }
 }

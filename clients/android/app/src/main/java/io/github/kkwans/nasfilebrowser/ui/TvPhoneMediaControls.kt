@@ -18,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -365,11 +366,16 @@ private fun RemoteSeekKey(seconds: Int, enabled: Boolean, modifier: Modifier, on
     }
 }
 
+internal fun remoteVolumeReferenceFraction(limit: Int): Float? =
+    if (limit > 100) 100f / limit.toFloat() else null
+
 @Composable
 private fun RemoteVolumeSlider(value: Int, limit: Int, modifier: Modifier, showIcon: Boolean = true, onCommit: (Int) -> Unit) {
     var drag by remember(limit) { mutableStateOf<Float?>(null) }
     var pending by remember(limit) { mutableStateOf<Int?>(null) }
     val shown = drag ?: (pending ?: value).toFloat()
+    val referenceFraction = remoteVolumeReferenceFraction(limit)
+    val referenceColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
     val target = pending
     if (target != null) {
         LaunchedEffect(target, target == value) {
@@ -379,16 +385,33 @@ private fun RemoteVolumeSlider(value: Int, limit: Int, modifier: Modifier, showI
     }
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         if (showIcon) FilewayIcon(Art.drawable.fileway_ic_volume_up, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        PlayerSlider(shown, limit.toFloat(), "TV 应用音量", true, { drag = it },
-            finish = {
-                drag?.roundToInt()?.let { next ->
-                    if (next != (pending ?: value)) {
-                        pending = next
-                        onCommit(next)
+        Box(Modifier.weight(1f)) {
+            if (referenceFraction != null) {
+                Box(Modifier.matchParentSize().drawBehind {
+                    val thumbRadius = 5.dp.toPx()
+                    val usableWidth = (size.width - thumbRadius * 2f).coerceAtLeast(0f)
+                    val x = thumbRadius + usableWidth * referenceFraction
+                    val halfHeight = 6.dp.toPx()
+                    drawLine(
+                        color = referenceColor,
+                        start = androidx.compose.ui.geometry.Offset(x, center.y - halfHeight),
+                        end = androidx.compose.ui.geometry.Offset(x, center.y + halfHeight),
+                        strokeWidth = 1.5.dp.toPx(),
+                        cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                    )
+                })
+            }
+            PlayerSlider(shown, limit.toFloat(), "TV 应用音量", true, { drag = it },
+                finish = {
+                    drag?.roundToInt()?.let { next ->
+                        if (next != (pending ?: value)) {
+                            pending = next
+                            onCommit(next)
+                        }
                     }
-                }
-                drag = null
-            }, modifier = Modifier.weight(1f), mediaSurface = false, description = "${shown.roundToInt()}%")
+                    drag = null
+                }, modifier = Modifier.fillMaxWidth(), mediaSurface = false, description = "${shown.roundToInt()}%")
+        }
         Text("${shown.roundToInt()}%", Modifier.widthIn(min = 48.dp), style = FilewayTheme.text.numeric, textAlign = TextAlign.End)
     }
 }

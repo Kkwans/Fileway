@@ -69,7 +69,8 @@ private fun composeRoots(): List<SemanticsNode> = buildList {
 }
 
 internal suspend fun Instrumentation.showSetting(label: String, selected: String? = null) {
-    var scrolled = false
+    var lastRangeValue: Float? = null
+    var lastScrollAtMs = 0L
     var ready = false
     withTimeout(8_000) {
         while (!ready) {
@@ -78,18 +79,25 @@ internal suspend fun Instrumentation.showSetting(label: String, selected: String
                     node.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange) != null &&
                         node.tree().any { it.hasText("界面与显示") }
                 } ?: return@runOnMainSync
+                if (panel.boundsInRoot.width <= 0f || panel.boundsInRoot.left < -2f) return@runOnMainSync
                 val target = panel.tree().firstOrNull { it.hasText(label) } ?: return@runOnMainSync
                 if (selected != null && panel.tree().none {
                         it.config.getOrNull(SemanticsProperties.Selected) == true &&
                             it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("$label，$selected") == true
                     }) return@runOnMainSync
                 val range = panel.config[SemanticsProperties.VerticalScrollAxisRange]
+                val current = range.value()
                 val delta = target.positionInRoot.y - panel.positionInRoot.y - panel.size.height * .08f
-                val remaining = (range.value() + delta).coerceIn(0f, range.maxValue()) - range.value()
+                val remaining = (current + delta).coerceIn(0f, range.maxValue()) - current
                 if (abs(remaining) < 2f && !target.boundsInRoot.isEmpty) {
                     ready = true
-                } else if (!scrolled) {
-                    scrolled = panel.config[SemanticsActions.ScrollBy].action?.invoke(0f, remaining) == true
+                } else {
+                    val now = SystemClock.uptimeMillis()
+                    val settled = lastRangeValue == null || (now - lastScrollAtMs >= 150L && abs(current - lastRangeValue!!) < 0.5f)
+                    if (settled && panel.config[SemanticsActions.ScrollBy].action?.invoke(0f, remaining) == true) {
+                        lastRangeValue = current
+                        lastScrollAtMs = now
+                    }
                 }
             }
             if (!ready) delay(50)
@@ -99,7 +107,8 @@ internal suspend fun Instrumentation.showSetting(label: String, selected: String
 }
 
 internal suspend fun Instrumentation.revealPlaybackQueue(label: String) {
-    var requested = false
+    var lastRangeValue: Float? = null
+    var lastScrollAtMs = 0L
     var visible = false
     withTimeout(8_000) {
         while (!visible) {
@@ -108,15 +117,23 @@ internal suspend fun Instrumentation.revealPlaybackQueue(label: String) {
                     node.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange) != null &&
                         node.tree().any { it.hasText(label) }
                 } ?: return@runOnMainSync
+                if (list.boundsInRoot.width <= 0f || list.boundsInRoot.left < -2f) return@runOnMainSync
                 val button = list.tree().firstOrNull { node ->
                     node.config.getOrNull(SemanticsActions.OnClick) != null && node.tree().any { it.hasText(label) }
                 } ?: return@runOnMainSync
                 val top = button.positionInRoot.y - list.positionInRoot.y
                 if (top >= 0 && top + button.size.height <= list.size.height) {
                     visible = true
-                } else if (!requested) {
+                } else {
+                    val range = list.config[SemanticsProperties.VerticalScrollAxisRange]
+                    val current = range.value()
+                    val now = SystemClock.uptimeMillis()
+                    val settled = lastRangeValue == null || (now - lastScrollAtMs >= 150L && abs(current - lastRangeValue!!) < 0.5f)
                     val shift = top - (list.size.height - button.size.height) / 2f
-                    requested = list.config[SemanticsActions.ScrollBy].action?.invoke(0f, shift) == true
+                    if (settled && list.config[SemanticsActions.ScrollBy].action?.invoke(0f, shift) == true) {
+                        lastRangeValue = current
+                        lastScrollAtMs = now
+                    }
                 }
             }
             if (!visible) delay(50)
