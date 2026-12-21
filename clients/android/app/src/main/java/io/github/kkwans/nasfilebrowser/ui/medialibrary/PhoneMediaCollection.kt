@@ -267,10 +267,16 @@ internal fun PhoneMediaCollectionWorks(
     imageLoader: ImageLoader,
     onBack: () -> Unit,
     onAction: (PhoneMediaAction) -> Unit,
+    collectionKey: String = name,
 ) {
     val heroArt = entries.firstOrNull { it.backdrop != null }?.backdrop ?: entries.firstOrNull()?.poster
     val toneScope = rememberCoroutineScope()
-    var heroTone by remember(name) { mutableStateOf<Color?>(null) }
+    var heroTone by remember(
+        collectionKey,
+        heroArt?.catalog?.assetId,
+        heroArt?.catalog?.revision,
+        heroArt?.endpoint,
+    ) { mutableStateOf<Color?>(null) }
     val animatedTone by animateColorAsState(
         targetValue = heroTone ?: PhoneMediaInk.defaultHeroTone,
         animationSpec = tween(380),
@@ -306,6 +312,11 @@ internal fun PhoneMediaCollectionWorks(
                 PhoneMediaGridLoadMore(gridState, hasMore, loading, problem != null) {
                     onAction(PhoneMediaAction.LoadMore("collection-works"))
                 }
+                io.github.kkwans.nasfilebrowser.ui.FilewayRefresh(
+                    refreshing = loading && entries.isNotEmpty(),
+                    onRefresh = { onAction(PhoneMediaAction.Refresh("collection-works")) },
+                    modifier = Modifier.fillMaxSize(),
+                ) {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(grid.columns),
                     state = gridState,
@@ -454,6 +465,7 @@ internal fun PhoneMediaCollectionWorks(
                 }
             }
         }
+                }
             }
         }
     }

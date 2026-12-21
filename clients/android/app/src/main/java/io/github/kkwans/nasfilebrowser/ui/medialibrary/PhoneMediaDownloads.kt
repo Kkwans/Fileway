@@ -1,5 +1,7 @@
 package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import io.github.kkwans.nasfilebrowser.ui.FilewayPhoneTabs
 
 import android.content.Context
@@ -205,12 +207,35 @@ internal data class PhoneMediaDownloadProposal(val title: String, val choices: L
         enabled = menu == null && deletion == null && !directory && (selecting || expandedInline),
         onBack = ::leave,
     )
+    val downloadPager = rememberPagerState(initialPage = if (completed) 1 else 0) { 2 }
+    val downloadPagerScope = rememberCoroutineScope()
     fun selectDownloadTab(value: Boolean) {
         if (completed == value) return
         completed = value
         selecting = false
         selection = emptySet()
         openedWork = null
+        val target = if (value) 1 else 0
+        if (downloadPager.currentPage != target) {
+            downloadPagerScope.launch { downloadPager.animateScrollToPage(target) }
+        }
+    }
+    LaunchedEffect(completed) {
+        val target = if (completed) 1 else 0
+        if (downloadPager.currentPage != target && !downloadPager.isScrollInProgress) {
+            downloadPager.animateScrollToPage(target)
+        }
+    }
+    LaunchedEffect(downloadPager) {
+        snapshotFlow { downloadPager.settledPage }.collect { page ->
+            val target = page == 1
+            if (target != completed) {
+                completed = target
+                selecting = false
+                selection = emptySet()
+                openedWork = null
+            }
+        }
     }
     @Composable
     fun DownloadsSegmentedCapsule() {
@@ -298,6 +323,7 @@ internal data class PhoneMediaDownloadProposal(val title: String, val choices: L
                     FilewayPhoneTabs(
                         listOf("下载中 (${all.count { !it.complete }})", "已下载 (${all.count { it.complete }})"),
                         selected = if (completed) 1 else 0,
+                        pager = downloadPager,
                     ) { selectDownloadTab(it == 1) }
                     if (all.isNotEmpty()) {
                         Text("共 $totalWorksCount 部 · ${readableSize(totalCachedBytes)}",
@@ -349,51 +375,99 @@ internal data class PhoneMediaDownloadProposal(val title: String, val choices: L
                 }
             }
 
-            if (works.isEmpty()) {
-                val alternate = all.any { it.complete != completed }
-                io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayCenteredEmptyStage(
-                    icon = R.drawable.media_ic_download_simple,
-                    title = if (completed) "暂无已下载内容" else "暂无下载任务",
-                    description = when {
-                        !alternate -> "从影片详情选择片源或剧集，下载后即可离线观看。"
-                        completed -> "下载完成后，影片会出现在这里。"
-                        else -> "已完成的影片可以离线观看。"
-                    },
-                    modifier = Modifier.weight(1f).fillMaxWidth().padding(bottom = navBottom),
-                    actionLabel = if (!alternate) "返回浏览" else if (completed) "查看下载中" else "查看已下载",
-                    onAction = { if (alternate) completed = !completed else onBack() },
-                )
-            } else if (dual) {
-                LaunchedEffect(dual, works.firstOrNull()?.first) {
-                    if ((openedWork == null || works.none { it.first == openedWork }) && works.isNotEmpty()) {
-                        openedWork = works.first().first
+            if (dual) {
+                if (works.isEmpty()) {
+                    val alternate = all.any { it.complete != completed }
+                    io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayCenteredEmptyStage(
+                        icon = R.drawable.media_ic_download_simple,
+                        title = if (completed) "暂无已下载内容" else "暂无下载任务",
+                        description = when {
+                            !alternate -> "从影片详情选择片源或剧集，下载后即可离线观看。"
+                            completed -> "下载完成后，影片会出现在这里。"
+                            else -> "已完成的影片可以离线观看。"
+                        },
+                        modifier = Modifier.weight(1f).fillMaxWidth().padding(bottom = navBottom),
+                        actionLabel = if (!alternate) "返回浏览" else if (completed) "查看下载中" else "查看已下载",
+                        onAction = { if (alternate) selectDownloadTab(!completed) else onBack() },
+                    )
+                } else {
+                    LaunchedEffect(dual, works.firstOrNull()?.first) {
+                        if ((openedWork == null || works.none { it.first == openedWork }) && works.isNotEmpty()) {
+                            openedWork = works.first().first
+                        }
                     }
+                    val expanded = works.firstOrNull { it.first == openedWork }?.second
+                    val splitState = rememberFilewaySplitWorkspaceState(
+                        sceneKey = "media_downloads",
+                        spec = SplitPaneSpec(defaultRatio = 0.38f, minLeftDp = 300f, minRightDp = 360f),
+                    )
+                    FilewaySplitWorkspace(
+                        state = splitState,
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        listPane = { WorksListPane(Modifier.fillMaxSize()) },
+                        detailPane = {
+                            Box(Modifier.fillMaxSize()) {
+                                if (expanded != null) {
+                                    entries(expanded)
+                                } else {
+                                    MediaDownloadsEmptyStage(
+                                        icon = R.drawable.media_ic_film_reel,
+                                        title = "选择一部作品",
+                                        subtitle = "在左侧选择已缓存的影视作品，即可查看分季集数、离线播放或管理下载。",
+                                    )
+                                }
+                            }
+                        },
+                    )
                 }
-                val expanded = works.firstOrNull { it.first == openedWork }?.second
-                val splitState = rememberFilewaySplitWorkspaceState(
-                    sceneKey = "media_downloads",
-                    spec = SplitPaneSpec(defaultRatio = 0.38f, minLeftDp = 300f, minRightDp = 360f),
-                )
-                FilewaySplitWorkspace(
-                    state = splitState,
+            } else {
+                HorizontalPager(
+                    state = downloadPager,
+                    userScrollEnabled = !selecting && openedWork == null,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
-                    listPane = { WorksListPane(Modifier.fillMaxSize()) },
-                    detailPane = {
-                        Box(Modifier.fillMaxSize()) {
-                            if (expanded != null) {
-                                entries(expanded)
-                            } else {
-                                MediaDownloadsEmptyStage(
-                                    icon = R.drawable.media_ic_film_reel,
-                                    title = "选择一部作品",
-                                    subtitle = "在左侧选择已缓存的影视作品，即可查看分季集数、离线播放或管理下载。",
-                                )
+                ) { pageIndex ->
+                    val pageCompleted = pageIndex == 1
+                    val pageRecords = all.filter { it.complete == pageCompleted }
+                    val pageWorks = pageRecords.groupBy { it.mediaWorkId.ifBlank { it.id } }.entries.toList()
+                    if (pageWorks.isEmpty()) {
+                        val alternate = all.any { it.complete != pageCompleted }
+                        io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayCenteredEmptyStage(
+                            icon = R.drawable.media_ic_download_simple,
+                            title = if (pageCompleted) "暂无已下载内容" else "暂无下载任务",
+                            description = when {
+                                !alternate -> "从影片详情选择片源或剧集，下载后即可离线观看。"
+                                pageCompleted -> "下载完成后，影片会出现在这里。"
+                                else -> "已完成的影片可以离线观看。"
+                            },
+                            modifier = Modifier.fillMaxSize().padding(bottom = navBottom),
+                            actionLabel = if (!alternate) "返回浏览" else if (pageCompleted) "查看下载中" else "查看已下载",
+                            onAction = { if (alternate) selectDownloadTab(!pageCompleted) else onBack() },
+                        )
+                    } else if (pageCompleted == completed) {
+                        WorksListPane(Modifier.fillMaxSize())
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp + navBottom),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            pageWorks.forEach { (key, work) ->
+                                item(key = "preview-work/$pageIndex/$key") {
+                                    MediaDownloadWork(
+                                        entries = work,
+                                        selecting = false,
+                                        selection = emptySet(),
+                                        focused = false,
+                                        expanded = false,
+                                        busy = state.busy,
+                                        onClick = { selectDownloadTab(pageCompleted) },
+                                        onSelect = {},
+                                    )
+                                }
                             }
                         }
-                    },
-                )
-            } else {
-                WorksListPane(Modifier.weight(1f).fillMaxWidth())
+                    }
+                }
             }
         }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))

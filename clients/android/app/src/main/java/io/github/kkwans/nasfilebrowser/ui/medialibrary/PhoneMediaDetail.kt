@@ -93,7 +93,14 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
             }
         }
         val detailToneScope = rememberCoroutineScope()
-        var detailHeroTone by remember(state.id) { mutableStateOf<Color?>(null) }
+        val heroArtForTone = state.backdrop ?: state.poster
+        var detailHeroTone by remember(
+            state.scopeKey,
+            state.id,
+            heroArtForTone?.catalog?.assetId,
+            heroArtForTone?.catalog?.revision,
+            heroArtForTone?.endpoint,
+        ) { mutableStateOf<Color?>(null) }
         val animatedDetailTone by androidx.compose.animation.animateColorAsState(
             targetValue = detailHeroTone ?: PhoneMediaInk.defaultHeroTone,
             animationSpec = tween(380),
@@ -116,10 +123,12 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
             val heroHeight = if (isTabletCinematic) {
                 if (maxWidth >= 840.dp && maxWidth > maxHeight) (maxHeight * .65f).coerceIn(380.dp, 620.dp)
                 else (maxHeight * 0.56f).coerceIn(360.dp, 500.dp)
+            } else if (maxHeight < 480.dp) {
+                if (heroUnavailable || heroArt == null) 132.dp else (maxHeight * 0.44f).coerceIn(148.dp, 210.dp)
             } else if (heroUnavailable) 180.dp
             else if (state.backdrop != null) {
-                (maxHeight * 0.48f).coerceIn(300.dp, 440.dp)
-            } else if (state.poster != null) 300.dp else 180.dp
+                (maxHeight * 0.48f).coerceIn(260.dp, 440.dp).coerceAtMost(maxHeight * 0.56f)
+            } else if (state.poster != null) (maxHeight * 0.42f).coerceIn(240.dp, 300.dp) else 180.dp
             val activeWorkScroll = listState
             val collapseThreshold = with(LocalDensity.current) { (heroHeight * .55f).roundToPx() }
             val collapsed by remember(activeWorkScroll, collapseThreshold) { derivedStateOf {
@@ -145,7 +154,16 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
             val inset = if (isTabletCinematic) 32.dp else PhoneMediaSpace.gutterPhone
             val columns = ((maxWidth - inset * 2) / (56.dp * font)).toInt().coerceIn(1, 6)
 
-            val showFullSkeleton = state.loading && state.title == "正在加载" && state.backdrop == null && state.poster == null
+            val wantsInitialSkeleton = state.initialLoading && state.backdrop == null && state.poster == null
+            var showFullSkeleton by remember(state.scopeKey, state.id) { mutableStateOf(false) }
+            LaunchedEffect(wantsInitialSkeleton) {
+                if (wantsInitialSkeleton) {
+                    kotlinx.coroutines.delay(150)
+                    showFullSkeleton = true
+                } else {
+                    showFullSkeleton = false
+                }
+            }
             Crossfade(
                 targetState = showFullSkeleton,
                 animationSpec = tween(240),
@@ -358,9 +376,15 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                     contentPadding = PaddingValues(top = 64.dp + statusTop + 8.dp, bottom = 28.dp + navBottom), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                     contentItems()
                 }
-            } else LazyColumn(Modifier.width(workWidth).fillMaxHeight().align(Alignment.TopCenter).hazeSource(detailHazeState), state = listState,
-                contentPadding = PaddingValues(bottom = (if (state.canPlay) 88.dp else 24.dp) + navBottom),
-                verticalArrangement = Arrangement.spacedBy(16.dp)) { workItems(); contentItems() }
+            } else io.github.kkwans.nasfilebrowser.ui.FilewayRefresh(
+                refreshing = state.refreshing,
+                onRefresh = { onAction(PhoneMediaAction.Refresh("detail")) },
+                modifier = Modifier.width(workWidth).fillMaxHeight().align(Alignment.TopCenter),
+            ) {
+                LazyColumn(Modifier.fillMaxSize().hazeSource(detailHazeState), state = listState,
+                    contentPadding = PaddingValues(bottom = (if (state.canPlay) 88.dp else 24.dp) + navBottom),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)) { workItems(); contentItems() }
+            }
 
             DetailAppBar(state, if (split) true else collapsed, menu, { menu = it }, onAction,
                 imageLoader, Modifier.fillMaxWidth(), overArtwork = !split && workWidth == this@BoxWithConstraints.maxWidth && (state.backdrop != null || isTabletCinematic) && !collapsed,

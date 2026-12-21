@@ -159,10 +159,15 @@ internal fun PhoneMediaPersonWorks(
                 leadingDescription = "返回",
                 onLeadingClick = onBack,
             )
+            io.github.kkwans.nasfilebrowser.ui.FilewayRefresh(
+                refreshing = loading && entries.isNotEmpty(),
+                onRefresh = { onAction(PhoneMediaAction.Refresh("person-works")) },
+                modifier = Modifier.weight(1f).fillMaxSize(),
+            ) {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(grid.columns),
                 state = gridState,
-                modifier = Modifier.weight(1f).fillMaxSize(),
+                modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     start = grid.pageInset,
                     end = grid.pageInset,
@@ -310,6 +315,7 @@ internal fun PhoneMediaPersonWorks(
                         PhoneDetailLoading("正在加载更多作品")
                     }
                 }
+            }
             }
         }
     }

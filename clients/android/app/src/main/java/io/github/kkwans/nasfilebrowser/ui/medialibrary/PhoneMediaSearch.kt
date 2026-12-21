@@ -1,6 +1,13 @@
 package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.launch
 import io.github.kkwans.nasfilebrowser.ui.FilewayPhoneTabs
+import io.github.kkwans.nasfilebrowser.ui.FilewayRefresh
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
@@ -263,6 +270,23 @@ internal fun PhoneMediaSearch(
         if (canSearchCollections) add(MediaSearchMode.COLLECTIONS to "合集")
         if (canSearchFiles) add(MediaSearchMode.FILES to "文件")
     }
+    val selectedIndex = modes.indexOfFirst { it.first == mode }.coerceAtLeast(0)
+    val pagerState = rememberPagerState(initialPage = selectedIndex) { modes.size }
+    val pagerScope = rememberCoroutineScope()
+    val latestModes by rememberUpdatedState(modes)
+    val latestMode by rememberUpdatedState(mode)
+    val latestAction by rememberUpdatedState(onAction)
+    LaunchedEffect(selectedIndex, modes.size) {
+        if (selectedIndex in modes.indices && pagerState.currentPage != selectedIndex && !pagerState.isScrollInProgress) {
+            pagerState.animateScrollToPage(selectedIndex)
+        }
+    }
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }.collect { page ->
+            val target = latestModes.getOrNull(page)?.first ?: return@collect
+            if (target != latestMode) latestAction(PhoneMediaAction.SearchMode(target))
+        }
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(colors.background)) {
         val pageInset = phoneMediaGridSpec(maxWidth, LocalDensity.current.fontScale).pageInset
@@ -287,8 +311,9 @@ internal fun PhoneMediaSearch(
                     autoFocus = query.isBlank() && !searched,
                 )
                 if (phone) {
-                    FilewayPhoneTabs(modes.map { it.second }, modes.indexOfFirst { it.first == mode }) {
-                        onAction(PhoneMediaAction.SearchMode(modes[it].first))
+                    FilewayPhoneTabs(modes.map { it.second }, selectedIndex, pager = pagerState) { target ->
+                        pagerScope.launch { pagerState.animateScrollToPage(target) }
+                        onAction(PhoneMediaAction.SearchMode(modes[target].first))
                     }
                 } else Surface(
                     shape = CircleShape,
@@ -312,9 +337,39 @@ internal fun PhoneMediaSearch(
             }
             HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.55f))
 
-            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                searchStates.SaveableStateProvider(mode.name) {
-                    val gridColumns = when (mode) {
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                key = { modes[it].first.name },
+            ) { pageIndex ->
+                val pageMode = modes[pageIndex].first
+                val pageBusy = when (pageMode) {
+                    MediaSearchMode.WORKS -> loading
+                    MediaSearchMode.PEOPLE -> peopleLoading
+                    MediaSearchMode.FILES -> filesLoading
+                    MediaSearchMode.COLLECTIONS -> collectionsLoading
+                }
+                val pageIssue = when (pageMode) {
+                    MediaSearchMode.WORKS -> problem
+                    MediaSearchMode.PEOPLE -> peopleProblem
+                    MediaSearchMode.FILES -> filesProblem
+                    MediaSearchMode.COLLECTIONS -> collectionsProblem
+                }
+                val pageMore = when (pageMode) {
+                    MediaSearchMode.WORKS -> hasMore
+                    MediaSearchMode.PEOPLE -> peopleHasMore
+                    MediaSearchMode.FILES -> filesHasMore
+                    MediaSearchMode.COLLECTIONS -> collectionsHasMore
+                }
+                val pageEmpty = when (pageMode) {
+                    MediaSearchMode.WORKS -> entries.isEmpty()
+                    MediaSearchMode.PEOPLE -> people.isEmpty()
+                    MediaSearchMode.FILES -> files.isEmpty()
+                    MediaSearchMode.COLLECTIONS -> collections.isEmpty()
+                }
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                searchStates.SaveableStateProvider(pageMode.name) {
+                    val gridColumns = when (pageMode) {
                         MediaSearchMode.WORKS -> phoneMediaGridSpec(maxWidth, LocalDensity.current.fontScale).columns
                         MediaSearchMode.PEOPLE -> if (maxWidth >= 840.dp) 3 else if (maxWidth >= 600.dp) 2 else 1
                         MediaSearchMode.COLLECTIONS -> if (maxWidth >= 840.dp) 3 else if (maxWidth >= 600.dp) 2 else 1
@@ -328,10 +383,16 @@ internal fun PhoneMediaSearch(
                             lastQuery = query
                         }
                     }
-                    PhoneMediaGridLoadMore(gridState, more, busy, issue != null, enabled = searched) {
+                    PhoneMediaGridLoadMore(gridState, pageMore, pageBusy, pageIssue != null, enabled = searched && pageMode == mode) {
                         onAction(PhoneMediaAction.LoadMoreSearch)
                     }
                     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                    FilewayRefresh(
+                        refreshing = searched && pageBusy && !pageEmpty,
+                        onRefresh = { if (searched) onAction(PhoneMediaAction.Refresh("search")) },
+                        enabled = searched,
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(gridColumns),
                         state = gridState,
@@ -343,9 +404,9 @@ internal fun PhoneMediaSearch(
                             bottom = 24.dp + navBottom,
                         ),
                         horizontalArrangement = Arrangement.spacedBy(FilewaySpace.content),
-                        verticalArrangement = Arrangement.spacedBy(if (mode == MediaSearchMode.WORKS) FilewaySpace.page else 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (pageMode == MediaSearchMode.WORKS) FilewaySpace.page else 12.dp),
                     ) {
-                        if (phoneMediaSearchShowsIntro(searched, busy) && issue == null) {
+                        if (phoneMediaSearchShowsIntro(searched, pageBusy) && pageIssue == null) {
                             item(key = "search-intro", span = { GridItemSpan(maxLineSpan) }) {
                                 Box(Modifier.fillMaxWidth().padding(top = 40.dp, bottom = 24.dp), contentAlignment = Alignment.Center) {
                                     Surface(
@@ -390,12 +451,12 @@ internal fun PhoneMediaSearch(
                                 }
                             }
                         }
-                        if (busy && mode == MediaSearchMode.WORKS && entries.isEmpty()) {
+                        if (pageBusy && pageMode == MediaSearchMode.WORKS && entries.isEmpty()) {
                             items(List(gridColumns * 2) { it }, key = { "search-skeleton/$it" }) { PhonePosterSkeleton() }
-                        } else if (busy && empty) {
+                        } else if (pageBusy && pageEmpty) {
                             item(key = "loading", span = { GridItemSpan(maxLineSpan) }) {
                                 PhoneDetailLoading(
-                                    when (mode) {
+                                    when (pageMode) {
                                         MediaSearchMode.WORKS -> "正在搜索影视作品"
                                         MediaSearchMode.PEOPLE -> "正在搜索演职人员"
                                         MediaSearchMode.FILES -> "正在搜索媒体文件"
@@ -404,22 +465,22 @@ internal fun PhoneMediaSearch(
                                 )
                             }
                         }
-                        if (issue != null && empty) {
+                        if (pageIssue != null && pageEmpty) {
                             item(key = "problem", span = { GridItemSpan(maxLineSpan) }) {
-                                MediaProblemCard(issue, { onAction(PhoneMediaAction.Retry("search")) })
+                                MediaProblemCard(pageIssue, { onAction(PhoneMediaAction.Retry("search")) })
                             }
                         }
-                        if (phoneMediaSearchShowsEmpty(searched, empty, busy, issue != null, more)) {
+                        if (phoneMediaSearchShowsEmpty(searched, pageEmpty, pageBusy, pageIssue != null, pageMore)) {
                             item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
                                 FilewayEmptyState(
                                     Art.drawable.fileway_ic_search,
-                                    when (mode) {
+                                    when (pageMode) {
                                         MediaSearchMode.WORKS -> "没有找到相关作品"
                                         MediaSearchMode.PEOPLE -> "没有找到相关人物"
                                         MediaSearchMode.FILES -> "没有找到相关文件"
                                         MediaSearchMode.COLLECTIONS -> "没有找到相关合集"
                                     },
-                                    when (mode) {
+                                    when (pageMode) {
                                         MediaSearchMode.WORKS -> "试试缩短片名、切换原名或检查其他分类。"
                                         MediaSearchMode.PEOPLE -> "试试使用姓名中的一部分。"
                                         MediaSearchMode.FILES -> "试试使用文件名中的一部分。"
@@ -428,7 +489,7 @@ internal fun PhoneMediaSearch(
                                 )
                             }
                         }
-                        if (searched && empty && !busy && issue == null && more) {
+                        if (searched && pageEmpty && !pageBusy && pageIssue == null && pageMore) {
                             item(key = "partial", span = { GridItemSpan(maxLineSpan) }) {
                                 Text(
                                     "仍在查找，可继续加载更多结果",
@@ -438,7 +499,7 @@ internal fun PhoneMediaSearch(
                                 )
                             }
                         }
-                        when (mode) {
+                        when (pageMode) {
                             MediaSearchMode.WORKS -> items(entries, key = { "search/${it.id}" }) { entry ->
                                 MediaPosterCard(entry, imageLoader, display.showCardRatings) {
                                     onAction(PhoneMediaAction.OpenItem(entry.id))
@@ -460,23 +521,25 @@ internal fun PhoneMediaSearch(
                                 }
                             }
                         }
-                        if (issue != null && !empty) {
+                        if (pageIssue != null && !pageEmpty) {
                             item(key = "tail-problem", span = { GridItemSpan(maxLineSpan) }) {
-                                MediaProblemCard(issue, { onAction(PhoneMediaAction.Retry("search")) })
+                                MediaProblemCard(pageIssue, { onAction(PhoneMediaAction.Retry("search")) })
                             }
                         }
-                        if (busy && !empty) {
+                        if (pageBusy && !pageEmpty) {
                             item(key = "tail-loading", span = { GridItemSpan(maxLineSpan) }) {
                                 PhoneDetailLoading("正在加载更多结果")
                             }
                         }
-                        if (more && !busy && issue == null) {
+                        if (pageMore && !pageBusy && pageIssue == null) {
                             item(key = "more", span = { GridItemSpan(maxLineSpan) }) {
                                 MediaPaging("search", false, true, onAction)
                             }
                         }
                     }
+                    }
                 }
+            }
             }
         }
     }

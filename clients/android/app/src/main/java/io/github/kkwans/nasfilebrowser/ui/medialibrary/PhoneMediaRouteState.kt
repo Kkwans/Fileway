@@ -953,12 +953,12 @@ internal class PhoneMediaRouteState(
         collection = null; collectionName = ""; collectionWorks = emptyList(); collectionWorksCursor = null; collectionWorksProblem = null; collectionWorksLoading = false
     }
 
-    fun loadCollectionWorks(reset: Boolean) {
+    fun loadCollectionWorks(reset: Boolean, preserveExisting: Boolean = false) {
         val ref = collection ?: return
         if (!reset && (collectionWorksLoading || collectionWorksCursor == null)) return
         collectionWorksJob?.cancel()
         val cursor = if (reset) null else collectionWorksCursor
-        if (reset) { collectionWorks = emptyList(); collectionWorksCursor = null }
+        if (reset && !preserveExisting) { collectionWorks = emptyList(); collectionWorksCursor = null }
         collectionWorksLoading = true; collectionWorksProblem = null
         collectionWorksJob = scope.launch {
             val result = repository.collectionWorks(ref, cursor = cursor)
@@ -1076,12 +1076,12 @@ internal class PhoneMediaRouteState(
         }
     }
 
-    fun loadPersonWorks(reset: Boolean) {
+    fun loadPersonWorks(reset: Boolean, preserveExisting: Boolean = false) {
         val ref = person ?: return
         if (!reset && (personWorksLoading || personWorksCursor == null)) return
         personWorksJob?.cancel()
         val cursor = if (reset) null else personWorksCursor
-        if (reset) { personWorks = emptyList(); personWorksCursor = null }
+        if (reset && !preserveExisting) { personWorks = emptyList(); personWorksCursor = null }
         personWorksLoading = true; personWorksProblem = null
         personWorksJob = scope.launch {
             val response = repository.personWorks(ref, cursor = cursor)
@@ -1320,6 +1320,16 @@ internal class PhoneMediaRouteState(
         resetUserStateWrite()
         clearDetailContent()
         detailRef = null; detailLoading = false; detailProblem = null
+    }
+
+    fun refreshSearch() {
+        if (!supported || searchedQuery.isBlank()) return
+        when (searchMode) {
+            MediaSearchMode.WORKS -> loadSearch(reset = true, discardCurrent = false)
+            MediaSearchMode.PEOPLE -> loadPeople(reset = true, discardCurrent = false)
+            MediaSearchMode.FILES -> loadFiles(reset = true, discardCurrent = false)
+            MediaSearchMode.COLLECTIONS -> loadCollections(reset = true, discardCurrent = false)
+        }
     }
 
     fun loadDetail() {

@@ -771,6 +771,13 @@ internal fun PhoneMediaRoute(
                 "credits" -> route.loadCredits(reset = true)
                 else -> Unit
             }
+            is PhoneMediaAction.Refresh -> when (intent.section) {
+                "detail" -> route.loadDetail()
+                "collection-works" -> route.loadCollectionWorks(reset = true, preserveExisting = true)
+                "person-works" -> route.loadPersonWorks(reset = true, preserveExisting = true)
+                "search" -> route.refreshSearch()
+                else -> Unit
+            }
             is PhoneMediaAction.LoadMore -> when (intent.section) {
                 "catalog" -> route.loadCatalog(reset = false)
                 "continue" -> watch.load(reset = false)
@@ -1139,7 +1146,7 @@ internal fun PhoneMediaRoute(
                             val visibleRef = repository.catalogRef(pageLibrary, pageItem)
                             val details = rememberOverlayFrame(route, page, target) {
                                 if (!route.isCurrentDetail(visibleRef)) {
-                                    PhoneMediaDetailState(session.owner, key(visibleRef), "", "正在加载", loading = true)
+                                    PhoneMediaDetailState(session.owner, key(visibleRef), "", "", loading = true, initialLoading = true)
                                 } else {
                                     val series = route.detail?.detail?.item?.kind == MediaItemKind.SERIES
                                     val checkpoint = watching.items.firstOrNull { entry ->
@@ -1149,7 +1156,9 @@ internal fun PhoneMediaRoute(
                                     route.detailState(session.owner, key(visibleRef), preferredSource, checkpoint)
                                         .copy(canHandoff = onHandoff != null && route.detail?.card?.actions?.can(MediaCatalogAction.PLAY) == true,
                                             jumpBusy = episodeJumpBusy, jumpProblem = episodeJumpProblem,
-                                            downloadBusy = mediaDownloadBusy, downloadProblem = mediaDownloadProblem)
+                                            downloadBusy = mediaDownloadBusy, downloadProblem = mediaDownloadProblem,
+                                            initialLoading = route.detail == null && route.detailLoading,
+                                            refreshing = route.detail != null && route.detailLoading)
                                 }
                             }
                             LaunchedEffect(active, details.sourceItemId) {
@@ -1171,7 +1180,8 @@ internal fun PhoneMediaRoute(
                                         route.collectionWorksProblem, route.collectionWorksCursor != null)
                                 }
                                 PhoneMediaCollectionWorks(collection.name, works.entries, works.loading,
-                                    works.problem, active && works.hasMore, imageLoader, onBack = ::back, onAction = pageAction)
+                                    works.problem, active && works.hasMore, imageLoader, onBack = ::back, onAction = pageAction,
+                                    collectionKey = "${collection.libraryId}/${collection.collectionId}")
                             }
                         }
                     } else if (personPage != null) {

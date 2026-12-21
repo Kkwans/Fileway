@@ -104,7 +104,9 @@ internal data class PhoneMediaDetailState(val scopeKey: String, val id: String, 
     val canOpenPeople: Boolean = true, val canOpenEpisodeDetails: Boolean = true,
     val canSelectEpisodeSources: Boolean = true, val canEditMetadata: Boolean = false,
     val canRefreshMetadata: Boolean = false,
-    val resumeProgress: Float? = null, val resumeLabel: String? = null)
+    val resumeProgress: Float? = null, val resumeLabel: String? = null,
+    val initialLoading: Boolean = false,
+    val refreshing: Boolean = false)
 
 internal data class MediaSourceOption(val id: String, val editionId: String, val edition: String,
     val name: String, val library: String, val specifications: String, val audio: String? = null,
@@ -180,6 +182,7 @@ internal sealed interface PhoneMediaAction {
     data object ViewAllCatalog : PhoneMediaAction
     data object ViewAllSeries : PhoneMediaAction
     data class Retry(val section: String) : PhoneMediaAction
+    data class Refresh(val section: String) : PhoneMediaAction
     data class LoadMore(val section: String) : PhoneMediaAction
     data class SetCarouselAutoAdvance(val enabled: Boolean) : PhoneMediaAction
     data class Play(val id: String, val fromStart: Boolean = false, val kind: MediaTargetKind = MediaTargetKind.ITEM) : PhoneMediaAction

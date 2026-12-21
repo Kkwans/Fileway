@@ -22,17 +22,17 @@ data class RecentAccessEntry(
 }
 
 fun parseRecentAccessEntry(row: JSONObject): RecentAccessEntry {
-    val id = row.get("id") as? String ?: error("最近访问缺少记录标识")
-    val path = row.get("path") as? String ?: error("最近访问缺少路径")
-    val name = row.get("name") as? String ?: error("最近访问缺少名称")
-    val isDir = row.get("isDir") as? Boolean ?: error("最近访问类型无效")
-    val rawTime = row.get("accessedAt")
+    val id = row.opt("id") as? String ?: error("最近访问缺少记录标识")
+    val path = row.opt("path") as? String ?: error("最近访问缺少路径")
+    val name = row.opt("name") as? String ?: error("最近访问缺少名称")
+    val isDir = row.opt("isDir") as? Boolean ?: error("最近访问类型无效")
+    val rawTime = row.opt("accessedAt")
     val time = if (rawTime is Number) rawTime.toString().toLongOrNull() else null
     require(id.isNotBlank() && name.isNotEmpty() && validRecentAccessPath(path) && time != null && time > 0) {
         "服务器返回了无效的最近访问记录"
     }
-    val wire = if (row.has("wirePath")) row.get("wirePath") as? String ?: error("最近访问原始路径格式无效") else null
-    val verified = if (row.has("pathVerified")) row.get("pathVerified") as? Boolean ?: error("最近访问路径状态无效") else null
+    val wire = if (row.has("wirePath")) row.opt("wirePath") as? String ?: error("最近访问原始路径格式无效") else null
+    val verified = if (row.has("pathVerified")) row.opt("pathVerified") as? Boolean ?: error("最近访问路径状态无效") else null
     if (wire != null) {
         recentAccessWireIdentity(wire)
         decodeRecentAccessWirePath(wire)?.let { require(it == path) { "最近访问路径与原始路径不一致" } }
@@ -122,10 +122,17 @@ private fun decodeRecentAccessWirePath(wire: String): String? = runCatching {
 
 fun recentAccessFailure(error: Exception, recording: Boolean): String {
     val action = if (recording) "该次访问未同步。" else ""
+    val fallback = if (recording) "最近访问记录失败，请稍后重试" else "最近访问读取失败，请重试"
     return action + when ((error as? ServiceException)?.status) {
         401 -> "登录已过期，请重新连接后重试"
         403 -> if (recording) "当前账号没有记录该路径的权限" else "当前账号没有读取最近访问的权限"
         404, 405, 501 -> if (recording) "服务器不支持最近访问接口，或该路径已不存在" else "服务器未提供最近访问接口，请检查服务器版本"
-        else -> error.message ?: if (recording) "最近访问记录失败，请稍后重试" else "最近访问读取失败，请重试"
+        else -> {
+            val raw = error.message?.trim().orEmpty()
+            val safeLocalized = raw.isNotEmpty() &&
+                !raw.contains("No value for", ignoreCase = true) &&
+                raw.any { it.code > 0x7F }
+            if (safeLocalized) raw else fallback
+        }
     }
 }

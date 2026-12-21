@@ -58,7 +58,15 @@ import kotlinx.coroutines.launch
             files = model.subtitleFiles(path, wire)
                 .filter { !it.directory || !FileVisibilityRules.isSystemOrHidden(it.name) }
         }
-        catch (e: Exception) { if (e is CancellationException) throw e; error = e.message ?: "目录读取失败，请重试" }
+        catch (e: Exception) {
+            if (e is CancellationException) throw e
+            error = when {
+                e is io.github.kkwans.nasfilebrowser.data.ServiceException && e.status in setOf(401, 403) -> "登录状态已失效或无权访问此目录"
+                e is io.github.kkwans.nasfilebrowser.data.ServiceException && e.status == 404 -> "目录不存在或已移动"
+                e is java.io.IOException -> "网络连接失败，无法读取目录，请重试"
+                else -> "目录读取失败，请重试"
+            }
+        }
         finally { busy = false }
     }
     Column {
@@ -80,7 +88,18 @@ import kotlinx.coroutines.launch
                     else scope.launch {
                         busy = true; error = null; selected = key; failed = null; userCancelled = false
                         try { model.addExternalSubtitle(file); chosen() }
-                        catch (e: Exception) { if (e is CancellationException) throw e; if (!userCancelled) failed = key to (e.message ?: "字幕加载失败，点击重试") }
+                        catch (e: Exception) {
+                            if (e is CancellationException) throw e
+                            if (!userCancelled) {
+                                val reason = when {
+                                    e is io.github.kkwans.nasfilebrowser.data.ServiceException && e.status in setOf(401, 403) -> "登录状态已失效或无权读取此字幕"
+                                    e is io.github.kkwans.nasfilebrowser.data.ServiceException && e.status == 404 -> "字幕文件不存在"
+                                    e is java.io.IOException -> "网络连接中断，字幕加载失败"
+                                    else -> "字幕加载失败"
+                                }
+                                failed = key to reason
+                            }
+                        }
                         finally { busy = false; selected = null }
                     }
                 }, icon = fileArtworkIcon(file.name, file.directory, file.type), onDetails = { details = file },
