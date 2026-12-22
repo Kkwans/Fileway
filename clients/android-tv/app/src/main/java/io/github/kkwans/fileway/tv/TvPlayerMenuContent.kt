@@ -648,7 +648,7 @@ private fun TvSpeedEditor(
                     }
                 }
                 Box(Modifier.fillMaxWidth().height(.75.dp).background(Color.White.copy(alpha = .07f)))
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text("精细微调", style = tvTextStyle(12, 16, FontWeight.Medium), color = TvPlayerDesign.accent.copy(alpha = .85f))
                         Spacer(Modifier.weight(1f))
@@ -657,7 +657,7 @@ private fun TvSpeedEditor(
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalAlignment = Alignment.Top,
                     ) {
                         TvSpeedStepButton(
                             label = "−",
@@ -665,30 +665,32 @@ private fun TvSpeedEditor(
                             enabled = rate > 0.105f,
                             onClick = { applyRate(((rate - 0.05f) * 100f).roundToInt() / 100f) },
                             modifier = focus.target("speed-minus", preferred == "speed-minus",
-                                Modifier.width(44.dp).height(36.dp).focusRequester(minusBtn).focusProperties {
+                                Modifier.padding(top = 6.dp).width(44.dp).height(36.dp).focusRequester(minusBtn).focusProperties {
                                     up = presets.firstOrNull()?.key?.let(presetFocus::getValue) ?: focus.header
                                     right = slider
                                     left = if (!isNormal) resetBtn else FocusRequester.Cancel
                                 }),
                         )
-                        TvPlayerRange(
-                            "微调倍速", rate, .1f..5f, .01f, ::tvPlaybackRate,
-                            focus.target("custom-speed", preferred == "custom-speed",
-                                Modifier.weight(1f).focusRequester(slider).focusProperties {
-                                    up = (presets.firstOrNull { it.selected } ?: presets.getOrNull(presets.size / 2))
-                                        ?.key?.let(presetFocus::getValue) ?: focus.header
-                                    left = minusBtn
-                                    right = plusBtn
-                                }),
-                            expandTrack = true, accelerate = true, onCommit = applyRate,
-                        )
+                        Box(Modifier.weight(1f)) {
+                            TvPlayerRange(
+                                "微调倍速", rate, .1f..5f, .01f, ::tvPlaybackRate,
+                                focus.target("custom-speed", preferred == "custom-speed",
+                                    Modifier.focusRequester(slider).focusProperties {
+                                        up = (presets.firstOrNull { it.selected } ?: presets.getOrNull(presets.size / 2))
+                                            ?.key?.let(presetFocus::getValue) ?: focus.header
+                                        left = minusBtn
+                                        right = plusBtn
+                                    }),
+                                expandTrack = true, accelerate = true, onCommit = applyRate,
+                            )
+                        }
                         TvSpeedStepButton(
                             label = "+",
                             description = "加速 0.05 倍",
                             enabled = rate < 4.995f,
                             onClick = { applyRate(((rate + 0.05f) * 100f).roundToInt() / 100f) },
                             modifier = focus.target("speed-plus", preferred == "speed-plus",
-                                Modifier.width(44.dp).height(36.dp).focusRequester(plusBtn).focusProperties {
+                                Modifier.padding(top = 6.dp).width(44.dp).height(36.dp).focusRequester(plusBtn).focusProperties {
                                     up = presets.lastOrNull()?.key?.let(presetFocus::getValue) ?: focus.header
                                     left = slider
                                     right = FocusRequester.Cancel
