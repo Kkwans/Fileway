@@ -16,7 +16,6 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.geometry.Offset
 import io.github.kkwans.fileway.tv.medialibrary.MediaArtwork
@@ -52,7 +51,7 @@ internal fun Modifier.preferencePanel(): Modifier {
 private val panelShape = RoundedCornerShape(18.dp)
 
 @Composable
-internal fun Modifier.preferencePill() = border(.75.dp, LocalTvSurfaces.current.outline, CircleShape)
+internal fun Modifier.preferencePill() = border(.75.dp, LocalTvSurfaces.current.outline, RoundedCornerShape(10.dp))
 
 @Composable
 private fun Modifier.preferenceRule(): Modifier {
@@ -136,26 +135,8 @@ internal fun TvPreferencesPanel(
         }
         if (!scrollPreview) preview()
         val scroll = rememberScrollState()
-        val mark = LocalTvSurfaces.current.secondaryText
         Column(Modifier.weight(1f, fill = false).fillMaxWidth().preferencePanel()
-            .drawWithContent {
-                drawContent()
-                val range = scroll.maxValue
-                if (range in 1 until Int.MAX_VALUE) {
-                    // Stay in the inset, clear of focus surfaces and the rounded corners.
-                    val edge = 18.dp.toPx()
-                    val track = size.height - edge * 2
-                    if (track <= 0f) return@drawWithContent
-                    val x = size.width - 5.dp.toPx()
-                    val viewport = scroll.viewportSize.toFloat()
-                    val thumb = (track * viewport / (viewport + range))
-                        .coerceIn(minOf(track, 24.dp.toPx()), track)
-                    val y = edge + (track - thumb) * scroll.value / range
-                    drawLine(mark.copy(alpha = .19f), Offset(x, edge), Offset(x, edge + track), 1.dp.toPx())
-                    drawLine(mark.copy(alpha = .86f), Offset(x, y), Offset(x, y + thumb), 2.5.dp.toPx(), StrokeCap.Round)
-                }
-            }
-            .padding(vertical = 3.dp).verticalScroll(scroll).padding(horizontal = 8.dp)
+            .padding(vertical = 4.dp).verticalScroll(scroll).padding(horizontal = 10.dp)
             .focusRequester(first).focusRestorer(fallback).focusGroup()) {
             if (scrollPreview) {
                 preview()
@@ -168,9 +149,9 @@ internal fun TvPreferencesPanel(
                         model.setDisplayPreferences(display.copy(fontPercent = it))
                     }
                     PreferenceSlider("屏幕安全区", state.safePercent, 0..8, "%", done, model::setSafePercent)
+                    PreferenceSlider("文件网格列数", state.gridColumns, 2..6, " 列", done, model::setColumns)
                     TvOptionRow("校准屏幕边界", calibrate, Modifier.preferenceRule().focusRequester(calibration),
                         value = "查看安全区", destination = true, dense = true)
-                    PreferenceSlider("文件网格列数", state.gridColumns, 2..6, " 列", done, model::setColumns)
                 }
                 TvSettingsSection.MOTION -> {
                     PreferenceChoices(modeLabels, display.motionMode, selectedMode) {
@@ -375,55 +356,89 @@ private fun PauseInfoPreview(model: TvModel, state: TvState, mode: TvPauseInfoMo
 @Composable
 private fun <T : Enum<T>> PreferenceChoices(
     choices: Map<T, String>, selected: T, selectedFocus: FocusRequester,
-    title: String? = null, onPreview: ((T?) -> Unit)? = null, onSelect: (T) -> Unit,
+    title: String? = null, divider: Boolean = false,
+    onPreview: ((T?) -> Unit)? = null, onSelect: (T) -> Unit,
 ) {
-    val labelStyle = MaterialTheme.typography.labelMedium
-    val titleStyle = MaterialTheme.typography.bodyLarge
-    val measurer = rememberTextMeasurer()
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val choiceWidth = with(LocalDensity.current) {
-            choices.values.maxOf { measurer.measure(it, labelStyle).size.width }.toDp() + 48.dp
+    val dark = LocalTvRibbonDark.current
+    val colors = if (dark) TvRibbonColors.dark else TvRibbonColors.light
+    val enabled = LocalTvInteractive.current
+    val trackShape = RoundedCornerShape(10.dp)
+    val thumbShape = RoundedCornerShape(7.dp)
+    val labelWidth = 108.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .then(if (divider) Modifier.preferenceRule() else Modifier)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (title != null) {
+            Text(title, Modifier.width(labelWidth), style = tvTextStyle(16, 24), maxLines = 1)
         }
-        val titleWidth = with(LocalDensity.current) {
-            if (title == null) 0.dp else measurer.measure(title, titleStyle).size.width.toDp() + 28.dp
-        }
-        val gap = 4.dp
-        val allChoices = choiceWidth * choices.size + gap * (choices.size - 1)
-        val inline = maxWidth >= titleWidth + allChoices
-        val columns = when {
-            maxWidth >= allChoices -> choices.size
-            choices.size == 4 && maxWidth >= choiceWidth * 2 + gap -> 2
-            else -> 1
-        }
-        Column {
-            if (title != null && !inline) {
-                Text(title, Modifier.padding(start = 12.dp, top = 8.dp), style = titleStyle)
-            }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (title != null && inline) {
-                    Text(title, Modifier.width(titleWidth).padding(start = 12.dp), style = titleStyle)
-                }
-                FlowRow(Modifier.weight(1f).onFocusChanged { if (!it.hasFocus) onPreview?.invoke(null) }
-                    .selectableGroup().focusGroup(), maxItemsInEachRow = columns,
-                    horizontalArrangement = Arrangement.spacedBy(gap)) {
-                    choices.forEach { (mode, label) ->
-                        val checked = mode == selected
-                        TvRibbonAction({ onSelect(mode) }, Modifier.weight(1f)
-                            .then(if (checked) Modifier.focusRequester(selectedFocus) else Modifier)
-                            .onFocusChanged { if (it.isFocused) onPreview?.invoke(mode) }
-                            .semantics {
-                                role = Role.RadioButton
-                                contentDescription = if (title != null) "$title，$label" else label
-                            }, selected = checked, quiet = true) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically) {
-                                if (checked) {
-                                    Icon(painterResource(Art.drawable.fileway_ic_check), null, Modifier.size(18.dp))
-                                    Spacer(Modifier.width(3.dp))
-                                }
-                                Text(label, style = labelStyle)
-                            }
+        Row(
+            Modifier.weight(1f).height(36.dp)
+                .clip(trackShape)
+                .background(if (dark) Color(0x550A1316) else colors.canvas.copy(alpha = .55f))
+                .border(.75.dp, LocalTvSurfaces.current.outline.copy(alpha = .45f), trackShape)
+                .padding(3.dp)
+                .onFocusChanged { if (!it.hasFocus) onPreview?.invoke(null) }
+                .selectableGroup().focusGroup(),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            choices.forEach { (mode, label) ->
+                val checked = mode == selected
+                var focused by remember { mutableStateOf(false) }
+                val interaction = remember { MutableInteractionSource() }
+                val hovered by interaction.collectIsHoveredAsState()
+                Surface(
+                    onClick = { onSelect(mode) },
+                    enabled = enabled,
+                    interactionSource = interaction,
+                    modifier = Modifier.weight(1f).fillMaxHeight()
+                        .then(if (checked) Modifier.focusRequester(selectedFocus) else Modifier)
+                        .onFocusChanged {
+                            focused = it.isFocused
+                            if (it.isFocused) onPreview?.invoke(mode)
                         }
+                        .hoverable(interaction, enabled)
+                        .tvTouch({ onSelect(mode) }, enabled, interaction)
+                        .semantics {
+                            role = Role.RadioButton
+                            this.selected = checked
+                            contentDescription = if (title != null) "$title，$label" else label
+                        },
+                    shape = ClickableSurfaceDefaults.shape(thumbShape),
+                    scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = 1f),
+                    border = ClickableSurfaceDefaults.border(
+                        border = if (checked && !focused) Border(androidx.compose.foundation.BorderStroke(.75.dp, colors.accent.copy(alpha = .55f)), shape = thumbShape) else Border.None,
+                        focusedBorder = Border.None,
+                    ),
+                    colors = ClickableSurfaceDefaults.colors(
+                        containerColor = when {
+                            checked -> colors.selected
+                            hovered -> colors.selected.copy(alpha = .45f)
+                            else -> Color.Transparent
+                        },
+                        contentColor = when {
+                            checked -> colors.accent
+                            hovered -> colors.text
+                            else -> colors.secondary
+                        },
+                        focusedContainerColor = colors.focus,
+                        focusedContentColor = colors.onAccent,
+                        pressedContainerColor = colors.accent,
+                        pressedContentColor = colors.onAccent,
+                        disabledContainerColor = Color.Transparent,
+                        disabledContentColor = colors.secondary,
+                    ),
+                ) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            label,
+                            style = tvTextStyle(13.5f, 18f, if (checked || focused) FontWeight.Medium else FontWeight.Normal),
+                            maxLines = 1,
+                        )
                     }
                 }
             }
@@ -438,11 +453,11 @@ private val readoutLabels = mapOf(
 
 @Composable
 private fun PlaybackIndicators(model: TvModel, state: TvState, done: () -> Unit) {
-    Column(Modifier.fillMaxWidth().preferenceRule()) {
+    Column(Modifier.fillMaxWidth()) {
         PreferenceChoices(readoutLabels, state.clockDisplay, remember { FocusRequester() },
-            title = "北京时间", onSelect = model::setClockDisplay)
+            title = "北京时间", divider = true, onSelect = model::setClockDisplay)
         PreferenceChoices(readoutLabels, state.speedDisplay, remember { FocusRequester() },
-            title = "缓冲速度", onSelect = model::setSpeedDisplay)
+            title = "缓冲速度", divider = true, onSelect = model::setSpeedDisplay)
         PreferenceSlider("时间与速度字号", state.hudTextSize, tvHudSizes, " sp", done, model::setHudTextSize)
     }
 }

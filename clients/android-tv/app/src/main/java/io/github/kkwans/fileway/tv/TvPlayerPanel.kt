@@ -361,6 +361,7 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
 }
 
 /** The dialog keeps the same native focus window while its bottom panel changes pages. */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable internal fun TvPlayerPanel(
     page: TvPlayerPage, safePercent: Int, child: Boolean, depth: Int, audio: Boolean,
     quick: Boolean, hudHeight: androidx.compose.ui.unit.Dp, quickAnchor: Rect?, quickLabels: List<TvQuickLine>,
@@ -425,6 +426,12 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
                     else -> tabPage ?: parentPage
                 }
                 val hasTabs = PanelTabs.any { it.first == category }
+                LaunchedEffect(category, stayOnTab, windowFocused.value, child) {
+                    if (stayOnTab && windowFocused.value && !child && hasTabs) {
+                        withFrameNanos {}
+                        tabFocus[category]?.requestFocus()
+                    }
+                }
                 val panelWidth = (maxWidth - horizontal * 2).coerceAtLeast(0.dp)
                 val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
                 // One group geometry for every tab and child. Only viewport/font changes resize it.
@@ -456,7 +463,8 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
                                     (if (!hasTabs) Modifier.focusRequester(focus.header) else Modifier)
                                         .focusProperties { down = focus.body }))
                             if (hasTabs) {
-                                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).focusGroup(),
+                                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())
+                                    .focusRestorer { tabFocus[category] ?: FocusRequester.Default }.focusGroup(),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                     for ((index, item) in availableTabs.withIndex()) {
                                         val (tab, label) = item
@@ -475,10 +483,12 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
                                                         requestedTab = null
                                                         if (BuildConfig.DEBUG) android.util.Log.d("FilewayTvPanelFocus",
                                                             "page=$page depth=$depth tab=$tab source=${if (movedByRemote) "remote-horizontal" else "focus-system"} pending=${focus.pending}")
-                                                        if (movedByRemote) {
+                                                        if (!current && tab != TvPlayerPage.STORY && (movedByRemote || !focus.pending)) {
                                                             focus.claimFocus()
-                                                            if (!current && tab != TvPlayerPage.STORY) onTab(tab, true)
-                                                        } else if (current && !focus.pending) focus.claimFocus()
+                                                            onTab(tab, true)
+                                                        } else if (current && !focus.pending) {
+                                                            focus.claimFocus()
+                                                        }
                                                     }
                                                 }
                                                 .tvRemoteKeys { event ->
@@ -593,19 +603,27 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
 ) {
     // Material TV's minimum target does not center shorter custom content.
     // Own the 48dp hit area, then inset the visible surface equally.
-    Box(Modifier.fillMaxWidth().height(48.dp).padding(vertical = 2.dp)
+    Box(Modifier.fillMaxWidth().height(48.dp).padding(vertical = 4.dp)
         .background(when {
             focused -> TvPlayerDesign.selected
+            selected -> TvPlayerDesign.selected.copy(alpha = .78f)
             hovered -> TvPlayerDesign.raised
             else -> Color.Transparent
         }, PanelTabShape)
-        .then(if (focused) Modifier.border(2.dp, PanelFocus, PanelTabShape) else Modifier),
+        .then(when {
+            focused -> Modifier.border(1.5.dp, PanelFocus, PanelTabShape)
+            selected -> Modifier.border(1.dp, TvPlayerDesign.accent.copy(alpha = .45f), PanelTabShape)
+            else -> Modifier
+        }),
         contentAlignment = Alignment.Center) {
-        Text(label, Modifier.offset(y = (-1).dp), style = tvTextStyle(16, 23, FontWeight.Medium),
-            color = if (focused) TvPlayerDesign.text else if (selected) TvPlayerDesign.accent else TvPlayerDesign.secondary,
+        Text(label, style = tvTextStyle(16, 22, FontWeight.Medium),
+            color = when {
+                focused -> TvPlayerDesign.text
+                selected -> TvPlayerDesign.accent
+                hovered -> TvPlayerDesign.text
+                else -> TvPlayerDesign.secondary
+            },
             maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (selected) Spacer(Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp)
-            .size(width = 22.dp, height = 2.dp).background(PanelFocus, PanelTabShape))
     }
 }
 
@@ -840,6 +858,8 @@ internal object FullRowVisibility : BringIntoViewSpec {
     label: String, value: Float, range: ClosedFloatingPointRange<Float>, step: Float, format: (Float) -> String,
     modifier: Modifier = Modifier, expandTrack: Boolean = false, accelerate: Boolean = false,
     previewOverVideo: Boolean = false,
+    trackHeight: Dp = 48.dp, boundsGap: Dp = 8.dp,
+    boundsStyle: androidx.compose.ui.text.TextStyle = tvTextStyle(16, 24),
     onCommit: (Float) -> Unit,
 ) {
     val previewPosition = LocalPositionPreview.current
@@ -887,7 +907,7 @@ internal object FullRowVisibility : BringIntoViewSpec {
     val trackShape = TvShape
     @Composable fun Track(trackWidth: Modifier) {
         Canvas(
-            modifier.then(trackWidth).height(48.dp)
+            modifier.then(trackWidth).height(trackHeight)
                 .onFocusChanged {
                     focused = it.isFocused
                     if (!focused) {
@@ -978,11 +998,11 @@ internal object FullRowVisibility : BringIntoViewSpec {
         }
     }
     if (expandTrack) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(boundsGap)) {
             Track(Modifier.fillMaxWidth())
             Row(Modifier.fillMaxWidth().padding(horizontal = trackInset), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(format(range.start), style = tvTextStyle(16, 24), color = TvPlayerDesign.secondary)
-                Text(format(range.endInclusive), style = tvTextStyle(16, 24), color = TvPlayerDesign.secondary)
+                Text(format(range.start), style = boundsStyle, color = TvPlayerDesign.secondary)
+                Text(format(range.endInclusive), style = boundsStyle, color = TvPlayerDesign.secondary)
             }
         }
     } else {

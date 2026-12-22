@@ -108,16 +108,7 @@ internal fun TvMediaTextPopup(title: String, entries: List<String>, onDismiss: (
         true
     }) {
         Column(Modifier.fillMaxWidth().weight(1f, fill = false)
-            .drawWithContent {
-                drawContent()
-                val range = scroll.maxValue
-                if (range <= 0 || range == Int.MAX_VALUE) return@drawWithContent
-                val x = size.width - 2.dp.toPx()
-                val height = (size.height * size.height / (size.height + range)).coerceAtLeast(18.dp.toPx())
-                val top = (size.height - height) * scroll.value / range
-                drawLine(colors.secondary.copy(alpha = .2f), Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
-                drawLine(colors.accent, Offset(x, top), Offset(x, top + height), 3.dp.toPx(), StrokeCap.Round)
-            }.padding(end = 12.dp).verticalScroll(scroll).padding(vertical = 6.dp),
+            .verticalScroll(scroll).padding(vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             entries.filter(String::isNotBlank).forEachIndexed { index, entry ->
                 if (index > 0) Spacer(Modifier.fillMaxWidth().height(.75.dp).background(colors.secondary.copy(alpha = .15f)))

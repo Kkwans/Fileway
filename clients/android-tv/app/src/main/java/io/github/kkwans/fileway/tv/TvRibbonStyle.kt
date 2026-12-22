@@ -12,6 +12,7 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -160,23 +161,25 @@ internal fun TvRibbonAction(
             disabledContainerColor = Color.Transparent, disabledContentColor = foreground,
         ),
     ) {
+        val buttonShape = if (iconLabel != null) CircleShape else RoundedCornerShape(10.dp)
         val geometry = if (iconLabel != null) Modifier.wrapContentSize().size(41.5.dp) else
             Modifier.wrapContentHeight().padding(horizontal = if (primary) 3.dp else 0.dp).heightIn(min = 41.5.dp)
         Row(Modifier.align(Alignment.Center).then(geometry)
             .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
             .drawBehind {
                 if (focused && active && primary && dark) {
+                    val baseRadius = if (iconLabel != null) size.height / 2 else 10.dp.toPx()
                     fun halo(outset: Float, color: Color) {
                         drawRoundRect(color, Offset(-outset, -outset),
                             Size(size.width + 2 * outset, size.height + 2 * outset),
-                            CornerRadius(size.height / 2 + outset))
+                            CornerRadius(baseRadius + outset))
                     }
                     halo(3.dp.toPx(), colors.focus)
                     halo(1.5.dp.toPx(), TvRibbonColors.ink)
                 }
             }
-            .clip(CircleShape)
-            .background(fill, CircleShape)
+            .clip(buttonShape)
+            .background(fill, buttonShape)
             .drawBehind {
                 val p = progress?.takeIf { it.isFinite() && it > 0f }?.coerceIn(0f, 1f) ?: return@drawBehind
                 val fillW = size.width * p
@@ -190,7 +193,7 @@ internal fun TvRibbonAction(
                     drawLine(edgeColor, Offset(fillW, 0f), Offset(fillW, size.height), strokeWidth = 1.dp.toPx())
                 }
             }
-            .border(if (focused) 2.dp else .75.dp, edge, CircleShape)
+            .border(if (focused) 2.dp else .75.dp, edge, buttonShape)
             .then(if (iconLabel == null) Modifier.padding(horizontal = if (quiet) 12.dp else 17.dp, vertical = 6.dp) else Modifier),
             horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
         ) {

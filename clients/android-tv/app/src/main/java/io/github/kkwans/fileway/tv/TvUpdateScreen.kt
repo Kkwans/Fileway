@@ -170,10 +170,10 @@ internal fun TvUpdatePane(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.weight(0.74f), verticalAlignment = Alignment.CenterVertically) {
                             TvUpdateVersion("当前版本", BuildConfig.VERSION_NAME)
                             Row(
-                                Modifier.weight(1f).padding(horizontal = 18.dp),
+                                Modifier.weight(1f).padding(horizontal = 16.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Box(Modifier.weight(1f).height(1.dp).background(LocalTvSurfaces.current.outline.copy(alpha = .35f)))
@@ -193,10 +193,12 @@ internal fun TvUpdatePane(
                             }
                             TvUpdateVersion("目标版本", manifest.versionName, highlight = true, badge = manifest.channel.title)
                         }
-                        Spacer(Modifier.width(22.dp))
+                        Spacer(Modifier.width(20.dp))
                         Box(Modifier.width(1.dp).height(34.dp).background(LocalTvSurfaces.current.outline.copy(alpha = .45f)))
-                        Spacer(Modifier.width(22.dp))
-                        TvUpdateVersion("安装包", tvSize(manifest.size), alignment = Alignment.End)
+                        Spacer(Modifier.width(20.dp))
+                        Box(Modifier.weight(0.26f), contentAlignment = Alignment.CenterStart) {
+                            TvUpdateVersion("安装包", tvSize(manifest.size), alignment = Alignment.Start)
+                        }
                     }
                     if (manifest.notes.isNotBlank()) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -337,20 +339,7 @@ private fun TvUpdateNotesInline(notes: String) {
                 }
             }
             .focusable(enabled = scrollable)
-            .drawWithCache {
-                onDrawWithContent {
-                    drawContent()
-                    if (!scrollable || scroll.maxValue <= 0) return@onDrawWithContent
-                    val x = size.width - 3.dp.toPx()
-                    val thumb = (size.height * size.height / (size.height + scroll.maxValue))
-                        .coerceIn(minOf(size.height, 24.dp.toPx()), size.height)
-                    val top = (size.height - thumb) * scroll.value / scroll.maxValue
-                    drawLine(divider, Offset(x, 0f), Offset(x, size.height), 1.5.dp.toPx(), StrokeCap.Round)
-                    drawLine(if (focused) accent else secondary.copy(alpha = .65f),
-                        Offset(x, top), Offset(x, top + thumb), 2.5.dp.toPx(), StrokeCap.Round)
-                }
-            }
-            .padding(end = 10.dp, top = 4.dp, bottom = 4.dp, start = if (scrollable) 6.dp else 0.dp)
+            .padding(horizontal = if (scrollable) 6.dp else 0.dp, vertical = 4.dp)
             .verticalScroll(scroll),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {

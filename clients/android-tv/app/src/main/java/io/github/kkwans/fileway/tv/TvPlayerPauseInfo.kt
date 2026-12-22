@@ -382,17 +382,9 @@ internal fun TvPlayerStoryArticle(model: TvModel, catalog: TvPlayerCatalog, scro
                 if (scroll.canScrollForward && fade > 0f) {
                     drawRect(shade, topLeft = Offset(0f, size.height - fade), size = Size(size.width, fade))
                 }
-                if (!scrollable || scroll.maxValue <= 0) return@onDrawWithContent
-                val x = size.width - 2.dp.toPx()
-                val thumb = (size.height * size.height / (size.height + scroll.maxValue))
-                    .coerceIn(minOf(size.height, 22.dp.toPx()), size.height)
-                val top = (size.height - thumb) * scroll.value / scroll.maxValue
-                drawLine(TvPlayerDesign.divider, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
-                drawLine(if (focused) TvPlayerDesign.accent else TvPlayerDesign.muted,
-                    Offset(x, top), Offset(x, top + thumb), if (focused) 3.dp.toPx() else 2.dp.toPx(), StrokeCap.Round)
             }
         }
-        .padding(end = 10.dp).verticalScroll(scroll).padding(vertical = 8.dp),
+        .verticalScroll(scroll).padding(vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(catalog.title.ifBlank { catalog.variant.displayName },
             style = tvTextStyle(21, 29, FontWeight.Medium), color = TvPlayerDesign.text)

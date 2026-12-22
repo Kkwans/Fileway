@@ -647,13 +647,9 @@ private fun TvSpeedEditor(
                         }
                     }
                 }
-                Box(Modifier.fillMaxWidth().height(.75.dp).background(Color.White.copy(alpha = .07f)))
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("精细微调", style = tvTextStyle(12, 16, FontWeight.Medium), color = TvPlayerDesign.accent.copy(alpha = .85f))
-                        Spacer(Modifier.weight(1f))
-                        Text("0.1× – 5.0× · 步进 0.01×", style = tvTextStyle(12, 16), color = TvPlayerDesign.muted)
-                    }
+                Box(Modifier.fillMaxWidth().height(.75.dp).background(Color.White.copy(alpha = .08f)))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("精细微调", style = tvTextStyle(12, 16, FontWeight.Medium), color = TvPlayerDesign.accent.copy(alpha = .85f))
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -665,7 +661,7 @@ private fun TvSpeedEditor(
                             enabled = rate > 0.105f,
                             onClick = { applyRate(((rate - 0.05f) * 100f).roundToInt() / 100f) },
                             modifier = focus.target("speed-minus", preferred == "speed-minus",
-                                Modifier.padding(top = 6.dp).width(44.dp).height(36.dp).focusRequester(minusBtn).focusProperties {
+                                Modifier.width(44.dp).height(34.dp).focusRequester(minusBtn).focusProperties {
                                     up = presets.firstOrNull()?.key?.let(presetFocus::getValue) ?: focus.header
                                     right = slider
                                     left = if (!isNormal) resetBtn else FocusRequester.Cancel
@@ -681,7 +677,12 @@ private fun TvSpeedEditor(
                                         left = minusBtn
                                         right = plusBtn
                                     }),
-                                expandTrack = true, accelerate = true, onCommit = applyRate,
+                                expandTrack = true,
+                                accelerate = true,
+                                trackHeight = 34.dp,
+                                boundsGap = 0.dp,
+                                boundsStyle = tvTextStyle(12.5f, 16f).copy(fontFeatureSettings = "tnum"),
+                                onCommit = applyRate,
                             )
                         }
                         TvSpeedStepButton(
@@ -690,7 +691,7 @@ private fun TvSpeedEditor(
                             enabled = rate < 4.995f,
                             onClick = { applyRate(((rate + 0.05f) * 100f).roundToInt() / 100f) },
                             modifier = focus.target("speed-plus", preferred == "speed-plus",
-                                Modifier.padding(top = 6.dp).width(44.dp).height(36.dp).focusRequester(plusBtn).focusProperties {
+                                Modifier.width(44.dp).height(34.dp).focusRequester(plusBtn).focusProperties {
                                     up = presets.lastOrNull()?.key?.let(presetFocus::getValue) ?: focus.header
                                     left = slider
                                     right = FocusRequester.Cancel
