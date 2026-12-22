@@ -89,6 +89,7 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySelectionRow
         generation = 0L,
         active = !embedded,
         playing = state.playing,
+        reducedMotion = io.github.kkwans.nasfilebrowser.ui.designsystem.LocalFilewayReducedMotion.current,
     )
     val accentColor = if (embedded) colors.primary else artwork.scheme.primary
     val statusLabel = if (client.busy) client.stage

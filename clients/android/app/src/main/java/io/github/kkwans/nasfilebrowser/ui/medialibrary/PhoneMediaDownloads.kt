@@ -828,7 +828,7 @@ private fun MediaDownloadEntry(item: DownloadRecord, fallbackPoster: Any?, selec
                             )
                         }
                     }
-                    IconButton(onMenu, enabled = !busy, modifier = Modifier.size(36.dp)) {
+                    IconButton(onMenu, enabled = !busy, modifier = Modifier.size(48.dp)) {
                         PhoneMediaIcon(R.drawable.media_ic_dots_three_vertical, "下载操作", Modifier.size(18.dp))
                     }
                 }

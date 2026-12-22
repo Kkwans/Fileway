@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kkwans.nasfilebrowser.R
@@ -38,6 +39,8 @@ import io.github.kkwans.nasfilebrowser.data.*
     val focus = LocalFocusManager.current
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val ruleKeys = remember(state.scope, draft?.id, draft?.creating) { mutableStateListOf<String>() }
+    var showDraftPassword by remember(state.scope, draft?.id, draft?.creating) { mutableStateOf(false) }
+    var showCurrentPassword by remember(state.confirmation) { mutableStateOf(false) }
     LaunchedEffect(draft?.rules?.size) {
         while (ruleKeys.size < (draft?.rules?.size ?: 0)) ruleKeys.add(java.util.UUID.randomUUID().toString())
         while (ruleKeys.size > (draft?.rules?.size ?: 0)) ruleKeys.removeAt(ruleKeys.lastIndex)
@@ -66,7 +69,14 @@ import io.github.kkwans.nasfilebrowser.data.*
         }
     }) { insets ->
         Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets), contentAlignment = Alignment.TopCenter) {
-        LazyColumn(Modifier.widthIn(max = 840.dp).fillMaxSize().semantics { contentDescription = "用户管理内容" },
+        FilewayRefresh(
+            refreshing = state.loading && state.users.isNotEmpty() && draft == null,
+            onRefresh = controller::refresh,
+            enabled = draft == null && !state.loading && !state.saving,
+            modifier = Modifier.widthIn(max = 840.dp).fillMaxSize(),
+            refreshLabel = "刷新用户列表",
+        ) {
+        LazyColumn(Modifier.fillMaxSize().semantics { contentDescription = "用户管理内容" },
             contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (state.loading || state.saving) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             state.error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
@@ -95,7 +105,18 @@ import io.github.kkwans.nasfilebrowser.data.*
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         OutlinedTextField(draft.username, { value -> controller.edit { it.copy(username = value) } }, label = { Text("用户名") }, enabled = enabled, singleLine = true, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(draft.password, { value -> controller.edit { it.copy(password = value) } }, label = { Text(if (draft.creating) "初始密码" else "新密码（留空保持原密码）") },
-                            enabled = enabled, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
+                            enabled = enabled, singleLine = true,
+                            visualTransformation = if (showDraftPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                FilewayIconButton({ showDraftPassword = !showDraftPassword }, enabled = enabled) {
+                                    FilewayIcon(
+                                        if (showDraftPassword) R.drawable.media_ic_eye_slash else R.drawable.media_ic_eye,
+                                        if (showDraftPassword) "隐藏密码" else "显示密码",
+                                        Modifier.size(20.dp),
+                                    )
+                                }
+                            },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
                         if (draft.homeCreationAvailable && draft.creating) AdminToggle("自动创建用户目录", "根据服务器设置生成目录", draft.autoHome, enabled) { value -> controller.edit { it.copy(autoHome = value) } }
                         OutlinedTextField(draft.scope, { value -> controller.edit { it.copy(scope = value) } }, label = { Text("用户目录") },
                             enabled = enabled && !draft.autoHome, singleLine = true, supportingText = { Text(if (draft.autoHome) "创建时由服务器生成用户目录" else "相对于服务器根目录") }, modifier = Modifier.fillMaxWidth())
@@ -150,6 +171,7 @@ import io.github.kkwans.nasfilebrowser.data.*
                 } }
             }
         }
+        }
     }
     state.confirmation?.let { action -> FileOperationSheet(
         if (action == "delete") "删除这个用户？" else if (draft?.creating == true) "创建用户？" else "保存用户更改？",
@@ -166,7 +188,17 @@ import io.github.kkwans.nasfilebrowser.data.*
             Text(if (action == "delete") "将删除账号 $originalName。用户文件不会因此自动删除。" else "请确认用户目录、权限和命令白名单。修改当前账号后需要重新连接。", style = MaterialTheme.typography.bodyMedium)
             if (state.capabilities?.currentPasswordRequired == true) OutlinedTextField(state.currentPassword, controller::currentPassword,
                 label = { Text("当前管理员密码") }, singleLine = true, enabled = !state.saving && !state.unknown,
-                visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
+                visualTransformation = if (showCurrentPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    FilewayIconButton({ showCurrentPassword = !showCurrentPassword }, enabled = !state.saving && !state.unknown) {
+                        FilewayIcon(
+                            if (showCurrentPassword) R.drawable.media_ic_eye_slash else R.drawable.media_ic_eye,
+                            if (showCurrentPassword) "隐藏密码" else "显示密码",
+                            Modifier.size(20.dp),
+                        )
+                    }
+                },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
             state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (state.unknown) FilewayTextButton(onReconnect, Modifier.heightIn(min = 48.dp)) { Text("重新连接核对") }
         }

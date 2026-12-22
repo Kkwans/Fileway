@@ -197,7 +197,7 @@ import kotlin.math.abs
                             if (pager.currentPage > 0) {
                                 FilledTonalIconButton(
                                     onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } },
-                                    modifier = Modifier.align(Alignment.CenterStart).padding(start = 12.dp).size(44.dp),
+                                    modifier = Modifier.align(Alignment.CenterStart).padding(start = 12.dp).size(48.dp),
                                     shape = CircleShape,
                                     colors = IconButtonDefaults.filledTonalIconButtonColors(
                                         containerColor = hostColors.surface.copy(alpha = 0.85f),
@@ -210,7 +210,7 @@ import kotlin.math.abs
                             if (pager.currentPage + 1 < entries.size) {
                                 FilledTonalIconButton(
                                     onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } },
-                                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = 12.dp).size(44.dp),
+                                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = 12.dp).size(48.dp),
                                     shape = CircleShape,
                                     colors = IconButtonDefaults.filledTonalIconButtonColors(
                                         containerColor = hostColors.surface.copy(alpha = 0.85f),
@@ -598,7 +598,7 @@ private data class ImagePageAsset(val lease: PreviewLease, val working: Temporar
 private fun imageFailure(error: Throwable): String = when (error) {
     is ServiceException -> imageHttpFailure(error.status)
     is HttpException -> imageHttpFailure(error.response.code)
-    is ImageWorkingLimitException -> error.message.orEmpty()
+    is ImageWorkingLimitException -> sanitizeUserErrorMessage(error, "图片超出当前处理限制，请下载原图查看")
     is java.net.SocketTimeoutException -> "图片读取超时，可保留预览或重试"
     is java.net.ConnectException, is java.net.UnknownHostException -> "无法连接图片来源，请检查连接后重试"
     is java.io.EOFException, is java.net.ProtocolException -> "图片数据未完整接收，请重新加载"

@@ -182,8 +182,8 @@ object FilewayMotion {
 }
 
 @Composable fun FilewayTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    // Image and audio viewers own a fixed scheme, even when entered from a skinned page.
-    FilewayAppTheme(darkTheme, skin = null, content = content)
+    // Image and audio viewers own a fixed scheme, while still respecting the user's reduced-motion preference.
+    FilewayAppTheme(darkTheme, skin = null, reducedMotion = LocalFilewayReducedMotion.current, content = content)
 }
 
 @Composable internal fun FilewayAppTheme(

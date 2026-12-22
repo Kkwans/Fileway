@@ -1526,8 +1526,8 @@ private fun LocalFileGridCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                IconButton(onClick = onMore, modifier = Modifier.size(28.dp)) {
-                    FilewayIcon(Art.drawable.fileway_ic_more_vert, "更多", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                IconButton(onClick = onMore, modifier = Modifier.size(48.dp)) {
+                    FilewayIcon(Art.drawable.fileway_ic_more_vert, "更多", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }

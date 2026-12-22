@@ -123,7 +123,14 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
                 }
             }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilewayRefresh(
+                refreshing = state.loading && listing != null,
+                onRefresh = controller::refresh,
+                enabled = !busy && state.task?.active != true && !state.reportLoading,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                refreshLabel = "刷新压缩包",
+            ) {
+            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 state.error?.let { message -> item(key = "error") {
                     Text(message, Modifier.padding(horizontal = 4.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
                     if (!busy && !state.unknownSubmission) FilewayTextButton(controller::refresh) { Text("重试读取") }
@@ -155,11 +162,20 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTopAppBar
                         }, selected = chosen, longClickLabel = "多选包内文件",
                         titleSupporting = if (state.query.isNotBlank()) ({ Text(entry.path.substringBeforeLast('/', "").ifEmpty { "压缩包根目录" },
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }) else null,
-                        onClick = { if (!state.submitting) { if (selecting) controller.toggle(entry) else details = entry } },
+                        onClick = {
+                            if (!state.submitting) {
+                                when {
+                                    selecting -> controller.toggle(entry)
+                                    entry.isDir -> controller.enter(entry)
+                                    else -> details = entry
+                                }
+                            }
+                        },
                         onLongClick = { if (!state.submitting) { selecting = true; controller.toggle(entry) } },
                         onDoubleClick = if (selecting || state.submitting || !entry.isDir && onOpenEntry == null) null else ({ if (entry.isDir) controller.enter(entry) else onOpenEntry?.invoke(entry) }),
                         actions = { if (!selecting) FilewayIconButton({ details = entry }, enabled = !state.submitting) { FilewayIcon(R.drawable.ic_more_actions, "包内条目详情：${entry.name}") } })
                 }
+            }
             }
         }
     }
