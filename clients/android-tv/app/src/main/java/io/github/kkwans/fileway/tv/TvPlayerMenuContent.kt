@@ -46,8 +46,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
 import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
+import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Border
 import androidx.tv.material3.Icon
+import androidx.tv.material3.Surface
 import io.github.kkwans.fileway.design.R as Art
 import io.github.kkwans.nasfilebrowser.app.*
 import io.github.kkwans.nasfilebrowser.data.*
@@ -948,11 +950,11 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
             val speedRow = rows.first()
             val pairedRows = rows.drop(1).chunked(2)
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically)) {
                 SettingRowCell(speedRow, compact = true, isFirstRow = true, isLastRow = pairedRows.isEmpty(),
                     isLeftEdge = true, isRightEdge = true, modifier = Modifier.fillMaxWidth())
                 pairedRows.forEachIndexed { pairIndex, pair ->
-                    Box(Modifier.fillMaxWidth().height(.75.dp).background(Color.White.copy(alpha = .06f)))
+                    Box(Modifier.fillMaxWidth().padding(vertical = 2.dp).height(.75.dp).background(Color.White.copy(alpha = .06f)))
                     val isLast = pairIndex == pairedRows.lastIndex
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp),
                         verticalAlignment = Alignment.CenterVertically) {
@@ -989,8 +991,24 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
     val focused by interaction.collectIsFocusedAsState()
     val hovered by interaction.collectIsHoveredAsState()
     val shape = RoundedCornerShape(if (compact) 9.dp else 10.dp)
-    Button(onClick = onClick, enabled = enabled, interactionSource = interaction,
-        modifier = modifier.heightIn(min = if (compact) 34.dp else 38.dp)
+    val container = when {
+        !enabled -> Color(0x20162428)
+        focused -> PanelFocus
+        hovered -> TvPlayerDesign.raised
+        selected -> TvPlayerDesign.selected
+        else -> Color(0x45162428)
+    }
+    val content = when {
+        !enabled -> TvPlayerDesign.muted
+        focused -> PanelInk
+        selected -> TvPlayerDesign.accent
+        else -> TvPlayerDesign.text
+    }
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        interactionSource = interaction,
+        modifier = modifier.height(if (compact) 34.dp else 40.dp)
             .border(when {
                 focused -> 2.dp
                 selected -> 1.dp
@@ -1003,23 +1021,26 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
             .hoverable(interaction, enabled = enabled)
             .tvTouch(onClick, enabled = enabled, interaction = interaction)
             .semantics { this.selected = selected },
-        contentPadding = PaddingValues(horizontal = if (compact) 9.dp else 12.dp, vertical = if (compact) 4.dp else 6.dp),
-        shape = ButtonDefaults.shape(shape), scale = ButtonDefaults.scale(focusedScale = 1f),
-        border = ButtonDefaults.border(focusedBorder = Border.None),
-        colors = ButtonDefaults.colors(
-            containerColor = when {
-                hovered -> TvPlayerDesign.raised
-                selected -> TvPlayerDesign.selected
-                else -> Color(0x45162428)
-            },
-            contentColor = if (selected) TvPlayerDesign.accent else TvPlayerDesign.text,
-            focusedContainerColor = PanelFocus, focusedContentColor = PanelInk,
-            pressedContainerColor = TvPlayerDesign.accent, pressedContentColor = PanelInk,
-            disabledContainerColor = Color(0x20162428), disabledContentColor = TvPlayerDesign.muted,
-        )) {
-        Text(label, style = tvTextStyle(if (compact) 13.5f else 14.5f, if (compact) 18f else 20f,
-            if (selected || focused) FontWeight.Medium else FontWeight.Normal),
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        shape = ClickableSurfaceDefaults.shape(shape),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = 1f),
+        border = ClickableSurfaceDefaults.border(focusedBorder = Border.None),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = container,
+            contentColor = content,
+            focusedContainerColor = PanelFocus,
+            focusedContentColor = PanelInk,
+            pressedContainerColor = TvPlayerDesign.accent,
+            pressedContentColor = PanelInk,
+            disabledContainerColor = Color(0x20162428),
+            disabledContentColor = TvPlayerDesign.muted,
+        ),
+    ) {
+        Box(Modifier.fillMaxHeight().padding(horizontal = if (compact) 10.dp else 12.dp),
+            contentAlignment = Alignment.Center) {
+            Text(label, style = tvTextStyle(if (compact) 13.5f else 14.5f, if (compact) 18f else 20f,
+                if (selected || focused) FontWeight.Medium else FontWeight.Normal),
+                color = content, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
