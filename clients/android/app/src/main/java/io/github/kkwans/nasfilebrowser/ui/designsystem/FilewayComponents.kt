@@ -94,6 +94,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import io.github.kkwans.nasfilebrowser.R
 import kotlinx.coroutines.launch
@@ -436,7 +437,7 @@ fun FilewayCompactPagerTabs(
     val scope = rememberCoroutineScope()
     FilewayCompactPagerTabsImpl(
         selectedIndex = pager.currentPage,
-        positionFraction = (pager.currentPage + pager.currentPageOffsetFraction).coerceIn(0f, (labels.size - 1).coerceAtLeast(0).toFloat()),
+        positionFraction = { (pager.currentPage + pager.currentPageOffsetFraction).coerceIn(0f, (labels.size - 1).coerceAtLeast(0).toFloat()) },
         isScrolling = pager.isScrollInProgress,
         labels = labels,
         onSelect = { index -> scope.launch { pager.animateScrollToPage(index) } },
@@ -456,7 +457,7 @@ fun FilewayCompactPagerTabs(
 ) {
     FilewayCompactPagerTabsImpl(
         selectedIndex = selectedIndex,
-        positionFraction = selectedIndex.toFloat(),
+        positionFraction = { selectedIndex.toFloat() },
         isScrolling = false,
         labels = labels,
         onSelect = onSelect,
@@ -468,7 +469,7 @@ fun FilewayCompactPagerTabs(
 @Composable
 private fun FilewayCompactPagerTabsImpl(
     selectedIndex: Int,
-    positionFraction: Float,
+    positionFraction: () -> Float,
     isScrolling: Boolean,
     labels: List<String>,
     onSelect: (Int) -> Unit,
@@ -500,9 +501,10 @@ private fun FilewayCompactPagerTabsImpl(
     }
     val clampedIndex = selectedIndex.coerceIn(0, labels.lastIndex)
 
+    val barHeight = (40f * density.fontScale.coerceAtLeast(1f)).dp
     BoxWithConstraints(
         modifier = modifier
-            .height(40.dp)
+            .height(barHeight)
             .wrapContentWidth(Alignment.Start)
             .clip(outerShape)
             .background(trackColor, outerShape)
@@ -516,18 +518,23 @@ private fun FilewayCompactPagerTabsImpl(
         }
         val effectiveSegmentWidth = maxSegment.coerceAtLeast(64.dp)
         val totalInnerWidth = effectiveSegmentWidth * labels.size
-        val targetFraction = if (isScrolling) positionFraction else clampedIndex.toFloat()
         val animatedOffset by animateDpAsState(
             targetValue = effectiveSegmentWidth * clampedIndex.toFloat(),
             animationSpec = spring(dampingRatio = 0.84f, stiffness = 480f),
             label = "compact_tab_pill",
         )
-        val pillOffset = if (isScrolling) effectiveSegmentWidth * targetFraction else animatedOffset
 
         Box(Modifier.width(totalInnerWidth).fillMaxHeight()) {
             Box(
                 Modifier
-                    .offset(x = pillOffset)
+                    .offset {
+                        val px = if (isScrolling) {
+                            (effectiveSegmentWidth.toPx() * positionFraction()).toInt()
+                        } else {
+                            animatedOffset.roundToPx()
+                        }
+                        IntOffset(px, 0)
+                    }
                     .width(effectiveSegmentWidth)
                     .fillMaxHeight()
                     .then(
@@ -655,7 +662,7 @@ fun FilewaySwitch(
     ) {
         Box(
             modifier = Modifier
-                .offset(x = thumbOffsetX)
+                .offset { IntOffset(thumbOffsetX.roundToPx(), 0) }
                 .size(width = thumbWidth, height = thumbSize)
                 .shadow(
                     elevation = if (enabled) 2.dp else 0.dp,

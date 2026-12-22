@@ -952,7 +952,7 @@ private fun UGreenRefresh(
                     }
                     PhoneMediaGlassPill(
                         onClick = { searching = true; searchError = null },
-                        modifier = Modifier.weight(1f).height(38.dp).padding(horizontal = 4.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 38.dp).padding(horizontal = 4.dp),
                     ) {
                         Spacer(Modifier.width(12.dp))
                         PhoneMediaIcon(Art.drawable.fileway_ic_search, null, Modifier.size(16.dp),

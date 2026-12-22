@@ -50,6 +50,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -193,7 +194,7 @@ internal fun PhoneMediaRoute(
     var downloadPlanVisible by remember(route) { mutableStateOf(false) }
     var downloadScope by remember(route) { mutableStateOf<Boolean?>(null) }
     var downloadPlanJob by remember(route) { mutableStateOf<Job?>(null) }
-    var downloadPlanGeneration by remember(route) { mutableStateOf(0) }
+    var downloadPlanGeneration by remember(route) { mutableIntStateOf(0) }
     var downloadDirectory by rememberSaveable(navigationScope) { mutableStateOf(false) }
     val homeGrid = rememberLazyGridState()
     val pages = rememberSaveableStateHolder()

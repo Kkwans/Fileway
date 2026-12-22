@@ -111,7 +111,7 @@ private fun shortEpisodeNumber(label: String): String {
                             EpisodeNumberTile(
                                 episode = episode,
                                 enabled = enabled,
-                                modifier = Modifier.width(56.dp).height(46.dp),
+                                modifier = Modifier.widthIn(min = 56.dp).heightIn(min = 46.dp),
                                 onClick = { action(episodeAction(episode, state)) },
                             )
                         } else {
@@ -262,7 +262,7 @@ private fun episodeAction(episode: MediaEpisode, state: PhoneMediaDetailState): 
             Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height(36.dp)
+                .heightIn(min = 36.dp)
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.62f)))),
         )
         Surface(
@@ -367,7 +367,7 @@ private fun episodeAction(episode: MediaEpisode, state: PhoneMediaDetailState): 
                     EpisodeNumberTile(
                         episode = episode,
                         enabled = !state.busy && (episode.playable || canMore),
-                        modifier = Modifier.height(50.dp),
+                        modifier = Modifier.heightIn(min = 50.dp),
                         onClick = { onAnchor(episode.id); action(episodeAction(episode, state)); onDismiss() },
                         onLongClick = if (canMore) ({ more = episode }) else null,
                     )

@@ -62,7 +62,7 @@ import io.github.kkwans.fileway.design.R as Art
                 onClick = { onSave(host.trim(), port.toInt(), username.trim(), password, insecure) },
                 enabled = !busy && valid,
                 shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth().height(48.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) { Text("保存并检查") }
             if (busy) PhoneDetailLoading("正在连接绿联")
         }

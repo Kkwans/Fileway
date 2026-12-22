@@ -95,7 +95,8 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
         var setupLibraryName by rememberSaveable { mutableStateOf("") }
         var setupTotal by rememberSaveable { mutableIntStateOf(0) }
         var setupCompleted by rememberSaveable(stateSaver = mediaFolderSaver) { mutableStateOf(emptyList<ResourceRef>()) }
-        var setupBindingIds by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+        val stringListSaver = remember { listSaver<List<String>, String>(save = { it }, restore = { it }) }
+        var setupBindingIds by rememberSaveable(stateSaver = stringListSaver) { mutableStateOf(emptyList<String>()) }
         var setupScanRequested by rememberSaveable { mutableStateOf(false) }
         var setupPaused by rememberSaveable { mutableStateOf(false) }
         var directoryReturn by rememberSaveable { mutableStateOf("library") }
@@ -113,7 +114,7 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
         var scanModeSheetOpen by remember { mutableStateOf(false) }
         var scanLibrary by rememberSaveable { mutableStateOf<String?>(null) }
         var scanId by rememberSaveable { mutableStateOf<String?>(null) }
-        var batchIds by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+        var batchIds by rememberSaveable(stateSaver = stringListSaver) { mutableStateOf(emptyList<String>()) }
         var batchScans by remember { mutableStateOf<List<MediaScan>>(emptyList()) }
         var scanMetadata by remember { mutableStateOf<Map<String, MediaMetadataJob>>(emptyMap()) }
         var policy by remember { mutableStateOf<MediaProviderPolicy?>(null) }
@@ -197,7 +198,7 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
             if (screen == "library") {
                 auxiliaryLoading = false
                 policy = null; support = null; scan = null; scanId = null; scanLibrary = null
-                batchIds = arrayListOf(); batchScans = emptyList(); scanMetadata = emptyMap()
+                batchIds = emptyList(); batchScans = emptyList(); scanMetadata = emptyMap()
             }
             try {
                 if (screen == "libraries") {
@@ -241,7 +242,7 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
                     } else { sources = emptyList(); sourceCursor = null; support = null; policy = null }
                 }
                 if (screen == "libraries") {
-                    scan = null; scanId = null; scanLibrary = null; batchIds = arrayListOf(); batchScans = emptyList(); scanMetadata = emptyMap()
+                    scan = null; scanId = null; scanLibrary = null; batchIds = emptyList(); batchScans = emptyList(); scanMetadata = emptyMap()
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { error = "暂时无法读取媒体库，请检查连接后重试。" }
@@ -293,7 +294,7 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
                                 }
                                 batchScans = recent.filter { it.bindingId != null && it.bindingId != scan?.bindingId }
                                     .distinctBy { it.bindingId }
-                                batchIds = ArrayList(batchScans.map { it.id })
+                                batchIds = batchScans.map { it.id }
                             }
                             is MediaReadResult.Failure -> Unit
                         }
@@ -489,7 +490,7 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
                             } else if (draftBinding != null) {
                                 draftFolders.firstOrNull { it.wirePath == draftBinding }?.let { folder ->
                                     setupCompleted = setupCompleted + folder
-                                    if (value.id !in setupBindingIds) setupBindingIds = ArrayList(setupBindingIds + value.id)
+                                    if (value.id !in setupBindingIds) setupBindingIds = setupBindingIds + value.id
                                 }
                                 draftFolders = draftFolders.filterNot { it.wirePath == draftBinding }
                                 draftBinding = null
@@ -504,7 +505,7 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
                         is MediaScan -> {
                             val old = batchScans.firstOrNull { it.bindingId != null && it.bindingId == value.bindingId }
                             if (old != null && old.libraryId == value.libraryId) {
-                                batchIds = ArrayList(batchIds.map { if (it == old.id) value.id else it })
+                                batchIds = batchIds.map { if (it == old.id) value.id else it }
                                 batchScans = batchScans.map { if (it.id == old.id) value else it }
                             } else {
                                 scan = value; scanLibrary = value.libraryId; scanId = value.id
@@ -513,7 +514,7 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
                         }
                         is MediaScanBatch -> {
                             scan = null; scanId = null; scanLibrary = value.libraryId
-                            batchScans = value.items; batchIds = ArrayList(value.items.map { it.id })
+                            batchScans = value.items; batchIds = value.items.map { it.id }
                             if (draftLibraryId == value.libraryId && setupScanRequested) {
                                 draftLibraryId = null; setupScanRequested = false; setupPaused = false
                             }
@@ -644,7 +645,7 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
                 focusManager.clearFocus()
                 setupTotal = draftFolders.size
                 setupCompleted = emptyList()
-                setupBindingIds = arrayListOf()
+                setupBindingIds = emptyList()
                 setupScanRequested = andScan
                 setupPaused = false
                 submit("create") { repository.createLibrary(it, trimmedName, contentKind) }
@@ -914,7 +915,7 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
                                                         },
                                                         enabled = !busy && pendingId == null,
                                                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                                                        modifier = Modifier.height(34.dp),
+                                                        modifier = Modifier.heightIn(min = 34.dp),
                                                     ) { Text("保存类型", style = MaterialTheme.typography.labelMedium) }
                                                 }
                                             }
@@ -932,7 +933,7 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
                                                     val active = kindDraft == value
                                                     Surface(
                                                         onClick = { if (!busy && pendingId == null) kindDraft = value },
-                                                        modifier = Modifier.weight(1f).height(36.dp),
+                                                        modifier = Modifier.weight(1f).heightIn(min = 36.dp),
                                                         shape = RoundedCornerShape(10.dp),
                                                         color = if (active) colors.primaryContainer else colors.surfaceContainerLow,
                                                         border = BorderStroke(
@@ -969,7 +970,7 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
                                                             }
                                                         },
                                                         enabled = !busy && !loading && !scanRunning && (pendingId == null || reconciling),
-                                                        modifier = Modifier.weight(1f).height(44.dp),
+                                                        modifier = Modifier.weight(1f).heightIn(min = 44.dp),
                                                     ) {
                                                         Text(
                                                             if (reconciling) "核对扫描状态"
@@ -984,7 +985,7 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
                                                         shape = RoundedCornerShape(12.dp),
                                                         color = colors.surfaceContainerLow,
                                                         border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.7f)),
-                                                        modifier = Modifier.height(44.dp),
+                                                        modifier = Modifier.heightIn(min = 44.dp),
                                                     ) {
                                                         Row(
                                                             modifier = Modifier.padding(horizontal = 12.dp),
@@ -1432,7 +1433,7 @@ private fun MediaScanSummaryCard(scan: MediaScan, metadata: MediaMetadataJob?, o
                             enabled = enabled,
                             shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                            modifier = Modifier.height(36.dp),
+                            modifier = Modifier.heightIn(min = 36.dp),
                         ) { Text("待确认 · ${metadata?.review ?: 0}", style = MaterialTheme.typography.labelMedium) }
                     }
                     if (scan.status in setOf(MediaScanStatus.QUEUED, MediaScanStatus.RUNNING, MediaScanStatus.FAILED,
@@ -1440,7 +1441,7 @@ private fun MediaScanSummaryCard(scan: MediaScan, metadata: MediaMetadataJob?, o
                         TextButton(
                             onClick = if (scan.status == MediaScanStatus.QUEUED || scan.status == MediaScanStatus.RUNNING) onCancel else onRetry,
                             enabled = enabled,
-                            modifier = Modifier.height(36.dp),
+                            modifier = Modifier.heightIn(min = 36.dp),
                         ) {
                             Text(if (scan.status == MediaScanStatus.QUEUED || scan.status == MediaScanStatus.RUNNING) "取消扫描" else "重试扫描",
                                 style = MaterialTheme.typography.labelMedium)

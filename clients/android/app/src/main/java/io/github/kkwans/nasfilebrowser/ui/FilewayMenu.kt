@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInWindow
@@ -181,10 +182,11 @@ internal fun FilewayMenu(
     val requiredWidth = MenuHorizontalPadding * 2f + 12.dp + measuredLabelWidth +
         (if (hasIcons) MenuIconSlot + MenuSlotGap else 0.dp) +
         (if (hasChecks) MenuSlotGap + MenuCheckSlot else 0.dp)
-    val windowMaxWidth = (configuration.screenWidthDp - (MenuWindowInset.value * 2f).toInt())
-        .coerceAtLeast(1).dp
+    val windowSize = LocalWindowInfo.current.containerSize
+    val windowMaxWidth = (with(density) { windowSize.width.toDp() }.takeIf { it > 0.dp }
+        ?: configuration.screenWidthDp.dp) - MenuWindowInset * 2f
     val menuWidth = maxOf(requiredWidth, extraContentWidth, 184.dp).coerceAtLeast(1.dp)
-        .coerceAtMost(windowMaxWidth)
+        .coerceAtMost(windowMaxWidth.coerceAtLeast(1.dp))
 
     if (!expanded || anchor == IntRect.Zero) return
     val margin = with(density) { MenuWindowInset.roundToPx() }
@@ -192,8 +194,8 @@ internal fun FilewayMenu(
         val insets = ViewCompat.getRootWindowInsets(root)
         val safe = insets?.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
         val ime = insets?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
-        val w = root.width.takeIf { it > 0 } ?: with(density) { configuration.screenWidthDp.dp.roundToPx() }
-        val h = root.height.takeIf { it > 0 } ?: with(density) { configuration.screenHeightDp.dp.roundToPx() }
+        val w = root.width.takeIf { it > 0 } ?: windowSize.width.takeIf { it > 0 } ?: with(density) { configuration.screenWidthDp.dp.roundToPx() }
+        val h = root.height.takeIf { it > 0 } ?: windowSize.height.takeIf { it > 0 } ?: with(density) { configuration.screenHeightDp.dp.roundToPx() }
         val left = maxOf(margin, safe?.left ?: 0)
         val top = maxOf(margin, safe?.top ?: 0)
         return IntRect(left, top, (w - maxOf(margin, safe?.right ?: 0)).coerceAtLeast(left + 1),
@@ -209,7 +211,7 @@ internal fun FilewayMenu(
         var entered by remember { mutableStateOf(reducedMotion) }
         LaunchedEffect(reducedMotion) { entered = true }
         val progress by if (reducedMotion) {
-            remember { mutableStateOf(1f) }
+            remember { mutableFloatStateOf(1f) }
         } else {
             animateFloatAsState(
                 targetValue = if (entered) 1f else 0f,

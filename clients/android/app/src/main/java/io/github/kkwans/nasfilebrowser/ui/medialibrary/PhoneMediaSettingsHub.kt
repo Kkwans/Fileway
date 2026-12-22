@@ -578,7 +578,7 @@ private fun ProfileShortcutButton(label: String, icon: Int, modifier: Modifier =
     val isLight = colors.background.luminance() > 0.5f
     Surface(
         onClick = onClick,
-        modifier = modifier.height(44.dp),
+        modifier = modifier.heightIn(min = 44.dp),
         shape = RoundedCornerShape(12.dp),
         color = colors.primary.copy(alpha = if (isLight) 0.08f else 0.14f),
     ) {

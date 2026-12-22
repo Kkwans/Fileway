@@ -107,7 +107,12 @@ import kotlinx.coroutines.delay
         val cell = maxWidth / labels.size
         PrimaryTabRow(selectedTabIndex = pager.currentPage, containerColor = MaterialTheme.colorScheme.background,
             indicator = { Box(Modifier.fillMaxWidth().height(3.dp)) {
-                Box(Modifier.offset(x = cell * (pager.currentPage + pager.currentPageOffsetFraction) + cell * .25f)
+                Box(Modifier.offset {
+                    androidx.compose.ui.unit.IntOffset(
+                        (cell.toPx() * (pager.currentPage + pager.currentPageOffsetFraction + 0.25f)).toInt(),
+                        0,
+                    )
+                }
                     .width(cell * .5f).height(3.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp)))
             } }) {
             labels.forEachIndexed { index, label ->

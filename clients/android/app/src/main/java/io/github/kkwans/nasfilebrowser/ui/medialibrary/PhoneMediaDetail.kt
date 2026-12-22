@@ -517,7 +517,7 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                     trackColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.24f),
                     progressColor = MaterialTheme.colorScheme.onPrimary,
-                    modifier = actionModifier.height(50.dp),
+                    modifier = actionModifier.heightIn(min = 50.dp),
                 )
             }
             if (largeText) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -962,7 +962,7 @@ private fun TabletCinematicDetailHero(
                     contentColor = Color(0xFF141519),
                     trackColor = Color(0xFF141519).copy(alpha = 0.14f),
                     progressColor = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.height(48.dp).widthIn(min = 168.dp, max = 256.dp),
+                    modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 168.dp, max = 256.dp),
                     horizontalPadding = 20.dp,
                     iconSize = 20.dp,
                     textStyle = phoneMediaTextStyle(15, 20, FontWeight.SemiBold),
@@ -970,7 +970,7 @@ private fun TabletCinematicDetailHero(
                 if (state.canHandoff) {
                     FilledTonalButton(
                         onClick = { onAction(PhoneMediaAction.Handoff(state.id)) },
-                        enabled = !state.busy, modifier = Modifier.height(48.dp), shape = RoundedCornerShape(12.dp),
+                        enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(12.dp),
                         border = androidx.compose.foundation.BorderStroke(0.5.dp, Color.White.copy(alpha = 0.24f)),
                         colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color.White.copy(alpha = .16f), contentColor = Color.White),
                     ) {

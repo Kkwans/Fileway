@@ -69,7 +69,7 @@ import io.github.kkwans.fileway.design.R as Art
     @Composable fun MatchSearchBar() {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Surface(
-                modifier = Modifier.weight(1f).height(44.dp),
+                modifier = Modifier.weight(1f).heightIn(min = 44.dp),
                 shape = RoundedCornerShape(PhoneMediaRadius.pill),
                 color = MaterialTheme.colorScheme.surfaceContainer,
             ) {

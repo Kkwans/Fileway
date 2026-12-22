@@ -41,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -110,7 +111,7 @@ internal fun FilewayAlertDialog(
         var entered by remember { mutableStateOf(reducedMotion) }
         LaunchedEffect(reducedMotion) { entered = true }
         val progress by if (reducedMotion) {
-            remember { mutableStateOf(1f) }
+            remember { mutableFloatStateOf(1f) }
         } else {
             animateFloatAsState(
                 targetValue = if (entered) 1f else 0f,

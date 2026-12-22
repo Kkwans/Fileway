@@ -45,6 +45,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -312,7 +313,7 @@ fun rememberFilewaySplitWorkspaceState(
             onPersistRatio = { TabletLayoutStore.saveRatio(context, sceneKey, it) },
         )
     }
-    var lastObservedReset by remember(state) { mutableStateOf(tabletConfig.resetRevision) }
+    var lastObservedReset by remember(state) { mutableIntStateOf(tabletConfig.resetRevision) }
     LaunchedEffect(tabletConfig.resetRevision, spec.defaultRatio) {
         if (tabletConfig.resetRevision != lastObservedReset) {
             lastObservedReset = tabletConfig.resetRevision
