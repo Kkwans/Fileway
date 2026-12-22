@@ -1,5 +1,8 @@
 package io.github.kkwans.nasfilebrowser.ui.medialibrary
 
+import io.github.kkwans.nasfilebrowser.ui.FilewayMenu
+import io.github.kkwans.nasfilebrowser.ui.FilewayMenuEntry
+import io.github.kkwans.nasfilebrowser.ui.FilewayMenuSelection
 import io.github.kkwans.nasfilebrowser.ui.FilewayRefresh
 
 import android.content.Context
@@ -1104,18 +1107,30 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
                     color = MaterialTheme.colorScheme.error, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
             Box {
-                IconButton(onClick = { setMenu(true) }, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = { setMenu(true) }, modifier = Modifier.size(48.dp)) {
                     FilewayIcon(R.drawable.ic_more_vert, "${entry.item.title}的更多操作", Modifier.size(18.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                DropdownMenu(menu, { setMenu(false) }) {
-                    FilewayMenuItem("查看详情", { setMenu(false); onAction(PhoneMediaAction.OpenItem(entry.item.id)) })
-                    if (entry.canStartOver) FilewayMenuItem("从头播放", {
-                        setMenu(false); onAction(PhoneMediaAction.Play(entry.id, true, MediaTargetKind.CONTINUE))
-                    }, enabled = entry.playable && !entry.removing)
-                    if (entry.canRemove) FilewayMenuItem("移出继续观看", {
-                        setMenu(false); onAction(PhoneMediaAction.RemoveContinue(entry.id))
-                    }, enabled = !entry.removing)
+                FilewayMenu(
+                    expanded = menu,
+                    onDismissRequest = { setMenu(false) },
+                    selection = FilewayMenuSelection.None,
+                    items = buildList {
+                        add(FilewayMenuEntry("detail", "查看详情", R.drawable.ic_info))
+                        if (entry.canStartOver) add(
+                            FilewayMenuEntry("restart", "从头播放", R.drawable.media_ic_play, enabled = entry.playable && !entry.removing)
+                        )
+                        if (entry.canRemove) add(
+                            FilewayMenuEntry("remove", "移出继续观看", R.drawable.media_ic_trash, enabled = !entry.removing, destructive = true)
+                        )
+                    },
+                ) { item ->
+                    setMenu(false)
+                    when (item.key) {
+                        "detail" -> onAction(PhoneMediaAction.OpenItem(entry.item.id))
+                        "restart" -> onAction(PhoneMediaAction.Play(entry.id, true, MediaTargetKind.CONTINUE))
+                        "remove" -> onAction(PhoneMediaAction.RemoveContinue(entry.id))
+                    }
                 }
             }
         }

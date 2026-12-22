@@ -19,6 +19,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.kkwans.nasfilebrowser.data.AppSkin
@@ -149,6 +151,7 @@ private val LocalFilewayColors = staticCompositionLocalOf { BlueLightColors }
 private val LocalAppSkin = staticCompositionLocalOf { AppSkin.BLUE }
 private val LocalFilewayText = staticCompositionLocalOf { FilewayTextRoles() }
 private val LocalFilewayStatus = staticCompositionLocalOf { LightStatus }
+internal val LocalFilewayReducedMotion = staticCompositionLocalOf { false }
 
 object FilewayTheme {
     internal val skin: AppSkin @Composable get() = LocalAppSkin.current
@@ -183,13 +186,24 @@ object FilewayMotion {
     FilewayAppTheme(darkTheme, skin = null, content = content)
 }
 
-@Composable internal fun FilewayAppTheme(darkTheme: Boolean, skin: AppSkin?, content: @Composable () -> Unit) {
+@Composable internal fun FilewayAppTheme(
+    darkTheme: Boolean,
+    skin: AppSkin?,
+    fontScale: Float = 1f,
+    reducedMotion: Boolean = false,
+    content: @Composable () -> Unit,
+) {
     val colors = skin?.colors(darkTheme) ?: if (darkTheme) BlueDarkColors else BlueLightColors
+    val baseDensity = LocalDensity.current
+    val effectiveFontScale = (baseDensity.fontScale * fontScale).coerceIn(0.85f, 2.2f)
+    val effectiveReducedMotion = reducedMotion || !android.animation.ValueAnimator.areAnimatorsEnabled()
     CompositionLocalProvider(
         LocalAppSkin provides (skin ?: AppSkin.BLUE),
         LocalFilewayColors provides colors,
         LocalFilewayText provides FilewayTextRoles(),
         LocalFilewayStatus provides if (darkTheme) DarkStatus else LightStatus,
+        LocalFilewayReducedMotion provides effectiveReducedMotion,
+        LocalDensity provides Density(baseDensity.density, effectiveFontScale),
         LocalTextSelectionColors provides TextSelectionColors(colors.primary, colors.primary.copy(alpha = .22f)),
     ) {
         MaterialTheme(

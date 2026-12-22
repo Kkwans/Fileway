@@ -28,6 +28,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kkwans.nasfilebrowser.R
+import io.github.kkwans.nasfilebrowser.ui.FilewayAlertDialog
 import io.github.kkwans.nasfilebrowser.data.MediaCatalogHomeState
 import io.github.kkwans.nasfilebrowser.data.MediaLibraryRole
 import io.github.kkwans.nasfilebrowser.data.MediaLibrarySummary
@@ -461,7 +462,7 @@ private fun SettingsPageContent(page: SettingsPage, preferences: PhoneMediaPrefe
             }
         }
     }
-    if (confirmReset) AlertDialog(onDismissRequest = { confirmReset = false },
+    if (confirmReset) FilewayAlertDialog(onDismissRequest = { confirmReset = false },
         title = { Text("恢复个人显示默认设置？") },
         text = { Text("只恢复影视导航、首页、卡片和详情的显示设置；下载、播放和服务器配置不会改变。") },
         confirmButton = { TextButton(onClick = { confirmReset = false; scope.launch { preferences.reset() } }) { Text("恢复默认") } },

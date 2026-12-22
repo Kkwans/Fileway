@@ -32,6 +32,9 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.kkwans.nasfilebrowser.R
+import io.github.kkwans.nasfilebrowser.ui.FilewayMenu
+import io.github.kkwans.nasfilebrowser.ui.FilewayMenuEntry
+import io.github.kkwans.nasfilebrowser.ui.FilewayMenuSelection
 import io.github.kkwans.fileway.design.R as Art
 
 /** Strict concentric radius scale for Phone/Tablet Media Center. */
@@ -313,22 +316,22 @@ internal fun phoneMediaIconResource(resource: Int): Int = phoneMediaIconResource
             )
             Spacer(Modifier.width(if (compact) 8.dp else 10.dp))
         }
-        DropdownMenu(
+        FilewayMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            containerColor = MaterialTheme.colorScheme.surface,
-        ) {
-            PhoneMediaServiceSource.entries.forEach { source ->
-                PhoneMediaMenuItem(
-                    text = source.fullLabel,
-                    icon = if (source == PhoneMediaServiceSource.FILEWAY) Art.drawable.fileway_ic_library else Art.drawable.fileway_ic_cast,
+            selection = FilewayMenuSelection.Single,
+            items = PhoneMediaServiceSource.entries.map { source ->
+                FilewayMenuEntry(
+                    key = source.name,
+                    label = source.fullLabel,
+                    icon = if (source == PhoneMediaServiceSource.FILEWAY) R.drawable.ic_library else R.drawable.ic_video,
                     selected = source == active,
-                    onClick = {
-                        expanded = false
-                        if (source != active) onSelect(source)
-                    },
                 )
-            }
+            },
+        ) { entry ->
+            expanded = false
+            val target = PhoneMediaServiceSource.entries.firstOrNull { it.name == entry.key }
+            if (target != null && target != active) onSelect(target)
         }
     }
 }

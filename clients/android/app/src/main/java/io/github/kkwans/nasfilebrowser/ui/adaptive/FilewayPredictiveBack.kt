@@ -5,6 +5,7 @@ import androidx.activity.BackEventCompat
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.rememberUpdatedState
 import io.github.kkwans.nasfilebrowser.ui.LocalFilewayPageActive
+import io.github.kkwans.nasfilebrowser.ui.designsystem.LocalFilewayReducedMotion
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -114,7 +115,7 @@ internal fun FilewayBackHandler(
     val active = enabled && LocalFilewayPageActive.current
     val stillActive by rememberUpdatedState(active)
     val callback by rememberUpdatedState(onBack)
-    val useMotion = LocalPredictiveBackEnabled.current && animate && motion != null
+    val useMotion = LocalPredictiveBackEnabled.current && !LocalFilewayReducedMotion.current && animate && motion != null
     val token = remember { Any() }
     val scope = rememberCoroutineScope()
     PredictiveBackHandler(enabled = active) { events ->

@@ -83,6 +83,7 @@ import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.blur.hazeBlur
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
+import io.github.kkwans.nasfilebrowser.ui.designsystem.LocalFilewayReducedMotion
 
 /** Stable presentation data for one menu row; business values stay with the caller. */
 @Immutable
@@ -201,15 +202,21 @@ internal fun FilewayMenu(
     val bounds = availableBounds()
     val widthPx = with(density) { menuWidth.roundToPx() }.coerceAtMost(bounds.width)
     val hazeState = LocalFilewayHazeState.current
+    val menuShape = MaterialTheme.shapes.medium
+    val reducedMotion = LocalFilewayReducedMotion.current
     val inSeparateWindow = host.rootView !== root || (host.parent as? DialogWindowProvider) != null
     if (hazeState != null && !inSeparateWindow) {
-        var entered by remember { mutableStateOf(false) }
-        LaunchedEffect(Unit) { entered = true }
-        val progress by animateFloatAsState(
-            targetValue = if (entered) 1f else 0f,
-            animationSpec = spring(dampingRatio = 0.86f, stiffness = 520f),
-            label = "fileway_menu_enter",
-        )
+        var entered by remember { mutableStateOf(reducedMotion) }
+        LaunchedEffect(reducedMotion) { entered = true }
+        val progress by if (reducedMotion) {
+            remember { mutableStateOf(1f) }
+        } else {
+            animateFloatAsState(
+                targetValue = if (entered) 1f else 0f,
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = 520f),
+                label = "fileway_menu_enter",
+            )
+        }
         var menuSize by remember { mutableStateOf(IntSize.Zero) }
         var popupOffset by remember { mutableStateOf(IntOffset.Zero) }
         val glassStyle = filewayOverlayGlassStyle()
@@ -265,16 +272,16 @@ internal fun FilewayMenu(
                         }
                         .shadow(
                             elevation = 18.dp,
-                            shape = MenuShape,
+                            shape = menuShape,
                             ambientColor = Color.Black.copy(alpha = 0.20f),
                             spotColor = Color.Black.copy(alpha = 0.24f),
                         )
-                        .clip(MenuShape)
+                        .clip(menuShape)
                         .hazeBlur(HazeInput.Sources(hazeState), glassStyle)
-                        .filewayGlassFrame(MenuShape)
+                        .filewayGlassFrame(menuShape)
                         .clickable(interactionSource = menuInteraction, indication = null) {},
                     color = Color.Transparent,
-                    shape = MenuShape,
+                    shape = menuShape,
                     tonalElevation = 0.dp,
                 ) {
                     Column(Modifier.verticalScroll(scroll).padding(vertical = 8.dp)) {

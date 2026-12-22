@@ -92,8 +92,7 @@ private val anchorSaver = listSaver<CollectionAnchor, Any>(
                 if (visible != null && visible.first in keys) anchor = CollectionAnchor.capture(keys, visible.first, visible.second)
             }
         }
-        val windowLayout = LocalFilewayWindowLayout.current
-        val densityPref = if (windowLayout.isCompact) TabletContentDensity.STANDARD else LocalTabletLayoutConfig.current.density
+        val densityPref = LocalTabletLayoutConfig.current.density
         val gridSpacing = when (densityPref) {
             TabletContentDensity.COMFORTABLE -> 16.dp
             TabletContentDensity.STANDARD -> 12.dp

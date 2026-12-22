@@ -16,6 +16,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.data.*
+import io.github.kkwans.nasfilebrowser.ui.FilewayAlertDialog
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayStatusBanner
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayStatusKind
 import kotlinx.coroutines.CancellationException
@@ -213,7 +214,7 @@ internal fun PhoneMediaMembers(repository: MediaLibraryRepository, libraryId: St
         }
     }
     val userId = draftUser.toLongOrNull()?.takeIf { it in 1..0xffff_ffffL && it != repository.scope.account.userId }
-    if (dialog == "add" || dialog == "edit") AlertDialog(onDismissRequest = { if (!busy) dialog = "" },
+    if (dialog == "add" || dialog == "edit") FilewayAlertDialog(onDismissRequest = { if (!busy) dialog = "" },
         title = { Text(if (dialog == "add") "添加成员" else "调整成员角色") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -239,7 +240,7 @@ internal fun PhoneMediaMembers(repository: MediaLibraryRepository, libraryId: St
                 enabled = userId != null && canGrant && revision != null && !busy && !loading && loadError == null && journalChecked &&
                     (dialog != "add" || cursor == null && members.none { it.userId == userId })) { Text("保存") }
         }, dismissButton = { TextButton(onClick = { dialog = "" }, enabled = !busy) { Text("取消") } })
-    if (dialog == "revoke") AlertDialog(onDismissRequest = { if (!busy) dialog = "" },
+    if (dialog == "revoke") FilewayAlertDialog(onDismissRequest = { if (!busy) dialog = "" },
         title = { Text("撤销媒体库权限？") },
         text = { Column {
             Text("撤销用户 ID $draftUser 对此媒体库的授权，不删除媒体文件。")

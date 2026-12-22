@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import io.github.kkwans.nasfilebrowser.ui.FilewayAlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -44,7 +45,7 @@ internal fun PhoneMediaFilterDialog(
         }
         add(Triple("更早", 1800, decade - 51))
     }
-    AlertDialog(
+    FilewayAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("筛选影视") },
         text = {

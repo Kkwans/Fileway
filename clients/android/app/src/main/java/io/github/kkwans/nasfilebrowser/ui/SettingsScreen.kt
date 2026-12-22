@@ -57,6 +57,7 @@ import io.github.kkwans.nasfilebrowser.data.ConnectionMode
 import io.github.kkwans.nasfilebrowser.data.PlayerHudCorner
 import io.github.kkwans.nasfilebrowser.data.PlayerHudMode
 import io.github.kkwans.nasfilebrowser.data.PlayerHudSettings
+import io.github.kkwans.nasfilebrowser.data.ReducedMotionPreference
 import io.github.kkwans.nasfilebrowser.core.NetworkState
 import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewaySplitWorkspace
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
@@ -239,7 +240,7 @@ private fun SettingsDetail(
     // A direct link can point at a section folded into its parent.
     val start = when {
         category == SettingsCategory.ACCOUNT && initialCategory == "admin" && managementInAccount -> 2
-        category == SettingsCategory.APPEARANCE && initialCategory == "motion" -> 1
+        category == SettingsCategory.APPEARANCE && initialCategory == "motion" -> 2
         else -> 0
     }
     val list = rememberLazyListState(initialFirstVisibleItemIndex = start)
@@ -271,6 +272,7 @@ private fun SettingsDetail(
                 }
                 SettingsCategory.APPEARANCE -> {
                     item("themes") { AppearanceThemeSettingsGroup(model) }
+                    item("typography") { AppearanceReadingAndDensityGroup(showDensityControl = !showTabletControls) }
                     item("motion") { PredictiveBackSettingsGroup(context, LocalPredictiveBackEnabled.current) }
                     if (showTabletControls) item("layout") {
                         TabletLayoutCustomizationGroups(context, LocalTabletLayoutConfig.current)
@@ -1238,6 +1240,7 @@ private fun PredictiveBackSettingsGroup(
     context: android.content.Context,
     enabled: Boolean,
 ) {
+    val reducedMotion by remember(context) { ReducedMotionPreference.observe(context) }.collectAsStateWithLifecycle()
     SettingsGroup("交互体验") {
         Row(
             Modifier
@@ -1264,6 +1267,36 @@ private fun PredictiveBackSettingsGroup(
                 )
             }
             FilewaySwitch(checked = enabled, onCheckedChange = null)
+        }
+        HorizontalDivider(
+            Modifier.padding(start = 52.dp, end = 16.dp),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+        )
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .toggleable(
+                    value = reducedMotion,
+                    role = Role.Switch,
+                    onValueChange = { ReducedMotionPreference.set(context, it) },
+                )
+                .heightIn(min = 58.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                FilewayIcon(R.drawable.ic_theme_system, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("减少动态效果", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "关闭播放氛围流体、弹窗缩放与过渡动画，降低视觉干扰和功耗",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            FilewaySwitch(checked = reducedMotion, onCheckedChange = null)
         }
     }
 }

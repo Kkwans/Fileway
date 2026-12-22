@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -64,6 +66,7 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.blur.hazeBlur
+import io.github.kkwans.nasfilebrowser.ui.designsystem.LocalFilewayReducedMotion
 
 private val FullWindowPopupPosition = object : PopupPositionProvider {
     override fun calculatePosition(
@@ -76,6 +79,7 @@ private val FullWindowPopupPosition = object : PopupPositionProvider {
 
 /** Shared alert dialog surface: prefers same-window Haze glass when available, with calibrated fallback. */
 @Suppress("UNUSED_PARAMETER")
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun FilewayAlertDialog(
     onDismissRequest: () -> Unit,
@@ -85,7 +89,7 @@ internal fun FilewayAlertDialog(
     icon: (@Composable () -> Unit)? = null,
     title: (@Composable () -> Unit)? = null,
     text: (@Composable () -> Unit)? = null,
-    shape: Shape = RoundedCornerShape(20.dp),
+    shape: Shape = MaterialTheme.shapes.large,
     containerColor: Color = Color.Unspecified,
     iconContentColor: Color = Color.Unspecified,
     titleContentColor: Color = Color.Unspecified,
@@ -93,7 +97,7 @@ internal fun FilewayAlertDialog(
     tonalElevation: Dp = 0.dp,
     properties: DialogProperties = DialogProperties(),
 ) {
-    val dialogShape = RoundedCornerShape(20.dp)
+    val dialogShape = shape
     val resolvedIconColor = if (iconContentColor == Color.Unspecified) AlertDialogDefaults.iconContentColor else iconContentColor
     val resolvedTitleColor = if (titleContentColor == Color.Unspecified) AlertDialogDefaults.titleContentColor else titleContentColor
     val resolvedTextColor = if (textContentColor == Color.Unspecified) AlertDialogDefaults.textContentColor else textContentColor
@@ -102,13 +106,18 @@ internal fun FilewayAlertDialog(
     val inSeparateDialog = (LocalView.current.parent as? DialogWindowProvider) != null
     if (hazeState != null && !inSeparateDialog) {
         val tablet = io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout.current.useLargeDialogs
-        var entered by remember { mutableStateOf(false) }
-        LaunchedEffect(Unit) { entered = true }
-        val progress by animateFloatAsState(
-            targetValue = if (entered) 1f else 0f,
-            animationSpec = spring(dampingRatio = 0.86f, stiffness = 480f),
-            label = "fileway_dialog_enter",
-        )
+        val reducedMotion = LocalFilewayReducedMotion.current
+        var entered by remember { mutableStateOf(reducedMotion) }
+        LaunchedEffect(reducedMotion) { entered = true }
+        val progress by if (reducedMotion) {
+            remember { mutableStateOf(1f) }
+        } else {
+            animateFloatAsState(
+                targetValue = if (entered) 1f else 0f,
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = 480f),
+                label = "fileway_dialog_enter",
+            )
+        }
         val scrimColor = filewayOverlayScrimColor(isDialog = true)
         val glassStyle = filewayOverlayGlassStyle()
         val scrimInteraction = remember { MutableInteractionSource() }
@@ -204,10 +213,10 @@ internal fun FilewayAlertDialog(
                         } else {
                             Spacer(Modifier.height(8.dp))
                         }
-                        Row(
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             dismissButton?.invoke()
                             confirmButton()

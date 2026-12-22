@@ -39,6 +39,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import kotlinx.coroutines.launch
+import io.github.kkwans.nasfilebrowser.ui.FilewayAlertDialog
+import io.github.kkwans.nasfilebrowser.ui.FilewayMenu
+import io.github.kkwans.nasfilebrowser.ui.FilewayMenuEntry
+import io.github.kkwans.nasfilebrowser.ui.FilewayMenuSelection
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.ImeAction
@@ -60,7 +64,6 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayMediaTechnicalPane
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaTopAppBar as FilewayTopAppBar
 import io.github.kkwans.fileway.design.R as Art
-import kotlinx.coroutines.launch
 
 /** Insets and account-scoped data belong to the route; only local presentation lives here. */
 internal fun phoneMediaDetailShowsPlaybackBar(canSelectSources: Boolean, canHandoff: Boolean): Boolean =
@@ -729,7 +732,7 @@ internal fun phoneEpisodeJumpNumber(value: String): Int? = value.toIntOrNull()?.
 @Composable private fun PhoneEpisodeJumpDialog(busy: Boolean, problem: MediaProblem?, onDismiss: () -> Unit, onSubmit: (Int) -> Unit) {
     var value by remember { mutableStateOf("") }
     val number = phoneEpisodeJumpNumber(value)
-    AlertDialog(
+    FilewayAlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text("跳到第几集") },
         text = {
@@ -1616,9 +1619,20 @@ private fun EpisodeRow(episode: MediaEpisode, loader: ImageLoader, onAction: (Ph
                     }
                     if (canOpenDetails || canSelectSources) Box {
                         MediaIconAction(Art.drawable.fileway_ic_more_vert, "${episode.numberLabel}的更多操作", { menu = true }, enabled = !busy)
-                        DropdownMenu(menu, { menu = false }) {
-                            if (canOpenDetails) FilewayMenuItem("查看剧集详情", { menu = false; onAction(PhoneMediaAction.OpenItem(episode.id)) })
-                            if (canSelectSources) FilewayMenuItem("片源与版本", { menu = false; onAction(PhoneMediaAction.Sources(episode.id, MediaTargetKind.EPISODE)) })
+                        FilewayMenu(
+                            expanded = menu,
+                            onDismissRequest = { menu = false },
+                            items = buildList {
+                                if (canOpenDetails) add(FilewayMenuEntry("detail", "查看剧集详情", R.drawable.ic_info))
+                                if (canSelectSources) add(FilewayMenuEntry("sources", "片源与版本", R.drawable.ic_video))
+                            },
+                            selection = FilewayMenuSelection.None,
+                        ) { entry ->
+                            menu = false
+                            when (entry.key) {
+                                "detail" -> onAction(PhoneMediaAction.OpenItem(episode.id))
+                                "sources" -> onAction(PhoneMediaAction.Sources(episode.id, MediaTargetKind.EPISODE))
+                            }
                         }
                     }
                 }
@@ -1644,9 +1658,20 @@ private fun EpisodeRow(episode: MediaEpisode, loader: ImageLoader, onAction: (Ph
                     }
                     if (canOpenDetails || canSelectSources) Box {
                         MediaIconAction(Art.drawable.fileway_ic_more_vert, "${episode.numberLabel}的更多操作", { menu = true }, enabled = !busy)
-                        DropdownMenu(menu, { menu = false }) {
-                            if (canOpenDetails) FilewayMenuItem("查看剧集详情", { menu = false; onAction(PhoneMediaAction.OpenItem(episode.id)) })
-                            if (canSelectSources) FilewayMenuItem("片源与版本", { menu = false; onAction(PhoneMediaAction.Sources(episode.id, MediaTargetKind.EPISODE)) })
+                        FilewayMenu(
+                            expanded = menu,
+                            onDismissRequest = { menu = false },
+                            items = buildList {
+                                if (canOpenDetails) add(FilewayMenuEntry("detail", "查看剧集详情", R.drawable.ic_info))
+                                if (canSelectSources) add(FilewayMenuEntry("sources", "片源与版本", R.drawable.ic_video))
+                            },
+                            selection = FilewayMenuSelection.None,
+                        ) { entry ->
+                            menu = false
+                            when (entry.key) {
+                                "detail" -> onAction(PhoneMediaAction.OpenItem(episode.id))
+                                "sources" -> onAction(PhoneMediaAction.Sources(episode.id, MediaTargetKind.EPISODE))
+                            }
                         }
                     }
                 }

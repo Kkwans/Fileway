@@ -27,40 +27,50 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 internal data class PlayerArtworkPalette(val scheme: ColorScheme, val atmosphere: List<Color>)
-private data class MediaAccent(val tertiary: Color, val tertiaryContainer: Color, val atmosphere: List<Color>)
+internal data class MediaAccent(val tertiary: Color, val tertiaryContainer: Color, val atmosphere: List<Color>)
 private val fallbackAtmosphere = listOf(Color(0xFF2B292D), Color(0xFF1F1D21), Color(0xFF332F35), Color(0xFF161518))
 private val fallbackAccent = Color(0xFFD6C7B2)
+
+/** Smooth temporal damping so rapid cuts and flashes never snap the ambient palette. */
+internal fun blendMediaAccent(previous: MediaAccent?, next: MediaAccent, factor: Float = 0.45f): MediaAccent {
+    if (previous == null) return next
+    val t = factor.coerceIn(0f, 1f)
+    fun mix(a: Color, b: Color) = androidx.compose.ui.graphics.lerp(a, b, t)
+    val atmosphere = List(maxOf(previous.atmosphere.size, next.atmosphere.size)) { index ->
+        mix(
+            previous.atmosphere.getOrElse(index) { previous.atmosphere.last() },
+            next.atmosphere.getOrElse(index) { next.atmosphere.last() },
+        )
+    }
+    return MediaAccent(
+        tertiary = mix(previous.tertiary, next.tertiary),
+        tertiaryContainer = mix(previous.tertiaryContainer, next.tertiaryContainer),
+        atmosphere = atmosphere,
+    )
+}
 
 /** Palette owns quantization and scoring; the page only consumes its accent roles. */
 private val mediaAccentCache = object : LruCache<String, MediaAccent>(96) {}
 
 @Composable
-internal fun rememberPlayerArtwork(model: ClientModel, file: ResourceRef, rendered: Boolean, generation: Long,
-    active: Boolean, playing: Boolean): PlayerArtworkPalette {
+internal fun rememberPlayerArtwork(
+    model: ClientModel,
+    file: ResourceRef,
+    rendered: Boolean,
+    generation: Long,
+    active: Boolean,
+    playing: Boolean,
+    hdrActive: Boolean = false,
+    reducedMotion: Boolean = false,
+): PlayerArtworkPalette {
     val context = LocalContext.current
     val cacheKey = model.thumbnailKey(file)
     var accent by remember(cacheKey) { mutableStateOf(mediaAccentCache.get(cacheKey)) }
 
-    LaunchedEffect(cacheKey, rendered, generation, active, playing) {
-        if (!active) return@LaunchedEffect
-        if (rendered) {
-            while (true) {
-                try {
-                    val bitmap = model.player.sampleVideoColors(generation)
-                    if (bitmap != null) {
-                        val sampled = withContext(Dispatchers.Default) { accentFrom(bitmap) }
-                        if (sampled != null) accent = sampled
-                    }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: IllegalArgumentException) {
-                    // A fullscreen transition may have released this surface.
-                }
-                if (!playing) break
-                kotlinx.coroutines.delay(4500)
-            }
-        }
-        if (accent != null || model.isTemporaryContent(file) || file.downloadId.isNotEmpty()) return@LaunchedEffect
+    // Fetch thumbnail palette independently so dark/black opening frames never stay uncolored
+    // behind the live frame sampling loop, and HDR playback has a calm static fallback.
+    LaunchedEffect(cacheKey, active) {
+        if (!active || accent != null || model.isTemporaryContent(file) || file.downloadId.isNotEmpty()) return@LaunchedEffect
         try {
             val loaded = loadMediaAccent(model, file, context, cacheKey)
             if (loaded != null) {
@@ -71,6 +81,25 @@ internal fun rememberPlayerArtwork(model: ClientModel, file: ResourceRef, render
             throw cancelled
         } catch (_: Exception) {
             // The first rendered frame can still supply the palette.
+        }
+    }
+
+    LaunchedEffect(cacheKey, rendered, generation, active, playing, hdrActive, reducedMotion) {
+        if (!active || !rendered || hdrActive || reducedMotion) return@LaunchedEffect
+        while (true) {
+            try {
+                val bitmap = model.player.sampleVideoColors(generation)
+                if (bitmap != null) {
+                    val sampled = withContext(Dispatchers.Default) { accentFrom(bitmap) }
+                    if (sampled != null) accent = blendMediaAccent(accent, sampled)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: IllegalArgumentException) {
+                // A fullscreen transition may have released this surface.
+            }
+            if (!playing) break
+            kotlinx.coroutines.delay(4500)
         }
     }
 

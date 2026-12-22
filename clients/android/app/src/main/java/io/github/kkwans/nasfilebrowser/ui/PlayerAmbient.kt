@@ -3,7 +3,9 @@ package io.github.kkwans.nasfilebrowser.ui
 import android.animation.ValueAnimator
 import android.os.Build
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import io.github.kkwans.nasfilebrowser.ui.designsystem.LocalFilewayReducedMotion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -31,12 +33,17 @@ import kotlinx.coroutines.CancellationException
 
 /** Paper Design / Mirage fluid mesh; never samples or replaces the native video surface. */
 @Composable internal fun PlayerAmbient(colors: List<Color>, moving: Boolean, modifier: Modifier = Modifier) {
+    val reducedMotion = LocalFilewayReducedMotion.current
     val palette = colors.mapIndexed { index, color ->
-        animateColorAsState(color, tween(750), label = "artworkMesh$index").value
+        animateColorAsState(
+            color,
+            if (reducedMotion) snap() else tween(750),
+            label = "artworkMesh$index",
+        ).value
     }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         MeshGradient(modifier = modifier, colors = palette, distortion = .8f, swirl = .24f,
-            speed = if (moving && ValueAnimator.areAnimatorsEnabled()) .48f else 0f,
+            speed = if (moving && !reducedMotion && ValueAnimator.areAnimatorsEnabled()) .48f else 0f,
             sizing = SizingParams(fit = ShaderFit.Cover))
     } else {
         // RuntimeShader is unavailable before API 33. Keep artwork and contrast without a frame loop.

@@ -38,6 +38,9 @@ import io.github.kkwans.nasfilebrowser.ui.DirectoryBreadcrumbs
 import io.github.kkwans.nasfilebrowser.ui.FileVisibilityRules
 import io.github.kkwans.nasfilebrowser.ui.FilewayButton
 import io.github.kkwans.nasfilebrowser.ui.FilewayDirectoryRow
+import io.github.kkwans.nasfilebrowser.ui.FilewayMenu
+import io.github.kkwans.nasfilebrowser.ui.FilewayMenuEntry
+import io.github.kkwans.nasfilebrowser.ui.FilewayMenuSelection
 import io.github.kkwans.nasfilebrowser.ui.FoldedSystemFilesBar
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaIcon as FilewayIcon
 import io.github.kkwans.nasfilebrowser.ui.FilewayOutlinedButton
@@ -680,13 +683,20 @@ internal enum class MediaLibraryManagerSection { LIBRARY, MEMBERS, SCAN_HISTORY 
                                 else -> "名称 A–Z"
                             }, style = PhoneMediaType.secondary)
                         }
-                        DropdownMenu(expanded = dirSortMenuOpen, onDismissRequest = { dirSortMenuOpen = false }) {
-                            listOf("name_asc" to "名称 A–Z", "name_desc" to "名称 Z–A", "modified_desc" to "最新修改").forEach { (id, label) ->
-                                DropdownMenuItem(
-                                    text = { Text("${if (dirSortOrder == id) "✓ " else ""}$label") },
-                                    onClick = { dirSortOrder = id; dirSortMenuOpen = false },
-                                )
-                            }
+                        FilewayMenu(
+                            expanded = dirSortMenuOpen,
+                            onDismissRequest = { dirSortMenuOpen = false },
+                            selection = FilewayMenuSelection.Single,
+                            items = listOf(
+                                "name_asc" to "名称 A–Z",
+                                "name_desc" to "名称 Z–A",
+                                "modified_desc" to "最新修改",
+                            ).map { (id, label) ->
+                                FilewayMenuEntry(key = id, label = label, selected = dirSortOrder == id)
+                            },
+                        ) { entry ->
+                            dirSortOrder = entry.key
+                            dirSortMenuOpen = false
                         }
                     }
                 }

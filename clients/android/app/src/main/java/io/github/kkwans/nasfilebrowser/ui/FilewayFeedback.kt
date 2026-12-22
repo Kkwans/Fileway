@@ -3,8 +3,14 @@ package io.github.kkwans.nasfilebrowser.ui
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHostState
@@ -18,6 +24,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.kkwans.nasfilebrowser.MainActivity
+import io.github.kkwans.nasfilebrowser.ui.designsystem.LocalFilewayReducedMotion
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -73,27 +80,45 @@ internal tailrec fun Context.showFilewayFeedback(message: String) {
     }
 }
 
+internal tailrec fun Context.dismissFilewayFeedback() {
+    when (this) {
+        is MainActivity -> transientFeedback.dismiss()
+        is ContextWrapper -> baseContext.dismissFilewayFeedback()
+    }
+}
+
 @Composable
 internal fun FilewayFeedbackHost() {
     val feedback = (LocalActivity.current as? MainActivity)?.transientFeedback ?: return
-    val text = feedback.current ?: return
+    val text = feedback.current
+    var lastText by remember { mutableStateOf("") }
+    if (text != null) lastText = text
+    val reducedMotion = LocalFilewayReducedMotion.current
     val timeout = LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(
         originalTimeoutMillis = 3500L, containsText = true, containsIcons = false, containsControls = true,
     ) ?: 3500L
     LaunchedEffect(text, timeout) {
-        delay(timeout)
-        feedback.dismiss()
+        if (text != null) {
+            delay(timeout)
+            feedback.dismiss()
+        }
     }
     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets.ime))
         .padding(horizontal = 16.dp, vertical = 12.dp), contentAlignment = Alignment.TopCenter) {
-        Snackbar(
-            modifier = Modifier.widthIn(max = 480.dp).semantics { liveRegion = LiveRegionMode.Polite },
-            shape = RoundedCornerShape(12.dp),
-            dismissAction = {
-                FilewayTextButton(onClick = feedback::dismiss) {
-                    Text("关闭", color = MaterialTheme.colorScheme.inversePrimary)
-                }
-            },
-        ) { Text(text) }
+        AnimatedVisibility(
+            visible = text != null,
+            enter = if (reducedMotion) fadeIn(snap()) else fadeIn(tween(180)) + slideInVertically(tween(200)) { -it / 3 },
+            exit = if (reducedMotion) fadeOut(snap()) else fadeOut(tween(150)) + slideOutVertically(tween(160)) { -it / 3 },
+        ) {
+            Snackbar(
+                modifier = Modifier.widthIn(max = 480.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                shape = MaterialTheme.shapes.small,
+                dismissAction = {
+                    FilewayTextButton(onClick = feedback::dismiss) {
+                        Text("关闭", color = MaterialTheme.colorScheme.inversePrimary)
+                    }
+                },
+            ) { Text(lastText) }
+        }
     }
 }

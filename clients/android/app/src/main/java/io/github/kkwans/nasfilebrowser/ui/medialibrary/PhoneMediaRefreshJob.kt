@@ -5,7 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
+import io.github.kkwans.nasfilebrowser.ui.FilewayAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -178,7 +178,7 @@ internal fun PhoneMediaRefreshJobSection(repository: MediaLibraryRepository, lib
             })
         }
     }
-    if (confirmUndo) AlertDialog(
+    if (confirmUndo) FilewayAlertDialog(
         onDismissRequest = { confirmUndo = false }, title = { Text("撤销本次资料刷新？") },
         text = { Text("将恢复刷新前的 TMDB 文档与审计；人工修改、锁字段和观看记录会保留。若条目已有后续修改，整批撤销会被拒绝。") },
         confirmButton = { TextButton(onClick = {

@@ -31,7 +31,9 @@ import io.github.kkwans.nasfilebrowser.BuildConfig
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.app.ClientModel
 import io.github.kkwans.nasfilebrowser.app.ClientState
+import io.github.kkwans.nasfilebrowser.data.AppFontScalePreference
 import io.github.kkwans.nasfilebrowser.data.ConnectionMode
+import io.github.kkwans.nasfilebrowser.data.ReducedMotionPreference
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayRadius
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.MediaThemePreference
@@ -154,7 +156,18 @@ private fun categorySummary(
         SettingsCategory.APPEARANCE -> {
             val appearance by model.appearance.state.collectAsStateWithLifecycle()
             val media by remember(context) { MediaThemePreference.observe(context) }.collectAsStateWithLifecycle()
-            if (appearance.loaded) "${FilewayTheme.skin.label} · ${appearance.theme.label()} · 影视${media.label}" else "皮肤、布局与返回手势"
+            val fontScale by remember(context) { AppFontScalePreference.observe(context) }.collectAsStateWithLifecycle()
+            val reducedMotion by remember(context) { ReducedMotionPreference.observe(context) }.collectAsStateWithLifecycle()
+            if (appearance.loaded) {
+                buildString {
+                    append("${FilewayTheme.skin.label} · ${appearance.theme.label()} · 影视${media.label}")
+                    val normalized = AppFontScalePreference.normalize(fontScale)
+                    if (normalized != AppFontScalePreference.DEFAULT) {
+                        append(" · 字号 ${AppFontScalePreference.label(normalized)}")
+                    }
+                    if (reducedMotion) append(" · 减少动效")
+                }
+            } else "皮肤、布局与返回手势"
         }
         SettingsCategory.FILES -> {
             val mode by remember(context) { FileVisibilityRules.mode(context) }.collectAsStateWithLifecycle()

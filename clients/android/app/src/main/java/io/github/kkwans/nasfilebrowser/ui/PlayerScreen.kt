@@ -264,13 +264,21 @@ private tailrec fun Context.activity(): Activity? = when (this) {
     }
     val useTabletTheater = !fullscreen && (embedded || isTabletWindow)
     val useHostChrome = useTabletTheater && embedded && !isTabletWindow
-    val artwork = rememberPlayerArtwork(model, file, state.firstFrameRendered, state.mediaGeneration,
-        active = gestureForeground && !fullscreen && !useHostChrome, playing = state.playing)
+    val nativeOutput = io.github.kkwans.nasfilebrowser.player.renderedVideoFormat(state.videoOutput, state.firstFrameRendered)
+    val activeOutput = nativeOutput
+    val artworkHdrActive = isHdrSource(state.sourceDynamicRange) ||
+        (activeOutput != io.github.kkwans.nasfilebrowser.player.ActiveVideoOutput.UNKNOWN &&
+            activeOutput != io.github.kkwans.nasfilebrowser.player.ActiveVideoOutput.SDR)
+    val artwork = rememberPlayerArtwork(
+        model, file, state.firstFrameRendered, state.mediaGeneration,
+        active = gestureForeground && !fullscreen && !useHostChrome,
+        playing = state.playing,
+        hdrActive = artworkHdrActive,
+        reducedMotion = io.github.kkwans.nasfilebrowser.ui.designsystem.LocalFilewayReducedMotion.current,
+    )
     val pageColors = artwork.scheme
     val view = LocalView.current
     val hdrDisplay = rememberPlayerHdrDisplay(view)
-    val nativeOutput = io.github.kkwans.nasfilebrowser.player.renderedVideoFormat(state.videoOutput, state.firstFrameRendered)
-    val activeOutput = nativeOutput
     val outputLabel = pictureOutputLabel(activeOutput, state.videoOutput?.glToneMapped == true)
     val accessibility = remember(context) { context.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager }
     var exploration by remember { mutableStateOf(accessibility.isTouchExplorationEnabled) }

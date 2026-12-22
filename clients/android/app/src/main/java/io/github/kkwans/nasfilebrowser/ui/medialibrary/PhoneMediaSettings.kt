@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.data.*
 import io.github.kkwans.nasfilebrowser.ui.medialibrary.PhoneMediaIcon as FilewayIcon
+import io.github.kkwans.nasfilebrowser.ui.FilewayAlertDialog
 import io.github.kkwans.nasfilebrowser.ui.FilewayIconButton
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySelectionRow
@@ -403,7 +404,7 @@ internal fun PhoneMediaProviderSettings(repository: MediaLibraryRepository, onBa
         feedback?.let { FilewayStatusBanner(it, FilewayStatusKind.SUCCESS, onDismiss = { feedback = null }) }
         Text("如果服务器无法访问 TMDB，可在服务端配置 HOST 映射后重新检测。", style = PhoneMediaType.secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    if (confirmUnknownSave) AlertDialog(
+    if (confirmUnknownSave) FilewayAlertDialog(
         onDismissRequest = { confirmUnknownSave = false },
         title = { Text("再次保存密钥？") },
         text = { Text("上次操作可能已经成功。" + if (selected == null)

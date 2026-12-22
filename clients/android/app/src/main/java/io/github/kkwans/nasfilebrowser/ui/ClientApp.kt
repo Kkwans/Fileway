@@ -99,6 +99,9 @@ import java.util.Locale
     LaunchedEffect(model, context) {
         model.feedbackEvents.collect { event -> context.showFilewayFeedback(event.message) }
     }
+    LaunchedEffect(state.previewScope) {
+        context.dismissFilewayFeedback()
+    }
     LaunchedEffect(state.notice, state.previewScope) {
         state.notice?.takeIf { it.isNotBlank() }?.let { message ->
             context.showFilewayFeedback(message)

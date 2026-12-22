@@ -10,6 +10,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -26,9 +27,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.app.ClientModel
+import io.github.kkwans.nasfilebrowser.data.AppFontScalePreference
 import io.github.kkwans.nasfilebrowser.data.AppSkin
 import io.github.kkwans.nasfilebrowser.data.AppSkinPreference
 import io.github.kkwans.nasfilebrowser.data.AppTheme
+import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalTabletLayoutConfig
+import io.github.kkwans.nasfilebrowser.ui.adaptive.TabletContentDensity
+import io.github.kkwans.nasfilebrowser.ui.adaptive.TabletLayoutPreferences
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
 import io.github.kkwans.nasfilebrowser.ui.designsystem.colors
 import io.github.kkwans.nasfilebrowser.ui.designsystem.shapes
@@ -73,6 +78,101 @@ internal fun AppearanceThemeSettingsGroup(model: ClientModel) {
                 label = { it.label },
                 change = { MediaThemePreference.set(context, it) },
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun AppearanceReadingAndDensityGroup(showDensityControl: Boolean) {
+    val context = LocalContext.current
+    val fontScale by remember(context) { AppFontScalePreference.observe(context) }.collectAsStateWithLifecycle()
+    val layoutConfig = LocalTabletLayoutConfig.current
+    val colors = MaterialTheme.colorScheme
+    val normalizedScale = AppFontScalePreference.normalize(fontScale)
+
+    SettingsGroup("文字与布局") {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("界面字号", style = MaterialTheme.typography.titleMedium)
+                    Surface(
+                        color = colors.primaryContainer,
+                        shape = MaterialTheme.shapes.extraSmall,
+                    ) {
+                        Text(
+                            AppFontScalePreference.label(normalizedScale),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            style = FilewayTheme.text.numeric,
+                            color = colors.onPrimaryContainer,
+                        )
+                    }
+                }
+                FilewayTextButton(
+                    enabled = normalizedScale != AppFontScalePreference.DEFAULT,
+                    onClick = { AppFontScalePreference.set(context, AppFontScalePreference.DEFAULT) },
+                ) { Text("恢复默认") }
+            }
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = colors.surfaceContainerLow,
+                shape = MaterialTheme.shapes.small,
+                border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.65f)),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        Modifier.size(36.dp).background(colors.primaryContainer, MaterialTheme.shapes.extraSmall),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        FilewayIcon(R.drawable.ic_folder, null, Modifier.size(20.dp), tint = colors.primary)
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("年度旅行影像合集.mp4", style = FilewayTheme.text.fileName, color = colors.onSurface)
+                        Text("2.4 GB · 刚刚更新", style = FilewayTheme.text.metadata, color = colors.onSurfaceVariant)
+                    }
+                }
+            }
+
+            Column {
+                Slider(
+                    value = normalizedScale,
+                    onValueChange = { AppFontScalePreference.set(context, it) },
+                    valueRange = AppFontScalePreference.MIN..AppFontScalePreference.MAX,
+                    steps = 7,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("小 (90%)", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                    Text("标准 (100%)", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                    Text("大 (130%)", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                }
+            }
+
+            if (showDensityControl) {
+                HorizontalDivider(color = colors.outlineVariant)
+                ModePicker(
+                    title = "文件列表与网格密度",
+                    options = TabletContentDensity.entries,
+                    current = layoutConfig.density,
+                    label = { it.label },
+                    change = { chosen -> TabletLayoutPreferences.update(context) { it.copy(density = chosen) } },
+                )
+            }
         }
     }
 }

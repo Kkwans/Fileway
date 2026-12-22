@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
+import io.github.kkwans.nasfilebrowser.ui.FilewayAlertDialog
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -309,14 +310,14 @@ import io.github.kkwans.fileway.design.R as Art
             }
         }
     }
-    if (confirmUndo) AlertDialog(
+    if (confirmUndo) FilewayAlertDialog(
         onDismissRequest = { confirmUndo = false },
         title = { Text("撤销本次匹配？") },
         text = { Text("将恢复上一次 TMDB 匹配或回到未匹配。手动修改和观看记录会保留。") },
         confirmButton = { TextButton(onClick = { confirmUndo = false; onAction(PhoneMediaAction.UndoMatch) }) { Text("撤销匹配") } },
         dismissButton = { TextButton(onClick = { confirmUndo = false }) { Text("取消") } },
     )
-    if (confirmMappingUndo) AlertDialog(
+    if (confirmMappingUndo) FilewayAlertDialog(
         onDismissRequest = { confirmMappingUndo = false }, title = { Text("撤销剧集关联？") },
         text = { Text("将恢复原视频的未分类关联。原视频、手动资料和观看记录会保留。") },
         confirmButton = { TextButton(onClick = { confirmMappingUndo = false; onAction(PhoneMediaAction.UndoSeriesMapping) }) { Text("撤销关联") } },
