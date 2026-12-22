@@ -74,7 +74,7 @@ class StorageToolsController(private val scope: CoroutineScope, private val isCu
                     permissions = permissions, loading = false)
             } catch (error: Exception) {
                 if (error !is CancellationException && current(context) && readEpoch == epoch) mutable.value = mutable.value.copy(loading = false,
-                    error = error.message ?: "分析记录读取失败，已保留内容，请重试")
+                    error = sanitizeUserErrorMessage(error, "分析记录读取失败，已保留内容，请重试"))
             }
         }
     }
@@ -95,7 +95,7 @@ class StorageToolsController(private val scope: CoroutineScope, private val isCu
                         cleanup = null, cleanupResult = null, cleanupLoading = false, cleanupError = null, cleanupLookupKnown = false, notice = "扫描已提交，可在任务中心查看")
                     openReport(task.id, tool); refresh()
                 }
-            } catch (error: Exception) { if (error !is CancellationException && current(context)) mutable.value = mutable.value.copy(changing = false, error = error.message ?: "分析任务未能提交") }
+            } catch (error: Exception) { if (error !is CancellationException && current(context)) mutable.value = mutable.value.copy(changing = false, error = sanitizeUserErrorMessage(error, "分析任务未能提交")) }
         }
     }
     fun openReport(id: String, tool: String = mutable.value.tool, silent: Boolean = false) {
@@ -119,7 +119,7 @@ class StorageToolsController(private val scope: CoroutineScope, private val isCu
                 if (tool == "duplicates" && current(context) && reportEpoch == epoch) refreshCleanup(context, id)
             } catch (error: Exception) {
                 if (error !is CancellationException && current(context) && reportEpoch == epoch) mutable.value = mutable.value.copy(reportLoading = false,
-                    reportError = error.message ?: "报告暂时无法读取，请重试")
+                    reportError = sanitizeUserErrorMessage(error, "报告暂时无法读取，请重试"))
             }
         }
     }
@@ -147,7 +147,7 @@ class StorageToolsController(private val scope: CoroutineScope, private val isCu
                 val unknown = id in unconfirmedCleanupReports
                 mutable.value = mutable.value.copy(cleanupLoading = false, cleanupLookupKnown = !unknown && (absent || mutable.value.cleanup != null),
                     cleanupError = if (unknown) "清理提交结果仍待核对，请稍后刷新；不会重复提交"
-                    else if (absent) null else error.message ?: "清理状态暂时无法读取，请刷新报告核对")
+                    else if (absent) null else sanitizeUserErrorMessage(error, "清理状态暂时无法读取，请刷新报告核对"))
             }
         }
     }
@@ -190,7 +190,7 @@ class StorageToolsController(private val scope: CoroutineScope, private val isCu
                         cleanupError = "清理提交未获确认，正在核对服务器状态；请勿重复提交")
                     refreshCleanup(context, id)
                     if (rejected && current(context) && mutable.value.reportId == id && mutable.value.cleanup == null)
-                        mutable.value = mutable.value.copy(cleanupError = error.message ?: "清理未能提交，刷新报告后可重新确认")
+                        mutable.value = mutable.value.copy(cleanupError = sanitizeUserErrorMessage(error, "清理未能提交，刷新报告后可重新确认"))
                 }
             }
         }

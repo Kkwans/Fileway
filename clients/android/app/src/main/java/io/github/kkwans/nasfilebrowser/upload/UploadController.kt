@@ -3,6 +3,8 @@ package io.github.kkwans.nasfilebrowser.upload
 import android.content.Context
 import android.net.Uri
 import androidx.room.withTransaction
+import io.github.kkwans.nasfilebrowser.data.sanitizeUserErrorDetail
+import io.github.kkwans.nasfilebrowser.data.sanitizeUserErrorMessage
 import io.github.kkwans.nasfilebrowser.app.SessionContext
 import io.github.kkwans.nasfilebrowser.data.*
 import kotlinx.coroutines.*
@@ -142,7 +144,7 @@ class UploadController(private val context: Context, private val scope: Coroutin
                 check(current(selected)) { "上传目标已切换" }
                 mutable.value = mutable.value.copy(busy = false, scanned = sources.size, drafts = drafts, canReplace = permissions.modify)
             } catch (failure: Exception) {
-                if (failure !is CancellationException && current(selected)) mutable.value = mutable.value.copy(busy = false, error = failure.message ?: "无法读取本机文件，请重新选择")
+                if (failure !is CancellationException && current(selected)) mutable.value = mutable.value.copy(busy = false, error = sanitizeUserErrorMessage(failure, "无法读取本机文件，请重新选择"))
             }
         }
     }
@@ -212,7 +214,7 @@ class UploadController(private val context: Context, private val scope: Coroutin
                 }
                 if (failure is CancellationException) throw failure
                 if (current(selected)) mutable.value = mutable.value.copy(busy = false,
-                    error = "已建立 $created 项任务；${failure.message ?: "上传准备失败"}。已有任务保留，可添加剩余项。")
+                    error = "已建立 $created 项任务；${sanitizeUserErrorMessage(failure, "上传准备失败")}。已有任务保留，可添加剩余项。")
             }
         }
     }
@@ -255,7 +257,7 @@ class UploadController(private val context: Context, private val scope: Coroutin
             succeeded++
         } catch (error: Exception) {
             if (error is CancellationException) throw error
-            failures.add("${row.name}：${error.message.orEmpty()}")
+            failures.add(sanitizeUserErrorDetail(error)?.let { "${row.name}：$it" } ?: "${row.name}：操作失败")
         }
         val summary = "已处理 $succeeded / ${snapshot.size} 项"
         check(failures.isEmpty()) { "$summary；${failures.take(3).joinToString("；")}。本机原文件保留，请核对列表。" }
@@ -321,7 +323,7 @@ class UploadController(private val context: Context, private val scope: Coroutin
         scope.launch {
             try { val notice = block(); mutable.value = mutable.value.copy(busy = false, notice = notice) }
             catch (failure: CancellationException) { throw failure }
-            catch (failure: Exception) { mutable.value = mutable.value.copy(busy = false, error = failure.message ?: "上传操作失败") }
+            catch (failure: Exception) { mutable.value = mutable.value.copy(busy = false, error = sanitizeUserErrorMessage(failure, "上传操作失败")) }
         }
     }
     fun reportError(message: String) { mutable.value = mutable.value.copy(error = message) }

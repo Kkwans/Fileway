@@ -64,7 +64,7 @@ class TrashController(private val scope: CoroutineScope, private val isCurrent: 
                 if (current(context) && revision == epoch) mutable.value = mutable.value.copy(items = rows, permissions = permissions, lastTask = task, loaded = true, loading = false, error = null)
             } catch (error: Exception) {
                 if (error !is CancellationException && current(context) && revision == epoch)
-                    mutable.value = mutable.value.copy(loading = false, error = error.message ?: "回收站读取失败，已保留列表，请重试")
+                    mutable.value = mutable.value.copy(loading = false, error = sanitizeUserErrorMessage(error, "回收站读取失败，已保留列表，请重试"))
             }
         }
     }
@@ -88,7 +88,7 @@ class TrashController(private val scope: CoroutineScope, private val isCurrent: 
                     mutable.value = mutable.value.copy(changing = false,
                         permanentResultUnknown = mutable.value.permanentResultUnknown || unknown,
                         error = if (unknown) "删除提交结果未确认，请先在任务中心核对，勿重复提交"
-                            else if (applied != null) "操作已保存，列表刷新失败，请刷新查看实际状态" else error.message ?: "回收站操作失败，请重试")
+                            else if (applied != null) "操作已保存，列表刷新失败，请刷新查看实际状态" else sanitizeUserErrorMessage(error, "回收站操作失败，请重试"))
                 }
             }
         }
@@ -113,7 +113,7 @@ class TrashController(private val scope: CoroutineScope, private val isCurrent: 
                 context.api.action("DELETE", "/api/resources$wire?mode=trash")
             } catch (failure: Exception) {
                 if (failure is CancellationException) throw failure
-                throw IllegalStateException("已移入 $completed / ${snapshot.size} 项；${file.name}：${failure.message ?: "结果未确认"}。请刷新核对未完成项后再处理。", failure)
+                throw IllegalStateException("已移入 $completed / ${snapshot.size} 项；${file.name}：${sanitizeUserErrorMessage(failure, "结果未确认")}。请刷新核对未完成项后再处理。", failure)
             }
             if (!current(context)) return@change TrashResult("连接已切换")
             completed++
@@ -156,7 +156,7 @@ class TrashController(private val scope: CoroutineScope, private val isCurrent: 
                     mutable.value = mutable.value.copy(conflict = item)
                     return@change TrashResult("已还原 $completed 项；${item.name} 存在同名目标，请处理冲突后继续")
                 }
-                throw IllegalStateException("已还原 $completed / ${snapshot.size} 项；后续结果未确认，请刷新核对：${error.message.orEmpty()}", error)
+                throw IllegalStateException(sanitizeUserErrorDetail(error)?.let { "已还原 $completed / ${snapshot.size} 项；后续结果未确认，请刷新核对：$it" } ?: "已还原 $completed / ${snapshot.size} 项；后续结果未确认，请刷新核对", error)
             }
             if (!current(context)) return@change TrashResult("连接已切换")
             if (!result.optBoolean("skipped")) { completed++; onRestored(context, result.optString("path", item.path)) }

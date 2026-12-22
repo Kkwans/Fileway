@@ -2,6 +2,8 @@ package io.github.kkwans.nasfilebrowser.download
 
 import android.content.Context
 import androidx.room.withTransaction
+import io.github.kkwans.nasfilebrowser.data.sanitizeUserErrorDetail
+import io.github.kkwans.nasfilebrowser.data.sanitizeUserErrorMessage
 import io.github.kkwans.nasfilebrowser.app.ResourceRef
 import io.github.kkwans.nasfilebrowser.app.SessionContext
 import io.github.kkwans.nasfilebrowser.data.*
@@ -147,7 +149,7 @@ class DownloadController(private val context: Context, private val scope: Corout
                 }
             } catch (failure: Exception) {
                 if (failure is CancellationException) throw failure
-                throw IllegalStateException("已建立 $created / ${snapshot.size} 项任务；${file.name}：${failure.message ?: "添加失败"}。已有任务可在下载页查看或继续。", failure)
+                throw IllegalStateException("已建立 $created / ${snapshot.size} 项任务；${file.name}：${sanitizeUserErrorMessage(failure, "添加失败")}。已有任务可在下载页查看或继续。", failure)
             }
         }
         "已添加 $created 项下载，可在本机下载中查看"
@@ -173,7 +175,7 @@ class DownloadController(private val context: Context, private val scope: Corout
                     }
                 } catch (failure: Exception) {
                     if (failure is CancellationException) throw failure
-                    throw IllegalStateException("已建立 $created / $count 项任务；${entry.file.name}：${failure.message ?: "添加失败"}。重试只添加剩余项目，已有任务保留。", failure)
+                    throw IllegalStateException("已建立 $created / $count 项任务；${entry.file.name}：${sanitizeUserErrorMessage(failure, "添加失败")}。重试只添加剩余项目，已有任务保留。", failure)
                 }
             }
             currentCoroutineContext().ensureActive()
@@ -280,7 +282,7 @@ class DownloadController(private val context: Context, private val scope: Corout
                 mutable.value = mutable.value.copy(notice = "已建立 $created 项影视下载${if (existing > 0) "，跳过 $existing 项已有任务" else ""}")
             } catch (failure: Exception) {
                 if (failure is CancellationException) throw failure
-                throw IllegalStateException("已建立 $created / ${requests.size} 项影视下载；${request.workTitle}：${failure.message ?: "添加失败"}。已有任务可在下载页查看或继续。", failure)
+                throw IllegalStateException("已建立 $created / ${requests.size} 项影视下载；${request.workTitle}：${sanitizeUserErrorMessage(failure, "添加失败")}。已有任务可在下载页查看或继续。", failure)
             }
         }
         if (created == 0) "所选影视已有下载任务，可在下载页查看"
@@ -333,7 +335,7 @@ class DownloadController(private val context: Context, private val scope: Corout
             succeeded++
         } catch (error: Exception) {
             if (error is CancellationException) throw error
-            failures.add("${record.name}：${error.message.orEmpty()}")
+            failures.add(sanitizeUserErrorDetail(error)?.let { "${record.name}：$it" } ?: "${record.name}：操作失败")
         }
         val summary = "已处理 $succeeded / ${snapshot.size} 项"
         check(failures.isEmpty()) { "$summary；${failures.take(3).joinToString("；")}。请核对列表后再处理。" }
@@ -344,7 +346,7 @@ class DownloadController(private val context: Context, private val scope: Corout
         mutable.value = mutable.value.copy(busy = true, error = null, notice = null)
         actionJob = scope.launch {
             try { val message = action(); mutable.value = mutable.value.copy(busy = false, notice = message) }
-            catch (failure: Exception) { if (failure is CancellationException) throw failure; mutable.value = mutable.value.copy(busy = false, error = failure.message ?: "下载操作失败，请重试") }
+            catch (failure: Exception) { if (failure is CancellationException) throw failure; mutable.value = mutable.value.copy(busy = false, error = sanitizeUserErrorMessage(failure, "下载操作失败，请重试")) }
         }
     }
     fun reportError(message: String) { mutable.value = mutable.value.copy(error = message, notice = null) }

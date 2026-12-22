@@ -3,6 +3,7 @@ package io.github.kkwans.nasfilebrowser.upload
 import android.content.Context
 import android.net.Uri
 import androidx.room.withTransaction
+import io.github.kkwans.nasfilebrowser.data.sanitizeUserErrorMessage
 import io.github.kkwans.nasfilebrowser.core.EmbeddedNetwork
 import io.github.kkwans.nasfilebrowser.data.*
 import kotlinx.coroutines.*
@@ -81,7 +82,7 @@ class UploadRuntime private constructor(private val context: Context) {
                 return result.notice
             } catch (failure: Exception) {
                 withContext(NonCancellable) { dao.canceled(item.id, item.generation, "cancel_failed", item.uploaded,
-                    "本机上传已停止；${failure.message ?: "服务器清理未确认"}。可重试清理，原文件保留。", System.currentTimeMillis()) }
+                    "本机上传已停止；${sanitizeUserErrorMessage(failure, "服务器清理未确认")}。可重试清理，原文件保留。", System.currentTimeMillis()) }
                 throw failure
             }
         } finally { cleaning.remove(id, owner) }
@@ -298,7 +299,7 @@ class UploadRuntime private constructor(private val context: Context) {
             throw cancelled
         } catch (failure: Exception) {
             withContext(NonCancellable) { dao.finish(id, record.generation, if (failure is ServiceException && failure.status in setOf(404, 410)) "expired" else "failed",
-                failure.message ?: "上传失败，本机原文件保留", System.currentTimeMillis()) }
+                sanitizeUserErrorMessage(failure, "上传失败，本机原文件保留"), System.currentTimeMillis()) }
         } finally {
             inputs.remove(id)?.let { runCatching { it.close() } }; calls.remove(id)?.cancel(); active.remove(id); baselines.remove(id)
             withContext(NonCancellable) { runCatching { api?.token() }; runCatching { lease?.release() }; runCatching { api?.close() } }

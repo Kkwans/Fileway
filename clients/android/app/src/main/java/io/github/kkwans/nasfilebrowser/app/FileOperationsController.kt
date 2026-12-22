@@ -85,7 +85,7 @@ class FileOperationsController(private val scope: CoroutineScope, private val is
                 if (current(context) && directoryEpoch == epoch) mutable.value = mutable.value.copy(transfer = mutable.value.transfer?.copy(directories = folders, loading = false))
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
-                if (current(context) && directoryEpoch == epoch) mutable.value = mutable.value.copy(transfer = mutable.value.transfer?.copy(loading = false, error = error.message ?: "目录读取失败，请重试"))
+                if (current(context) && directoryEpoch == epoch) mutable.value = mutable.value.copy(transfer = mutable.value.transfer?.copy(loading = false, error = sanitizeUserErrorMessage(error, "目录读取失败，请重试")))
             }
         }
     }
@@ -200,7 +200,7 @@ class FileOperationsController(private val scope: CoroutineScope, private val is
                     val unknown = sending && (error !is ServiceException || error.status >= 500)
                     mutable.value = mutable.value.copy(changing = false, transfer = draft.copy(
                         reviewed = draft.reviewed && (error !is ServiceException || error.status != 409), unknownSubmission = unknown,
-                        error = if (unknown) "未能确认任务是否已创建，请先到任务中心核对，避免重复提交" else error.message ?: "操作失败，请重试"))
+                        error = if (unknown) "未能确认任务是否已创建，请先到任务中心核对，避免重复提交" else sanitizeUserErrorMessage(error, "操作失败，请重试")))
                 }
             }
         }
@@ -300,7 +300,7 @@ class FileOperationsController(private val scope: CoroutineScope, private val is
                     } catch (readError: Exception) { if (readError is CancellationException) throw readError }
                 }
                 if (current(context)) mutable.value = mutable.value.copy(changing = false, creation = draft.copy(
-                    unknownTarget = target.takeIf { uncertain }, error = if (uncertain) "无法确认创建结果，请先核对目标文件夹" else error.message ?: "创建失败，输入已保留"))
+                    unknownTarget = target.takeIf { uncertain }, error = if (uncertain) "无法确认创建结果，请先核对目标文件夹" else sanitizeUserErrorMessage(error, "创建失败，输入已保留")))
             }
         }
     }
@@ -345,7 +345,7 @@ class FileOperationsController(private val scope: CoroutineScope, private val is
                 if (error is CancellationException) throw error
                 if (current(context)) {
                     mutable.value = mutable.value.copy(changing = false,
-                        error = if (applied) "重命名已保存，请刷新查看实际状态" else error.message ?: "重命名失败，请重试")
+                        error = if (applied) "重命名已保存，请刷新查看实际状态" else sanitizeUserErrorMessage(error, "重命名失败，请重试"))
                     if (applied) done()
                 }
             }
@@ -365,7 +365,7 @@ class FileOperationsController(private val scope: CoroutineScope, private val is
             batchEpoch++
             mutable.value = before.copy(batchRename = BatchRenameDraft(snapshot, parent), error = null, notice = null)
         } catch (error: Exception) {
-            mutable.value = before.copy(error = error.message ?: "无法开始批量重命名，请刷新后重新选择")
+            mutable.value = before.copy(error = sanitizeUserErrorMessage(error, "无法开始批量重命名，请刷新后重新选择"))
         }
     }
     fun closeBatchRename(verifyUnknown: Boolean = false) {
@@ -465,7 +465,7 @@ class FileOperationsController(private val scope: CoroutineScope, private val is
                 if (error is CancellationException) throw error
                 if (current(context) && batchEpoch == epoch) mutable.value = mutable.value.copy(changing = false,
                     batchRename = draft.copy(reviewed = false, reviewedChanges = emptyList(), unknownExecution = error is BatchExecutionReported,
-                        error = error.message ?: "无法完成检查，输入已保留，请重试"))
+                        error = sanitizeUserErrorMessage(error, "无法完成检查，输入已保留，请重试")))
             }
         }
     }
@@ -506,7 +506,7 @@ class FileOperationsController(private val scope: CoroutineScope, private val is
                     mutable.value = mutable.value.copy(changing = false, batchRename = draft.copy(reviewed = false, reviewedChanges = emptyList(),
                         unknownExecution = unknown, error = if (unknown) "无法确认哪些名称已生效。请刷新原目录核对，避免重复执行。"
                         else if (error is ServiceException && error.status == 409) "名称或磁盘状态已变化，请重新检查后确认"
-                        else error.message ?: "执行被拒绝，输入已保留，请重新检查"))
+                        else sanitizeUserErrorMessage(error, "执行被拒绝，输入已保留，请重新检查")))
                 }
             }
         }

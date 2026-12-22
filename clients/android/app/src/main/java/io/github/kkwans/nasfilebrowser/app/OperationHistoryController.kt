@@ -68,7 +68,7 @@ class OperationHistoryController(private val scope: CoroutineScope, private val 
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 if (current(context, epoch)) mutable.value = mutable.value.copy(
-                    loading = false, paging = false, error = error.message ?: "操作历史读取失败，请重试", retryMore = more)
+                    loading = false, paging = false, error = sanitizeUserErrorMessage(error, "操作历史读取失败，请重试"), retryMore = more)
             }
         }
     }
@@ -97,7 +97,7 @@ class OperationHistoryController(private val scope: CoroutineScope, private val 
                 }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
-                if (current(context, epoch)) mutable.value = mutable.value.copy(loading = false, error = error.message ?: "全选读取失败")
+                if (current(context, epoch)) mutable.value = mutable.value.copy(loading = false, error = sanitizeUserErrorMessage(error, "全选读取失败"))
             }
         }
     }
@@ -121,7 +121,7 @@ class OperationHistoryController(private val scope: CoroutineScope, private val 
                 if (error is CancellationException) throw error
                 if (current(context, epoch)) mutable.value = mutable.value.copy(clearing = false,
                     error = if (error is ServiceException && error.status == 404) "此服务器尚不支持按条目删除，请升级服务端；未执行清空操作"
-                        else "删除结果未获确认，请刷新核对：${error.message.orEmpty()}")
+                        else sanitizeUserErrorDetail(error)?.let { "删除结果未获确认，请刷新核对：$it" } ?: "删除结果未获确认，请刷新核对")
             }
         }
     }
@@ -148,7 +148,7 @@ class OperationHistoryController(private val scope: CoroutineScope, private val 
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 if (current(context, epoch)) mutable.value = mutable.value.copy(
-                    clearing = false, error = "清空未获确认：${error.message ?: "请刷新核对后重试"}")
+                    clearing = false, error = sanitizeUserErrorDetail(error)?.let { "清空未获确认：$it" } ?: "清空未获确认：请刷新核对后重试")
             }
         }
     }

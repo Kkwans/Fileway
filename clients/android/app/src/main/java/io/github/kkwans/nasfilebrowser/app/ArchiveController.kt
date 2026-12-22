@@ -49,7 +49,7 @@ class ArchiveController(private val scope: CoroutineScope, private val isCurrent
         if (!isCurrent(owner) || sourceScope != owner.api.id || file.directory || file.downloadId.isNotEmpty() || mutable.value.submitting) return
         reset()
         val wire = try { archiveAbsoluteWire(file.path, file.wirePath) } catch (error: Exception) {
-            mutable.value = ArchiveState(scope = owner.owner, file = file, error = error.message ?: "压缩包原始路径无法确认"); return
+            mutable.value = ArchiveState(scope = owner.owner, file = file, error = sanitizeUserErrorMessage(error, "压缩包原始路径无法确认")); return
         }
         val parent = DirectoryCrumb("原目录", file.path.substringBeforeLast('/').ifEmpty { "/" }, wire.substringBeforeLast('/').ifEmpty { "/" })
         mutable.value = ArchiveState(scope = owner.owner, file = file.copy(wirePath = wire), destination = parent)
@@ -128,7 +128,7 @@ class ArchiveController(private val scope: CoroutineScope, private val isCurrent
         try {
             mutable.value = before.copy(selected = archiveSelectRows(listing, before.selected, rows, invert), error = null)
         } catch (error: IllegalArgumentException) {
-            mutable.value = before.copy(error = error.message)
+            mutable.value = before.copy(error = sanitizeUserErrorMessage(error, "操作失败，请重试"))
         }
     }
     fun selectDirectory() {
@@ -176,7 +176,7 @@ class ArchiveController(private val scope: CoroutineScope, private val isCurrent
         val before = mutable.value; val listing = before.listing ?: return
         if (!isCurrent(owner) || before.loading || before.submitting || before.pickingDestination || before.reportLoading || before.task?.active == true || before.unknownSubmission || listing.truncated) return
         val body = try { archiveExtractionBody(listing, before.destination, before.selected) } catch (error: Exception) {
-            mutable.value = before.copy(error = error.message); return
+            mutable.value = before.copy(error = sanitizeUserErrorMessage(error, "操作失败，请重试")); return
         }
         val revision = epoch
         mutable.value = before.copy(submitting = true, error = null, report = null, reportError = null)
@@ -272,6 +272,6 @@ class ArchiveController(private val scope: CoroutineScope, private val isCurrent
         404 -> "压缩包、目录或服务端压缩包功能不存在，请刷新并检查服务器版本"
         415 -> "当前只支持 ZIP、TAR、tar.gz、tar.bz2、tar.xz、tar.zst"
         422 -> "压缩包损坏或超过安全限制，请检查文件"
-        else -> error.message ?: fallback
+        else -> sanitizeUserErrorMessage(error, fallback)
     }
 }

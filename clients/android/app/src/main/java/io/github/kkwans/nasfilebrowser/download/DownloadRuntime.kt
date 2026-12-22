@@ -3,6 +3,7 @@ package io.github.kkwans.nasfilebrowser.download
 import android.content.Context
 import android.net.Uri
 import androidx.media3.common.C
+import io.github.kkwans.nasfilebrowser.data.sanitizeUserErrorMessage
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -221,7 +222,7 @@ class DownloadRuntime private constructor(private val context: Context) {
         } catch (failure: Exception) {
             val cancelled = !currentCoroutineContext().isActive
             withContext(NonCancellable) { dao.finish(id, record.generation,
-                if (cancelled) "interrupted" else "failed", failure.message ?: "下载失败，已保存的部分保留", System.currentTimeMillis()) }
+                if (cancelled) "interrupted" else "failed", sanitizeUserErrorMessage(failure, "下载失败，已保存的部分保留"), System.currentTimeMillis()) }
         } finally {
             inputs.remove(id)
             try { runCatching { input?.close() } } finally { withContext(NonCancellable) { runCatching { access?.close() } } }
@@ -296,7 +297,7 @@ class DownloadRuntime private constructor(private val context: Context) {
             withContext(NonCancellable) { dao.finish(record.id, record.generation, "interrupted", "ZIP已中断，恢复时会从零重新打包", System.currentTimeMillis()) }
             throw cancelled
         } catch (failure: Exception) {
-            withContext(NonCancellable) { dao.finish(record.id, record.generation, "failed", failure.message ?: "ZIP下载失败，请从零重新打包", System.currentTimeMillis()) }
+            withContext(NonCancellable) { dao.finish(record.id, record.generation, "failed", sanitizeUserErrorMessage(failure, "ZIP下载失败，请从零重新打包"), System.currentTimeMillis()) }
         } finally {
             inputs.remove(record.id)
             try { runCatching { input?.close() } } finally { withContext(NonCancellable) { runCatching { access?.close() } } }

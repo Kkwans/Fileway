@@ -874,7 +874,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         mutable.value = mutable.value.copy(busy = true, stage = "正在保存档案", error = null)
         operation = viewModelScope.launch {
             try { val profile = store.save(draft); val accounts = store.accounts(profile); if (expected == generation) mutable.value = mutable.value.copy(profile = profile, accounts = accounts, busy = false, stage = "") }
-            catch (error: Exception) { if (error !is CancellationException && expected == generation) mutable.value = mutable.value.copy(busy = false, stage = "", error = error.message ?: "无法保存档案") }
+            catch (error: Exception) { if (error !is CancellationException && expected == generation) mutable.value = mutable.value.copy(busy = false, stage = "", error = sanitizeUserErrorMessage(error, "无法保存档案")) }
         }
     }
     fun removeProfile(profile: ServerProfile) {
@@ -1363,7 +1363,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                 else openQueued(file, MediaQueue.snapshot(++queueSequence, bound.account.key, file, listOf(file), MediaQueueSource.SINGLE))
             } catch (error: Exception) {
                 if (error !is CancellationException && context === bound) mutable.value = mutable.value.copy(
-                    busy = false, stage = "", error = error.message ?: "文件无法打开，请重试")
+                    busy = false, stage = "", error = sanitizeUserErrorMessage(error, "文件无法打开，请重试"))
             }
         }
     }
@@ -2190,8 +2190,8 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                 if (failure is CancellationException) throw failure
                 if (mediaRequest == request) {
                     pendingMediaOpen = null; pendingOpenFromPlayer = false
-                    mutable.value = mutable.value.copy(busy = false, stage = "", error = failure.message ?: "无法打开本机文件，请检查下载目录")
-                    if (file.mediaKind() !in setOf(MediaKind.VIDEO, MediaKind.AUDIO)) downloads.reportError(failure.message ?: "本机文件无法打开")
+                    mutable.value = mutable.value.copy(busy = false, stage = "", error = sanitizeUserErrorMessage(failure, "无法打开本机文件，请检查下载目录"))
+                    if (file.mediaKind() !in setOf(MediaKind.VIDEO, MediaKind.AUDIO)) downloads.reportError(sanitizeUserErrorMessage(failure, "本机文件无法打开"))
                 }
             }
         }
@@ -3082,7 +3082,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 if (context === bound) mutable.value = mutable.value.copy(recentPlaybackError = if (acknowledged)
-                    "服务器记录已删除，本机列表整理失败，请刷新核对" else error.message ?: "播放记录删除失败，请重试")
+                    "服务器记录已删除，本机列表整理失败，请刷新核对" else sanitizeUserErrorMessage(error, "播放记录删除失败，请重试"))
             } finally {
                 if (context === bound) { mutable.value = mutable.value.copy(recentPlaybackDeleting = false); refreshRecentPlayback(force = true) }
             }

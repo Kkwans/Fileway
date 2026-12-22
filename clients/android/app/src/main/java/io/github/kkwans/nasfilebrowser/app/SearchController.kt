@@ -1,6 +1,7 @@
 package io.github.kkwans.nasfilebrowser.app
 
 import io.github.kkwans.nasfilebrowser.data.SearchEnding
+import io.github.kkwans.nasfilebrowser.data.sanitizeUserErrorMessage
 import io.github.kkwans.nasfilebrowser.data.SearchResult
 import io.github.kkwans.nasfilebrowser.data.SearchScope
 import kotlinx.coroutines.CancellationException
@@ -93,7 +94,7 @@ class SearchController(private val scope: CoroutineScope, private val isCurrent:
             } catch (error: Exception) {
                 if (error !is CancellationException && current(context, expected)) {
                     mutable.value = mutable.value.copy(running = false, ending = SearchEnding.FAILED,
-                        message = error.message ?: "搜索未能完成，已保留收到的结果，请重试。")
+                        message = sanitizeUserErrorMessage(error, "搜索未能完成，已保留收到的结果，请重试。"))
                 }
             }
         }
@@ -141,7 +142,7 @@ class SearchController(private val scope: CoroutineScope, private val isCurrent:
                 selected(ResourceRef(path, wire, name, directory, data.optString("type"), size, data.optString("modified")))
             } catch (error: Exception) {
                 if (error !is CancellationException && current(context, expected)) {
-                    mutable.value = mutable.value.copy(openingPath = null, message = error.message ?: "无法确认文件，请重试打开。")
+                    mutable.value = mutable.value.copy(openingPath = null, message = sanitizeUserErrorMessage(error, "无法确认文件，请重试打开。"))
                 }
             }
         }

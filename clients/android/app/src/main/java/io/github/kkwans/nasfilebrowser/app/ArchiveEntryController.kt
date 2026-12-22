@@ -77,7 +77,7 @@ class ArchiveEntryController(private val scope: CoroutineScope, private val isCu
                 if (current(owner, revision)) mutable.value = mutable.value.copy(preparing = false, phase = "failed",
                     error = if (error is ServiceException && error.status == 409) "压缩包已变化，请重新读取后再打开"
                         else if (error is TimeoutCancellationException) "包内文件准备超时，已请求停止"
-                        else "包内文件未能打开：${error.message ?: "请重试"}")
+                        else sanitizeUserErrorDetail(error)?.let { "包内文件未能打开：$it" } ?: "包内文件未能打开，请重试")
                 if (error is TimeoutCancellationException) cancelRemote(owner, preparedID)
             } finally {
                 lease?.release()

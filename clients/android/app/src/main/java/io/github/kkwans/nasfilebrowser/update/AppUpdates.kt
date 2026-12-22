@@ -3,6 +3,7 @@ package io.github.kkwans.nasfilebrowser.update
 import android.app.DownloadManager
 import android.content.ClipData
 import android.content.Context
+import io.github.kkwans.nasfilebrowser.data.sanitizeUserErrorMessage
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -250,6 +251,6 @@ internal class AppUpdates(
         downloadId = -1; owned = null
     }
     private fun failure(error: Exception, update: AppUpdate? = mutable.value.update) {
-        mutable.value = mutable.value.copy(phase = UpdatePhase.FAILED, update = update, error = error.message ?: "更新失败，请检查网络和存储后重试")
+        mutable.value = mutable.value.copy(phase = UpdatePhase.FAILED, update = update, error = sanitizeUserErrorMessage(error, "更新失败，请检查网络和存储后重试"))
     }
 }

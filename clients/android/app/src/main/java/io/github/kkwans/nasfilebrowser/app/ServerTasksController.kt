@@ -76,7 +76,7 @@ class ServerTasksController(private val scope: CoroutineScope, private val isCur
                 }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
-                if (current(context) && revision == epoch) mutable.value = mutable.value.copy(loading = false, error = error.message ?: "全选读取失败")
+                if (current(context) && revision == epoch) mutable.value = mutable.value.copy(loading = false, error = sanitizeUserErrorMessage(error, "全选读取失败"))
             }
         }
     }
@@ -101,7 +101,7 @@ class ServerTasksController(private val scope: CoroutineScope, private val isCur
                     (if (silent) watched else emptySet()).plus(listOfNotNull(selectedId)).minus(returned).map { id -> async {
                         gate.withPermit {
                             try { Triple(id, ServerTask.from(context.api.request("GET", "/api/tasks/${android.net.Uri.encode(id)}")), null as String?) }
-                            catch (error: Exception) { if (error is CancellationException) throw error; Triple(id, null, error.message ?: "任务更新失败") }
+                            catch (error: Exception) { if (error is CancellationException) throw error; Triple(id, null, sanitizeUserErrorMessage(error, "任务更新失败")) }
                         }
                     } }.awaitAll()
                 }
@@ -125,7 +125,7 @@ class ServerTasksController(private val scope: CoroutineScope, private val isCur
                 }
             } catch (error: Exception) {
                 if (error !is CancellationException && current(context) && revision == epoch)
-                    mutable.value = mutable.value.copy(loading = false, paging = false, error = error.message ?: "任务读取失败，已保留列表，请重试")
+                    mutable.value = mutable.value.copy(loading = false, paging = false, error = sanitizeUserErrorMessage(error, "任务读取失败，已保留列表，请重试"))
             }
         }
     }
@@ -146,7 +146,7 @@ class ServerTasksController(private val scope: CoroutineScope, private val isCur
                 if (current(context) && detailEpoch == epoch) mutable.value = mutable.value.copy(selected = task, detailLoading = false)
             } catch (error: Exception) {
                 if (error !is CancellationException && current(context) && detailEpoch == epoch)
-                    mutable.value = mutable.value.copy(detailLoading = false, detailError = error.message ?: "任务详情读取失败")
+                    mutable.value = mutable.value.copy(detailLoading = false, detailError = sanitizeUserErrorMessage(error, "任务详情读取失败"))
             }
         }
     }
@@ -162,7 +162,7 @@ class ServerTasksController(private val scope: CoroutineScope, private val isCur
                 if (current(context)) { mutable.value = mutable.value.copy(changing = false, notice = message); refresh(silent = true) }
             } catch (error: Exception) {
                 if (error !is CancellationException && current(context)) mutable.value = mutable.value.copy(changing = false,
-                    error = if (error is ServiceException && error.status == 409) "任务数量或状态已变化，请刷新后重新确认" else error.message ?: "任务操作失败，请重试")
+                    error = if (error is ServiceException && error.status == 409) "任务数量或状态已变化，请刷新后重新确认" else sanitizeUserErrorMessage(error, "任务操作失败，请重试"))
             }
         }
     }
@@ -189,7 +189,7 @@ class ServerTasksController(private val scope: CoroutineScope, private val isCur
                 ServerTask.from(context.api.action("POST", "/api/tasks/${android.net.Uri.encode(task.id)}/$value"))
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
-                throw IllegalStateException("已处理 $completed / ${selected.size} 项；后续结果未确认，请刷新核对：${error.message.orEmpty()}", error)
+                throw IllegalStateException(sanitizeUserErrorDetail(error)?.let { "已处理 $completed / ${selected.size} 项；后续结果未确认，请刷新核对：$it" } ?: "已处理 $completed / ${selected.size} 项；后续结果未确认，请刷新核对", error)
             }
             if (!current(context)) return@change "任务来源已切换"
             completed++
@@ -205,7 +205,7 @@ class ServerTasksController(private val scope: CoroutineScope, private val isCur
             try { count += context.api.action("DELETE", "/api/tasks?category=$category").optInt("deleted") }
             catch (failure: Exception) {
                 if (failure is CancellationException) throw failure
-                error("已确认删除 $count 条记录；后续结果未确认，请刷新核对：${failure.message.orEmpty()}")
+                error(sanitizeUserErrorDetail(failure)?.let { "已确认删除 $count 条记录；后续结果未确认，请刷新核对：$it" } ?: "已确认删除 $count 条记录；后续结果未确认，请刷新核对")
             }
         }
         "已删除我的 $count 条已结束任务记录，文件保留"

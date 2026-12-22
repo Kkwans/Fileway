@@ -131,7 +131,7 @@ class DocumentEditController internal constructor(private val context: Context, 
                             else "保存结果尚未确认；请先核对服务器内容，避免重复提交"
                         }
                         else if (error is ServiceException && error.status == 409) "服务器文件已变化，草稿已保留；请重新读取后编辑"
-                        else error.message ?: "保存失败，草稿已保留")
+                        else sanitizeUserErrorMessage(error, "保存失败，草稿已保留"))
                 }
             }
         }
@@ -152,7 +152,7 @@ class DocumentEditController internal constructor(private val context: Context, 
                 }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
-                if (current(owner, epoch)) mutable.value = before.copy(loading = false, error = error.message ?: "读取失败，原草稿仍保留")
+                if (current(owner, epoch)) mutable.value = before.copy(loading = false, error = sanitizeUserErrorMessage(error, "读取失败，原草稿仍保留"))
             }
         }
     }
@@ -183,7 +183,7 @@ class DocumentEditController internal constructor(private val context: Context, 
                 if (error is CancellationException) throw error
                 if (current(owner, epoch)) mutable.value = before.copy(loading = false, acknowledged = before.acknowledged || verified,
                     error = if (synchronizing) "服务器内容已核对一致，但本地刷新失败；草稿保留，再次核对不会重发保存"
-                    else error.message ?: "仍无法核对，请恢复连接后重试")
+                    else sanitizeUserErrorMessage(error, "仍无法核对，请恢复连接后重试"))
             }
         }
     }
@@ -222,7 +222,7 @@ class DocumentEditController internal constructor(private val context: Context, 
                         error = if (synchronizing) "创建已获确认，但本地刷新失败；输入和目标保留，请核对后继续"
                         else if (unknown) "创建结果待核对，请勿再次提交同名文件"
                         else if (error is ServiceException && error.status == 409) "同名文件或文件夹已存在，未覆盖；请修改名称"
-                        else error.message ?: "创建失败，输入已保留")
+                        else sanitizeUserErrorMessage(error, "创建失败，输入已保留"))
                 }
             }
         }
@@ -249,7 +249,7 @@ class DocumentEditController internal constructor(private val context: Context, 
                 if (error is CancellationException) throw error
                 if (current(owner, epoch)) mutable.value = before.copy(loading = false, acknowledged = before.acknowledged || verified,
                     error = if (synchronizing) "服务器文件已核对一致，但本地刷新失败；输入保留，再次核对不会重发创建"
-                    else error.message ?: "仍无法核对，请返回原目录查看")
+                    else sanitizeUserErrorMessage(error, "仍无法核对，请返回原目录查看"))
             }
         }
     }

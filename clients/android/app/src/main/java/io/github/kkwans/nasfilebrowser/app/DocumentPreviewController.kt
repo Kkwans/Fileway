@@ -3,6 +3,7 @@ package io.github.kkwans.nasfilebrowser.app
 import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
+import io.github.kkwans.nasfilebrowser.data.sanitizeUserErrorMessage
 import io.github.kkwans.nasfilebrowser.download.DownloadRecord
 import io.github.kkwans.nasfilebrowser.data.*
 import kotlinx.coroutines.*
@@ -286,9 +287,9 @@ class DocumentPreviewController internal constructor(private val context: Contex
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 if (currentSource(owner, local, epoch)) mutable.value = mutable.value.copy(loading = false, error = when {
-                    local != null -> error.message ?: "本机文档无法读取，请检查原文件或目录授权后重试；原件保留"
+                    local != null -> sanitizeUserErrorMessage(error, "本机文档无法读取，请检查原文件或目录授权后重试；原件保留")
                     error is SecurityException -> "PDF 受密码保护或无法读取，请下载后使用合适的应用打开"
-                    else -> error.message ?: "文档无法读取，请重试或下载后打开"
+                    else -> sanitizeUserErrorMessage(error, "文档无法读取，请重试或下载后打开")
                 })
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) {
@@ -319,7 +320,7 @@ class DocumentPreviewController internal constructor(private val context: Contex
                 if (currentSource(owner, local, documentEpoch) && searchRevision == epoch) mutable.value = mutable.value.copy(search = matches,
                     matchIndex = if (matches.matches.isEmpty()) -1 else 0, searching = false)
             } catch (error: IllegalArgumentException) {
-                if (currentSource(owner, local, documentEpoch) && searchRevision == epoch) mutable.value = mutable.value.copy(searching = false, searchError = error.message)
+                if (currentSource(owner, local, documentEpoch) && searchRevision == epoch) mutable.value = mutable.value.copy(searching = false, searchError = sanitizeUserErrorMessage(error, "搜索失败，请重试"))
             }
         }
     }

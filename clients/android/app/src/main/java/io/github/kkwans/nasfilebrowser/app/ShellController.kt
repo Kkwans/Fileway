@@ -83,7 +83,7 @@ class ShellController(private val scope: CoroutineScope, private val isCurrent: 
                     error = policyError(enabled, execute, commands), policyKnown = true)
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
-                if (current(owner, epoch)) mutable.value = mutable.value.copy(loading = false, enabled = false, execute = false, error = error.message ?: "无法读取命令权限，请重试")
+                if (current(owner, epoch)) mutable.value = mutable.value.copy(loading = false, enabled = false, execute = false, error = sanitizeUserErrorMessage(error, "无法读取命令权限，请重试"))
             }
         }
     }
@@ -111,7 +111,7 @@ class ShellController(private val scope: CoroutineScope, private val isCurrent: 
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 if (current(owner, epoch)) mutable.value = mutable.value.copy(loading = false, running = false,
-                    error = error.message ?: "输出连接中断，无法判断命令是否仍运行，请先核对")
+                    error = sanitizeUserErrorMessage(error, "输出连接中断，无法判断命令是否仍运行，请先核对"))
             }
         }
     }

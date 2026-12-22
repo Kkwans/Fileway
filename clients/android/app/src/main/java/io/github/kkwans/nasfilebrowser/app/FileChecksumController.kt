@@ -67,7 +67,7 @@ class FileChecksumController(private val scope: CoroutineScope, private val isCu
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 if (bound === context && isCurrent(context) && revision == epoch) mutable.value = mutable.value.copy(busy = false,
-                    error = error.message ?: "计算失败，请重试")
+                    error = sanitizeUserErrorMessage(error, "计算失败，请重试"))
             }
         }
     }
