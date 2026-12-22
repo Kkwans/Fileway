@@ -197,12 +197,7 @@ internal fun TvMediaDownloadsScreen(
                                 contentDescription = null,
                                 modifier = Modifier.fillMaxSize(),
                                 contentScale = ContentScale.Crop,
-                            ) else Box(
-                                Modifier.fillMaxSize().background(Brush.linearGradient(listOf(colors.raised, colors.surface))),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(painterResource(Art.drawable.fileway_ic_video), null, Modifier.size(32.dp), tint = colors.secondary)
-                            }
+                            ) else TvVideoFallbackArtwork(Modifier.fillMaxSize(), compact = false)
                             Box(Modifier.align(Alignment.BottomStart).fillMaxWidth()
                                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xDF050A10))))
                                 .padding(horizontal = 8.dp, vertical = 7.dp)) {

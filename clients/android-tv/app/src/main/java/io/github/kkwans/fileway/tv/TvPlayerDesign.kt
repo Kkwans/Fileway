@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -98,6 +99,10 @@ internal object TvPlayerDesign {
         .semantics { dismiss { dismissLatest(); true } })
 }
 
+/** Material Symbols' play_arrow triangle already carries most of its optical shift;
+ * its area centroid sits ~2.1% left of center inside the square viewport. */
+internal fun tvPlayOpticalOffset(iconSize: Dp): Dp = iconSize * 0.021f
+
 @Composable internal fun TvPausedPlayback(
     onResume: () -> Unit, pending: Boolean, modifier: Modifier = Modifier, pauseIcon: Boolean = false,
 ) {
@@ -119,7 +124,7 @@ internal object TvPlayerDesign {
         Box(Modifier.fillMaxWidth().height(72.dp), contentAlignment = Alignment.Center) {
             if (pending) Text("恢复中", style = tvTextStyle(16, 24), color = TvPlayerDesign.text)
             else Icon(painterResource(Art.drawable.fileway_ic_play_filled),
-                null, Modifier.size(36.dp).offset(x = 2.dp))
+                null, Modifier.size(36.dp).offset(x = tvPlayOpticalOffset(36.dp)))
         }
     }
 }

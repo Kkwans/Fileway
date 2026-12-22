@@ -2,8 +2,10 @@ package io.github.kkwans.fileway.tv
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -12,14 +14,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import io.github.kkwans.fileway.design.R as Art
 import io.github.kkwans.fileway.tv.medialibrary.TvMediaRoute
 import io.github.kkwans.fileway.tv.medialibrary.TvMediaCard
 import io.github.kkwans.nasfilebrowser.app.SessionContext
@@ -201,41 +207,84 @@ internal fun TvSessionShell(model: TvModel, session: SessionContext, playing: Bo
     downloadsState.prompt?.takeIf { !playing }?.let { prompt ->
         Dialog(
             onDismissRequest = model.downloads::dismissPrompt,
-            properties = DialogProperties(usePlatformDefaultWidth = false),
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
         ) {
             TvTheme(dark = true, media = true) {
                 TvRemoteDialogKeys(model.downloads::dismissPrompt)
                 val primaryFocus = remember(prompt.id) { FocusRequester() }
                 LaunchedEffect(prompt.id) { withFrameNanos { }; primaryFocus.requestFocus() }
-                Column(
-                    Modifier.widthIn(max = 520.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(LocalTvSurfaces.current.chrome)
-                        .padding(24.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    Text(
-                        prompt.title,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = if (prompt.error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        prompt.message,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = LocalTvSurfaces.current.secondaryText,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        TvButton("关闭", model.downloads::dismissPrompt, Modifier.focusRequester(primaryFocus))
-                        if (!prompt.error) {
-                            TvButton("影视下载", {
-                                model.downloads.dismissPrompt()
-                                openMedia(TvDestination.LIBRARY)
-                                openMediaDownloadsToken++
-                            })
-                            TvButton("全部任务", {
-                                model.downloads.dismissPrompt()
-                                model.openTab(TvRoute.DOWNLOADS)
-                            })
+                val cardShape = RoundedCornerShape(20.dp)
+                val accent = if (prompt.error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                Box(Modifier.fillMaxSize().background(Color(0xB8040A0D)), contentAlignment = Alignment.Center) {
+                    Column(
+                        Modifier.widthIn(min = 460.dp, max = 560.dp)
+                            .clip(cardShape)
+                            .background(Color(0xF6111D21))
+                            .border(1.dp, Color.White.copy(alpha = .14f), cardShape)
+                            .padding(26.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Box(
+                                Modifier.size(36.dp).clip(CircleShape).background(accent.copy(alpha = .16f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    painterResource(if (prompt.error) Art.drawable.fileway_ic_close else Art.drawable.fileway_ic_check),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp),
+                                    tint = accent,
+                                )
+                            }
+                            Text(
+                                prompt.title,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        Text(
+                            prompt.message,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = LocalTvSurfaces.current.secondaryText,
+                        )
+                        Box(Modifier.fillMaxWidth().height(.75.dp).background(Color.White.copy(alpha = .09f)))
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (!prompt.error) {
+                                TvRibbonAction(model.downloads::dismissPrompt, quiet = true) {
+                                    Text("继续浏览", style = MaterialTheme.typography.labelLarge)
+                                }
+                                Spacer(Modifier.weight(1f))
+                                TvButton("下载管理", {
+                                    model.downloads.dismissPrompt()
+                                    model.openTab(TvRoute.DOWNLOADS)
+                                })
+                                TvRibbonAction(
+                                    {
+                                        model.downloads.dismissPrompt()
+                                        openMedia(TvDestination.LIBRARY)
+                                        openMediaDownloadsToken++
+                                    },
+                                    Modifier.focusRequester(primaryFocus),
+                                    primary = true,
+                                ) {
+                                    Icon(painterResource(Art.drawable.fileway_ic_download), null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("查看影视下载", style = MaterialTheme.typography.labelLarge)
+                                }
+                            } else {
+                                Spacer(Modifier.weight(1f))
+                                TvRibbonAction(
+                                    model.downloads::dismissPrompt,
+                                    Modifier.focusRequester(primaryFocus),
+                                    primary = true,
+                                ) {
+                                    Text("我知道了", style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
                         }
                     }
                 }

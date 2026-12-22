@@ -76,7 +76,12 @@ internal fun TvDownloadsScreen(model: TvModel, onMediaDownloads: (() -> Unit)? =
         }
     }
     Column(
-        Modifier.fillMaxSize().padding(layout.horizontal, layout.contentTop, layout.horizontal, layout.vertical),
+        Modifier.fillMaxSize().padding(
+            start = layout.horizontal,
+            top = (layout.contentTop - 12.dp).coerceAtLeast(layout.vertical + 52.dp),
+            end = layout.horizontal,
+            bottom = layout.vertical,
+        ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(
@@ -176,9 +181,10 @@ internal fun TvDownloadsScreen(model: TvModel, onMediaDownloads: (() -> Unit)? =
                                     modifier = Modifier.fillMaxSize(),
                                     contentScale = ContentScale.Crop,
                                 )
+                            } else if (item.type == "video") {
+                                TvVideoFallbackArtwork(Modifier.fillMaxSize(), compact = true)
                             } else {
                                 val icon = when (item.type) {
-                                    "video" -> Art.drawable.fileway_ic_video
                                     "audio" -> Art.drawable.fileway_ic_music
                                     "image" -> Art.drawable.fileway_ic_image
                                     else -> Art.drawable.fileway_ic_file

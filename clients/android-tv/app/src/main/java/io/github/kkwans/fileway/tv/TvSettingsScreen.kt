@@ -8,8 +8,14 @@ import android.os.Build
 import android.view.Display
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
@@ -29,7 +35,10 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -263,16 +272,21 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit) {
         else (100.dp + 98.dp * density.fontScale.coerceAtLeast(1f)).coerceAtMost(230.dp)
     val gap = if (layout.contentWidth < 720.dp) 16.dp else 24.dp
     Row(
-        Modifier.fillMaxSize().padding(layout.horizontal, layout.contentTop, layout.horizontal, layout.vertical)
+        Modifier.fillMaxSize().padding(
+            start = layout.horizontal,
+            top = (layout.contentTop - 12.dp).coerceAtLeast(layout.vertical + 52.dp),
+            end = layout.horizontal,
+            bottom = layout.vertical,
+        )
             .wrapContentWidth().widthIn(max = if (compact && !showBody) categoryWidth else categoryWidth + gap + 680.dp).fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(gap),
     ) {
         if (!compact || !showBody) Column(Modifier.width(categoryWidth)) {
-            Box(Modifier.heightIn(min = 48.dp).padding(start = 12.dp), contentAlignment = Alignment.CenterStart) {
+            Box(Modifier.height(36.dp).padding(start = 10.dp), contentAlignment = Alignment.CenterStart) {
                 Text("设置", style = MaterialTheme.typography.titleLarge)
             }
-            Spacer(Modifier.height(8.dp))
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Spacer(Modifier.height(6.dp))
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 val groups = listOf(
                     "观影与显示" to listOf(
                         TvSettingsSection.INTERFACE, TvSettingsSection.MOTION,
@@ -284,53 +298,54 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit) {
                     ),
                 )
                 groups.forEach { (groupTitle, sections) ->
-                    Column(Modifier.fillMaxWidth().preferencePanel().padding(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(groupTitle, Modifier.padding(start = 12.dp, top = 6.dp, bottom = 2.dp),
-                            style = tvTextStyle(12, 16, FontWeight.Medium), color = LocalTvSurfaces.current.secondaryText)
+                    Column(Modifier.fillMaxWidth().preferencePanel().padding(horizontal = 5.dp, vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(groupTitle, Modifier.padding(start = 10.dp, top = 2.dp, bottom = 2.dp),
+                            style = tvTextStyle(11.5f, 15f, FontWeight.Medium), color = LocalTvSurfaces.current.secondaryText)
                         sections.forEach { category ->
-                            TvRibbonAction({
-                                section = category
-                                detail = null
-                                replacePane(body)
-                                if (compact) opened = true
-                            }, Modifier.fillMaxWidth()
-                                .focusRequester(navigation.getValue(category))
-                                .tvRemoteKeys { event ->
-                                    if (compact && event.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) {
-                                        replacePane(body)
-                                        opened = true
-                                        true
-                                    } else false
-                                }
-                                .onFocusChanged {
-                                    if (it.isFocused) {
-                                        if (section != category || detail != null) restore = null
-                                        section = category
-                                        detail = null
+                            TvSettingsSidebarItem(
+                                label = category.title,
+                                icon = category.icon,
+                                selected = section == category,
+                                onClick = {
+                                    section = category
+                                    detail = null
+                                    replacePane(body)
+                                    if (compact) opened = true
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                                    .focusRequester(navigation.getValue(category))
+                                    .tvRemoteKeys { event ->
+                                        if (compact && event.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) {
+                                            replacePane(body)
+                                            opened = true
+                                            true
+                                        } else false
                                     }
-                                }.focusProperties {
-                                    if (category == TvSettingsSection.INTERFACE) up = ribbon.up
-                                    if (!compact) right = body
-                                }, selected = section == category, quiet = true) {
-                                Icon(painterResource(category.icon), null, Modifier.size(TvOptionIconSize))
-                                Spacer(Modifier.width(8.dp))
-                                Text(category.title, Modifier.weight(1f), style = tvTextStyle(16, 23))
-                                if (section == category) Box(Modifier.size(6.dp).background(LocalContentColor.current, CircleShape))
-                            }
+                                    .onFocusChanged {
+                                        if (it.isFocused) {
+                                            if (section != category || detail != null) restore = null
+                                            section = category
+                                            detail = null
+                                        }
+                                    }.focusProperties {
+                                        if (category == TvSettingsSection.INTERFACE) up = ribbon.up
+                                        if (!compact) right = body
+                                    },
+                            )
                         }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(TvRoute.MUSIC to "音乐", TvRoute.DOWNLOADS to "下载").forEach { (route, label) ->
-                        TvRibbonAction({ model.openTab(route) }, Modifier.weight(1f).preferencePill(), quiet = true) {
-                            if (categoryWidth >= 104.dp + 84.dp * density.fontScale) {
-                                Icon(painterResource(if (route == TvRoute.MUSIC) Art.drawable.fileway_ic_music else
-                                    Art.drawable.fileway_ic_download), null, Modifier.size(20.dp))
-                                Spacer(Modifier.width(6.dp))
-                            }
-                            Text(label, style = MaterialTheme.typography.labelMedium)
-                        }
+                        TvSettingsSidebarItem(
+                            label = label,
+                            icon = if (route == TvRoute.MUSIC) Art.drawable.fileway_ic_music else Art.drawable.fileway_ic_download,
+                            selected = false,
+                            onClick = { model.openTab(route) },
+                            modifier = Modifier.weight(1f).preferencePill(),
+                            compact = true,
+                        )
                     }
                 }
             }
@@ -369,7 +384,7 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit) {
                     }
                 }.focusProperties { canFocus = interactive }.focusable() else Modifier
                 Column(panel, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.heightIn(min = 38.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (detail != null || compact) {
                             TvButton("返回", ::returnToMenu, Modifier.focusRequester(backButton))
                             Spacer(Modifier.width(12.dp))
@@ -594,6 +609,85 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit) {
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun TvSettingsSidebarItem(
+    label: String,
+    icon: Int,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+) {
+    val active = LocalTvInteractive.current
+    val dark = LocalTvRibbonDark.current
+    val colors = if (dark) TvRibbonColors.dark else TvRibbonColors.light
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val hovered by interaction.collectIsHoveredAsState()
+    val pressed by interaction.collectIsPressedAsState()
+    val shape = if (compact) CircleShape else RoundedCornerShape(10.dp)
+    val fill = when {
+        pressed -> if (dark) colors.accent else colors.selected
+        focused -> if (dark) Color(0xFFF6FBFA) else colors.surface
+        hovered -> colors.raised
+        selected -> colors.selected
+        else -> Color.Transparent
+    }
+    val foreground = when {
+        pressed || focused -> if (dark) Color(0xFF101D20) else colors.text
+        selected -> colors.accent
+        else -> colors.text
+    }
+    val edge = when {
+        focused && active -> colors.focus
+        selected -> colors.accent.copy(alpha = .5f)
+        else -> Color.Transparent
+    }
+    Surface(
+        onClick = onClick,
+        enabled = active,
+        interactionSource = interaction,
+        modifier = modifier.height(if (compact) 34.dp else 35.dp)
+            .tvTouch(onClick, active, interaction)
+            .hoverable(interaction, enabled = active)
+            .semantics {
+                role = Role.Tab
+                this.selected = selected
+            },
+        shape = ClickableSurfaceDefaults.shape(shape),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = 1f),
+        border = ClickableSurfaceDefaults.border(focusedBorder = Border.None),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = fill,
+            focusedContainerColor = fill,
+            pressedContainerColor = fill,
+            contentColor = foreground,
+            focusedContentColor = foreground,
+            pressedContentColor = foreground,
+        ),
+    ) {
+        Row(
+            Modifier.fillMaxSize()
+                .border(if (focused) 2.dp else .75.dp, edge, shape)
+                .padding(horizontal = if (compact) 8.dp else 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (compact) Arrangement.Center else Arrangement.Start,
+        ) {
+            Icon(painterResource(icon), null, Modifier.size(if (compact) 16.dp else 18.dp), tint = foreground)
+            Spacer(Modifier.width(if (compact) 5.dp else 8.dp))
+            Text(
+                label,
+                modifier = if (compact) Modifier else Modifier.weight(1f),
+                style = tvTextStyle(if (compact) 13.5f else 15f, 20f, if (selected || focused) FontWeight.Medium else FontWeight.Normal),
+                color = foreground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (selected && !compact) Box(Modifier.size(6.dp).background(foreground, CircleShape))
         }
     }
 }

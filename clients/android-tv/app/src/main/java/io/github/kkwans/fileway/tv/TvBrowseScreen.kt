@@ -1121,6 +1121,49 @@ internal fun TvBrowseAction(
 }
 
 @Composable
+internal fun TvVideoFallbackArtwork(
+    modifier: Modifier = Modifier,
+    badge: String? = null,
+    compact: Boolean = false,
+) {
+    val circleSize = if (compact) 26.dp else 36.dp
+    val iconSize = if (compact) 14.dp else 18.dp
+    Box(
+        modifier
+            .background(
+                androidx.compose.ui.graphics.Brush.linearGradient(
+                    listOf(Color(0xFF1D3036), Color(0xFF132227), Color(0xFF0E191D)),
+                ),
+            ),
+    ) {
+        Box(
+            Modifier.align(Alignment.Center)
+                .size(circleSize)
+                .background(Color.White.copy(alpha = .09f), androidx.compose.foundation.shape.CircleShape)
+                .border(.75.dp, Color.White.copy(alpha = .16f), androidx.compose.foundation.shape.CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painterResource(Art.drawable.fileway_ic_play_filled),
+                contentDescription = null,
+                modifier = Modifier.size(iconSize).offset(x = tvPlayOpticalOffset(iconSize)),
+                tint = Color.White.copy(alpha = .62f),
+            )
+        }
+        if (!badge.isNullOrBlank()) {
+            Text(
+                badge,
+                modifier = Modifier.align(Alignment.BottomEnd)
+                    .padding(horizontal = if (compact) 5.dp else 7.dp, vertical = if (compact) 3.dp else 5.dp),
+                style = tvTextStyle(if (compact) 9.5f else 10.5f, if (compact) 12f else 14f, FontWeight.Medium),
+                color = Color.White.copy(alpha = .48f),
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
 fun TvThumbnail(
     model: TvModel, file: ResourceRef, modifier: Modifier = Modifier, sourceIdentity: String = file.modified,
     shape: Shape = TvShape, large: Boolean = false, contentScale: ContentScale = ContentScale.Fit,
@@ -1154,14 +1197,18 @@ fun TvThumbnail(
         Box(modifier.clip(shape).background(MaterialTheme.colorScheme.surface), contentAlignment = Alignment.Center) {
             val resource = lease
             if (!ready) {
-                val icon = if (file.directory) Art.drawable.fileway_ic_folder else when (kind) {
-                    MediaKind.VIDEO -> Art.drawable.fileway_ic_video
-                    MediaKind.AUDIO -> Art.drawable.fileway_ic_audio
-                    MediaKind.IMAGE -> Art.drawable.fileway_ic_image
-                    null -> Art.drawable.fileway_ic_file
+                if (!file.directory && kind == MediaKind.VIDEO) {
+                    val ext = file.name.substringAfterLast('.', "").uppercase().takeIf { it.length in 2..4 }
+                    TvVideoFallbackArtwork(Modifier.fillMaxSize(), badge = ext, compact = !large)
+                } else {
+                    val icon = if (file.directory) Art.drawable.fileway_ic_folder else when (kind) {
+                        MediaKind.AUDIO -> Art.drawable.fileway_ic_audio
+                        MediaKind.IMAGE -> Art.drawable.fileway_ic_image
+                        else -> Art.drawable.fileway_ic_file
+                    }
+                    Icon(painterResource(icon), null, Modifier.size(if (large) 56.dp else 40.dp),
+                        tint = LocalTvSurfaces.current.secondaryText)
                 }
-                Icon(painterResource(icon), null, Modifier.size(if (large) 56.dp else 40.dp),
-                    tint = LocalTvSurfaces.current.secondaryText)
             }
             if (resource != null && !failed) {
                 val request = remember(resource, context) {

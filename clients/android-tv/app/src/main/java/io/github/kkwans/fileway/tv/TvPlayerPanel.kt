@@ -367,6 +367,7 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
     initialKey: String?, stayOnTab: Boolean, onFocused: (String) -> Unit, onTab: (TvPlayerPage, Boolean) -> Unit,
     onSubtitleSection: (TvPlayerPage) -> Unit, onBack: (String) -> Unit, onClose: () -> Unit,
     feedback: @Composable BoxScope.() -> Unit,
+    headerAction: (@Composable (TvPlayerPanelFocus, FocusRequester, FocusRequester, FocusRequester) -> Unit)? = null,
     content: @Composable ColumnScope.(TvPlayerPanelFocus) -> Unit,
 ) {
     if (quick) {
@@ -402,6 +403,7 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
             val catalog = LocalTvPlayerCatalog.current
             val showSheet = LocalTvCatalogSheet.current
             val closeFocus = remember { FocusRequester() }
+            val trailingFocus = remember { FocusRequester() }
             val availableTabs = PanelTabs.filterNot { (tab, _) ->
                 (audio && tab == TvPlayerPage.SUBTITLE) ||
                     (catalog == null && (tab == TvPlayerPage.STORY || tab == TvPlayerPage.SOURCES))
@@ -492,7 +494,9 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
                                                         }
                                                         KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
                                                             val delta = if (event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1
-                                                            if (index + delta == availableTabs.size) closeFocus.requestFocus()
+                                                            if (index + delta == availableTabs.size) {
+                                                                if (headerAction != null) trailingFocus.requestFocus() else closeFocus.requestFocus()
+                                                            }
                                                             availableTabs.getOrNull(index + delta)?.first?.let { next ->
                                                                 if (BuildConfig.DEBUG) android.util.Log.d("FilewayTvPanelFocus",
                                                                     "page=$page depth=$depth source=remote-key key=${event.nativeKeyEvent.keyCode} from=$tab to=$next")
@@ -509,14 +513,21 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
                                 }
                             } else Text(page.title, Modifier.weight(1f), style = tvTextStyle(24, 32, FontWeight.Medium),
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (headerAction != null && hasTabs) {
+                                headerAction(focus, trailingFocus, tabFocus.getValue(availableTabs.last().first), closeFocus)
+                            }
                             TvPlaybackAction("关闭面板", Art.drawable.fileway_ic_close, onClose,
                                 focus.target(PanelCloseKey, focus.initialKey == PanelCloseKey,
                                     (if (!hasTabs && !child) Modifier.focusRequester(focus.header) else Modifier)
                                         .focusRequester(closeFocus)
                                         .tvRemoteKeys { event ->
                                             if (hasTabs && event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                                                requestedTab = availableTabs.last().first
-                                                tabFocus.getValue(availableTabs.last().first).requestFocus()
+                                                if (headerAction != null) {
+                                                    trailingFocus.requestFocus()
+                                                } else {
+                                                    requestedTab = availableTabs.last().first
+                                                    tabFocus.getValue(availableTabs.last().first).requestFocus()
+                                                }
                                                 true
                                             } else false
                                         }.focusProperties { down = focus.body }))
@@ -606,6 +617,46 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (selected) Spacer(Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp)
             .size(width = 22.dp, height = 2.dp).background(PanelFocus, PanelTabShape))
+    }
+}
+
+@Composable internal fun TvPlayerHeaderToggle(
+    countText: String,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val hovered by interaction.collectIsHoveredAsState()
+    val shape = RoundedCornerShape(10.dp)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(countText, style = tvTextStyle(13.5f, 18f), color = TvPlayerDesign.muted, maxLines = 1)
+        Button(
+            onClick = onClick,
+            interactionSource = interaction,
+            modifier = modifier.height(34.dp)
+                .border(if (focused) 2.dp else .75.dp, if (focused) PanelFocus else Color.White.copy(alpha = .14f), shape)
+                .hoverable(interaction)
+                .tvTouch(onClick, interaction = interaction),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+            shape = ButtonDefaults.shape(shape),
+            scale = ButtonDefaults.scale(focusedScale = 1f),
+            border = ButtonDefaults.border(focusedBorder = Border.None),
+            colors = ButtonDefaults.colors(
+                containerColor = if (hovered) TvPlayerDesign.raised else Color(0x5218262A),
+                contentColor = TvPlayerDesign.text,
+                focusedContainerColor = PanelFocus,
+                focusedContentColor = PanelInk,
+                pressedContainerColor = TvPlayerDesign.accent,
+                pressedContentColor = PanelInk,
+            ),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Icon(painterResource(Art.drawable.fileway_ic_layout_list), null, Modifier.size(15.dp))
+                Text(label, style = tvTextStyle(13.5f, 18f, FontWeight.Medium), maxLines = 1)
+            }
+        }
     }
 }
 

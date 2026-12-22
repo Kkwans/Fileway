@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
@@ -103,7 +104,7 @@ internal fun Modifier.tvRibbonBackdrop(dark: Boolean): Modifier =
 internal fun TvRibbonAction(
     onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
     selected: Boolean = false, primary: Boolean = false, quiet: Boolean = false,
-    iconLabel: String? = null, content: @Composable RowScope.() -> Unit,
+    iconLabel: String? = null, progress: Float? = null, content: @Composable RowScope.() -> Unit,
 ) {
     val active = enabled && LocalTvInteractive.current
     val dark = LocalTvRibbonDark.current
@@ -174,7 +175,21 @@ internal fun TvRibbonAction(
                     halo(1.5.dp.toPx(), TvRibbonColors.ink)
                 }
             }
+            .clip(CircleShape)
             .background(fill, CircleShape)
+            .drawBehind {
+                val p = progress?.takeIf { it.isFinite() && it > 0f }?.coerceIn(0f, 1f) ?: return@drawBehind
+                val fillW = size.width * p
+                val tone = if (primary && dark) {
+                    if (focused) Color(0xFFB4E2CE) else Color(0xFFBCE6D3)
+                } else colors.accent.copy(alpha = .24f)
+                drawRect(tone, size = Size(fillW, size.height))
+                if (p < .995f) {
+                    val edgeColor = if (primary && dark) Color(0xFF3E8C72).copy(alpha = .32f)
+                    else colors.accent.copy(alpha = .45f)
+                    drawLine(edgeColor, Offset(fillW, 0f), Offset(fillW, size.height), strokeWidth = 1.dp.toPx())
+                }
+            }
             .border(if (focused) 2.dp else .75.dp, edge, CircleShape)
             .then(if (iconLabel == null) Modifier.padding(horizontal = if (quiet) 12.dp else 17.dp, vertical = 6.dp) else Modifier),
             horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,

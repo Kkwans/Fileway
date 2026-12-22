@@ -66,6 +66,7 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayMediaSectionHeader
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayMediaSpace
 import io.github.kkwans.fileway.tv.LocalTvInteractive
 import io.github.kkwans.fileway.tv.delayedBusy
+import io.github.kkwans.fileway.tv.tvPlayOpticalOffset
 import io.github.kkwans.fileway.tv.tvTouch
 import io.github.kkwans.fileway.design.R as Art
 
@@ -117,10 +118,13 @@ internal fun MediaAction(
     primary: Boolean = false,
     selected: Boolean = false,
     enabled: Boolean = true,
+    progress: Float? = null,
 ) {
-    TvRibbonAction(onClick, modifier, enabled, selected, primary = primary) {
+    TvRibbonAction(onClick, modifier, enabled, selected, primary = primary, progress = progress) {
         if (icon != null) {
-            Icon(painterResource(icon), null, Modifier.size(if (primary) 22.dp else 18.dp))
+            val iconSize = if (primary) 22.dp else 18.dp
+            Icon(painterResource(icon), null,
+                Modifier.size(iconSize).then(if (icon == Art.drawable.fileway_ic_play_filled) Modifier.offset(x = tvPlayOpticalOffset(iconSize)) else Modifier))
             Spacer(Modifier.width(5.dp))
         }
         Text(label, style = MediaType.action)

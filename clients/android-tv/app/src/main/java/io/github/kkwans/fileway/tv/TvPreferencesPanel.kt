@@ -124,7 +124,7 @@ internal fun TvPreferencesPanel(
         }
     }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 38.dp), verticalAlignment = Alignment.CenterVertically) {
             if (compact) TvToolbarAction("返回分类", Art.drawable.fileway_ic_arrow_back, done)
             Text(section.title, Modifier.weight(1f).semantics { heading() },
                 style = tvTextStyle(21, 29, FontWeight.Medium))
@@ -343,7 +343,7 @@ private fun PauseInfoPreview(model: TvModel, state: TvState, mode: TvPauseInfoMo
             Box(Modifier.size(48.dp).background(if (iconOnly) colors.accent else colors.surface, CircleShape),
                 contentAlignment = Alignment.Center) {
                 Icon(painterResource(Art.drawable.fileway_ic_play_filled), null,
-                    Modifier.size(26.dp).offset(x = 1.5.dp),
+                    Modifier.size(26.dp).offset(x = tvPlayOpticalOffset(26.dp)),
                     tint = if (iconOnly) colors.onAccent else colors.accent)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {

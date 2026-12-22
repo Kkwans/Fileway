@@ -20,9 +20,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
@@ -46,6 +48,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.liveRegion
@@ -56,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import io.github.kkwans.fileway.design.R as Art
@@ -149,12 +153,27 @@ internal fun TvUpdateScreen(model: TvModel, onBack: () -> Unit) {
                     Modifier.fillMaxWidth().preferencePanel().padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        TvUpdateVersion("当前版本", BuildConfig.VERSION_NAME, Modifier.weight(1f))
-                        Text("→", style = MaterialTheme.typography.titleLarge, color = LocalTvSurfaces.current.secondaryText)
-                        TvUpdateVersion("目标版本", manifest.versionName, Modifier.weight(1f))
-                        TvUpdateVersion("安装包", tvSize(manifest.size), Modifier.weight(1f))
+                        Row(verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                            TvUpdateVersion("当前版本", BuildConfig.VERSION_NAME)
+                            Box(
+                                Modifier.size(32.dp).clip(CircleShape).background(LocalTvSurfaces.current.raised),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    painterResource(Art.drawable.fileway_ic_arrow_forward),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            TvUpdateVersion("目标版本", manifest.versionName, highlight = true)
+                        }
+                        Box(Modifier.width(1.dp).height(32.dp).background(LocalTvSurfaces.current.outline.copy(alpha = .45f)))
+                        TvUpdateVersion("安装包", tvSize(manifest.size))
+                        Spacer(Modifier.weight(1f))
                         Box(Modifier.clip(RoundedCornerShape(8.dp))
                             .background(MaterialTheme.colorScheme.primary.copy(alpha = .16f))
                             .padding(horizontal = 10.dp, vertical = 5.dp)) {
@@ -248,10 +267,11 @@ private fun TvUpdateDirectoryDialog(
 }
 
 @Composable
-private fun TvUpdateVersion(label: String, version: String, modifier: Modifier) {
+private fun TvUpdateVersion(label: String, version: String, modifier: Modifier = Modifier, highlight: Boolean = false) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(label, style = MaterialTheme.typography.bodySmall, color = LocalTvSurfaces.current.secondaryText)
-        Text(version, style = MaterialTheme.typography.titleMedium)
+        Text(version, style = MaterialTheme.typography.titleMedium,
+            color = if (highlight) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
     }
 }
 
@@ -269,7 +289,7 @@ private fun TvUpdateNotesInline(notes: String) {
     val step = with(LocalDensity.current) { 72.dp.toPx() * fontScale }
     Column(
         Modifier.fillMaxWidth()
-            .heightIn(max = 260.dp)
+            .heightIn(max = 210.dp)
             .clip(RoundedCornerShape(10.dp))
             .then(if (scrollable && focused) Modifier.border(1.5.dp, accent, RoundedCornerShape(10.dp)) else Modifier)
             .onFocusChanged { focused = it.isFocused }

@@ -209,7 +209,9 @@ internal fun TvHudAction(
                 Spacer(Modifier.width(4.dp))
                 Icon(painterResource(icon), null, Modifier.size(size), tint = foreground.copy(alpha = .84f))
             } else {
-                if (icon != null) Icon(painterResource(icon), null, Modifier.size(size), tint = foreground)
+                if (icon != null) Icon(painterResource(icon), null,
+                    Modifier.size(size).then(if (icon == Art.drawable.fileway_ic_play_filled && label == null) Modifier.offset(x = tvPlayOpticalOffset(size)) else Modifier),
+                    tint = foreground)
                 if (label != null) {
                     if (icon != null) Spacer(Modifier.width(if (LocalDensity.current.fontScale >= 1.1f) 5.dp else 6.5.dp))
                     Text(label, style = tvTextStyle(fontSize, 20f, FontWeight.Medium), color = foreground,

@@ -692,6 +692,9 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
                 TvPlayerPage.SPEED -> listOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f).map { TvQuickLine(tvPlaybackRate(it)) }
                 else -> emptyList()
             }
+            val queueHasMulti = catalog?.series != true && (state.queue?.items?.size ?: 0) > 1
+            val seriesHasEpisodes = catalog?.series == true && catalog.episodes.isNotEmpty()
+            val showHeaderToggle = page == TvPlayerPage.QUEUE && !quickPanel && (queueHasMulti || seriesHasEpisodes)
             TvPlayerPanel(
                 page = page, safePercent = interfaceState.safePercent,
                 child = pages.size > 1, depth = pages.size, audio = audio,
@@ -703,6 +706,30 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
                 stayOnTab = stayOnTab, onFocused = { key -> focusMemory[page] = key },
                 onTab = ::switchPanelTab, onSubtitleSection = ::selectSubtitleSection,
                 onBack = ::backPanel, onClose = ::closePanel, feedback = sharedFeedback,
+                headerAction = if (!showHeaderToggle) null else { panelFocus, trailingFocus, lastTabFocus, closeFocus ->
+                    val countText = if (seriesHasEpisodes) "共 ${catalog!!.episodes.size} 集" else "共 ${state.queue?.items?.size ?: 0} 项"
+                    val toggleLabel = if (seriesHasEpisodes) {
+                        if (interfaceState.display.playerEpisodeNumberMode) "剧照选集" else "数字选集"
+                    } else {
+                        if (interfaceState.display.playerQueueListMode) "卡片预览" else "列表视图"
+                    }
+                    val toggleKey = if (seriesHasEpisodes) "episode-mode" else "queue-mode"
+                    TvPlayerHeaderToggle(
+                        countText = countText,
+                        label = toggleLabel,
+                        onClick = {
+                            if (seriesHasEpisodes) model.setPlayerEpisodeNumberMode(!interfaceState.display.playerEpisodeNumberMode)
+                            else model.setPlayerQueueListMode(!interfaceState.display.playerQueueListMode)
+                        },
+                        modifier = panelFocus.target(toggleKey, panelFocus.initialKey == toggleKey,
+                            Modifier.focusRequester(trailingFocus).focusProperties {
+                                up = FocusRequester.Cancel
+                                down = panelFocus.body
+                                left = lastTabFocus
+                                right = closeFocus
+                            }),
+                    )
+                },
             ) { focus ->
                 TvPlayerMenuContent(
                     model, page, state, player, cache, resize, quickPanel, trackRows, focus,

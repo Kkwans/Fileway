@@ -264,51 +264,47 @@ internal fun ColumnScope.TvPlayerEpisodes(model: TvModel, catalog: TvPlayerCatal
         catalog.retryEpisodes()
     }
     fun enterEpisodes() = focus.retarget(season?.ref?.itemId?.let(catalog::episodeAnchor))
-    Row(Modifier.fillMaxWidth().tvRemoteKeys { event ->
-        if (event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_DOWN && hasPlayable) {
-            enterEpisodes()
-            true
-        } else false
-    }, verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            catalog.seasons.forEach { item ->
-                val current = season == item
-                val key = "season/${item.ref.itemId}"
-                TvPlayerPanelButton(item.label, current, {
-                    if (current && episodes.isNotEmpty()) {
-                        if (!emptySeason) enterEpisodes()
-                    } else catalog.previewSeason(item)
-                }, focus.target(key, focus.initialKey == key || (emptySeason && current &&
-                    (focus.initialKey != "episode-mode" || episodes.isEmpty()) &&
-                    focus.initialKey?.startsWith("season/") != true && focus.initialKey?.startsWith("header/") != true),
-                    if (current) Modifier.focusRequester(seasonFocus) else Modifier)
-                    .focusProperties { up = focus.header }, pill = true)
-            }
-        }
-        if (episodes.isNotEmpty()) {
-            // Keep the artwork and title baselines still during a switch or a recoverable error.
-            if (catalog.episodeError != null) Box(Modifier.weight(1.5f)) {
-                CatalogStatus(catalog.episodeError, false, retry, focus.target("retry", focus.initialKey == "retry"))
-            } else {
-                val status = when {
-                    emptySeason -> "本季暂无可播放分集"
-                    delayedBusy(catalog.switching) -> "正在切换分集…"
-                    else -> "共 ${episodes.size} 集"
+    val showSeasonRow = catalog.seasons.size > 1 || catalog.episodeError != null || emptySeason
+    if (showSeasonRow) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 36.dp).tvRemoteKeys { event ->
+            if (event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_DOWN && hasPlayable) {
+                enterEpisodes()
+                true
+            } else false
+        }, verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                catalog.seasons.forEach { item ->
+                    val current = season == item
+                    val key = "season/${item.ref.itemId}"
+                    TvPlayerPanelButton(item.label, current, {
+                        if (current && episodes.isNotEmpty()) {
+                            if (!emptySeason) enterEpisodes()
+                        } else catalog.previewSeason(item)
+                    }, focus.target(key, focus.initialKey == key || (emptySeason && current &&
+                        (focus.initialKey != "episode-mode" || episodes.isEmpty()) &&
+                        focus.initialKey?.startsWith("season/") != true && focus.initialKey?.startsWith("header/") != true),
+                        if (current) Modifier.focusRequester(seasonFocus) else Modifier)
+                        .focusProperties { up = focus.header }, pill = true)
                 }
-                Text(status, Modifier.padding(horizontal = 8.dp),
+            }
+            if (catalog.episodeError != null && episodes.isNotEmpty()) {
+                Box(Modifier.weight(1.5f)) {
+                    CatalogStatus(catalog.episodeError, false, retry, focus.target("retry", focus.initialKey == "retry"))
+                }
+            } else if (emptySeason) {
+                Text("本季暂无可播放分集", Modifier.padding(horizontal = 8.dp),
+                    style = tvTextStyle(14, 20), color = TvPlayerDesign.secondary, maxLines = 1)
+            } else if (delayedBusy(catalog.switching)) {
+                Text("正在切换分集…", Modifier.padding(horizontal = 8.dp),
                     style = tvTextStyle(14, 20), color = TvPlayerDesign.secondary, maxLines = 1)
             }
-            TvPlayerPanelButton(if (numbers) "剧照选集" else "数字选集", false,
-                { model.setPlayerEpisodeNumberMode(!numbers) },
-                focus.target("episode-mode", focus.initialKey == "episode-mode")
-                    .focusProperties { up = focus.header }, pill = true)
         }
     }
     if (episodes.isEmpty()) {
         CatalogStatus(catalog.episodeError, catalog.loading, retry, focus.target("retry", true), switching = catalog.switching)
         if (emptySeason) Text("本季暂无分集", style = tvTextStyle(16, 24), color = TvPlayerDesign.secondary)
     } else key(season?.ref?.itemId, numbers) {
-        EpisodeStrip(model, catalog, episodes, focus, numbers, onBack, seasonFocus)
+        EpisodeStrip(model, catalog, episodes, focus, numbers, onBack, if (showSeasonRow) seasonFocus else focus.header)
     }
 }
 

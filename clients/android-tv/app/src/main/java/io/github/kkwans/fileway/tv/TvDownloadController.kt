@@ -120,8 +120,8 @@ class TvDownloadController(private val context: Context, private val scope: Coro
                 if (created > 0) context.startForegroundService(Intent(context, TvDownloadService::class.java))
                 check(created > 0 || existing > 0) { "所选影视已有下载任务" }
                 val workName = requests.firstOrNull()?.workTitle?.takeIf { it.isNotBlank() }?.let { "《$it》" } ?: "所选影视"
-                val message = if (created == 0) "${workName}已在下载队列或已下载完成"
-                else "已将${workName}（共 $created 项）加入下载队列${if (existing > 0) "，跳过 $existing 项已有任务" else ""}"
+                val message = if (created == 0) "${workName}已在下载队列中或已完成离线下载。"
+                else "${workName}（共 $created 项）已开始后台下载，完成后将自动优先本地播放。${if (existing > 0) "（已跳过 $existing 项重复任务）" else ""}"
                 val promptTitle = if (created == 0) "下载任务已存在" else "已加入下载队列"
                 val promptId = ++promptSequence
                 mutable.update { it.copy(notice = message, prompt = TvDownloadPrompt(promptId, promptTitle, message, error = false)) }

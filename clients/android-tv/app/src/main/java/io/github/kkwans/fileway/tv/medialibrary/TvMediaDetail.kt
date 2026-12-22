@@ -263,18 +263,13 @@ fun TvMediaDetail(
                         // A late episode checkpoint changes the action in place, preserving D-pad focus.
                         val primary = if (selectEpisodes) onAllEpisodes else onPlay.takeIf { playable }
                         if (primary != null) key("play") {
-                            Box {
-                                val percent = progress?.let { " · ${(it * 100).toInt()}%" }.orEmpty()
-                                MediaAction(if (selectEpisodes) "选集" else state.playLabel + percent,
-                                    { focus?.onOpen?.invoke(item.id, "detail-play"); primary() },
-                                    Modifier.focusRequester(hero).then(actionFocus("detail-play")),
-                                    primary = true, icon = if (selectEpisodes) Art.drawable.fileway_ic_playlist_play
-                                        else Art.drawable.fileway_ic_play_filled)
-                                if (playable && progress != null) Box(Modifier.matchParentSize().padding(horizontal = 19.dp, vertical = 4.dp)) {
-                                    Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(progress).height(3.dp)
-                                        .background(Color(0xFF45977B), CircleShape))
-                                }
-                            }
+                            val percent = progress?.let { " · ${(it * 100).toInt()}%" }.orEmpty()
+                            MediaAction(if (selectEpisodes) "选集" else state.playLabel + percent,
+                                { focus?.onOpen?.invoke(item.id, "detail-play"); primary() },
+                                Modifier.focusRequester(hero).then(actionFocus("detail-play")),
+                                primary = true, icon = if (selectEpisodes) Art.drawable.fileway_ic_playlist_play
+                                    else Art.drawable.fileway_ic_play_filled,
+                                progress = if (playable) progress else null)
                         }
                         if (onSources != null) key("sources") {
                             MediaAction(if (state.sourceCount > 1) "切换片源" else "查看片源",
