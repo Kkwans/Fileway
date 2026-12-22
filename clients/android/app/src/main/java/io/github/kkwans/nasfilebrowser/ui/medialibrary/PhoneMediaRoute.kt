@@ -421,9 +421,9 @@ internal fun PhoneMediaRoute(
         else if (managing) { managing = false; managingLibraryId = null }
         else if (mediaTab == "settings") restoreSettingsTab()
         else if (phoneMediaShowsBack(phoneMediaPageForTab(mediaTab))) back()
-        // Mini-program exit model: system back never exits Media Center to main server page.
-        // Only the explicit top-right exit button calls onExit().
-        else Unit
+        // System back on Media Center home exits cleanly to the previous main tab on both phone
+        // and tablet; re-entry hydrates from local cache immediately and refreshes asynchronously.
+        else onExit()
     }
     fun prepareDownloadPlan(onlySeason: Boolean, isSeries: Boolean = true) {
         downloadPlanJob?.cancel()

@@ -91,6 +91,32 @@ internal fun scheduleCacheCleanup(context: Context, hours: Int) {
     check(scheduler.schedule(job) == JobScheduler.RESULT_SUCCESS) { "无法安排缓存自动清理" }
 }
 
+/** Process-wide owner for the phone stream SimpleCache so Activity/ViewModel recreation never collides on its folder lock. */
+private object PhonePlaybackStreamCacheHolder {
+    private val processScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile private var instance: PlaybackStreamCache? = null
+
+    fun get(context: Context): PlaybackStreamCache = instance ?: synchronized(this) {
+        instance ?: PlaybackStreamCache(
+            context.applicationContext,
+            processScope,
+            directoryName = "phone-video-streams",
+            preferencesName = "phone-video-stream-cache",
+            limits = PlaybackCacheLimits(
+                defaultBytes = CacheSettings().playbackMB * CACHE_MB,
+                minimumBytes = CACHE_MB,
+                maximumBytes = 10240L * CACHE_MB,
+                fragmentBytes = CACHE_MB,
+                retention = PlaybackCacheRetention(rewindMinutes = 30, exitMinutes = CacheSettings().cleanupHours * 60),
+                trimForNextWriteOnly = true,
+            ),
+            persistLimit = false,
+            initialPrefetchEnabled = false,
+            boundForegroundRanges = true,
+        ).also { instance = it }
+    }
+}
+
 /** Private, persistent LRU disks; authenticated leases remain required to display any resource. */
 class CacheController(private val context: Context, private val scope: CoroutineScope) {
     private val mutable = MutableStateFlow(CacheState())
@@ -99,13 +125,7 @@ class CacheController(private val context: Context, private val scope: Coroutine
     internal val serverSubtitles = ServerSubtitleStore(context) { playbackSubtitleBudget(mutable.value.settings) }
     // The persisted playback_mb setting belongs to this controller. The
     // shared stream cache must neither read nor write its old limit preference.
-    val playbackStreams = PlaybackStreamCache(context, scope, directoryName = "phone-video-streams",
-        preferencesName = "phone-video-stream-cache", limits = PlaybackCacheLimits(
-            defaultBytes = CacheSettings().playbackMB * CACHE_MB, minimumBytes = CACHE_MB,
-            maximumBytes = 10240L * CACHE_MB, fragmentBytes = CACHE_MB,
-            retention = PlaybackCacheRetention(rewindMinutes = 30, exitMinutes = CacheSettings().cleanupHours * 60),
-            trimForNextWriteOnly = true),
-        persistLimit = false, initialPrefetchEnabled = false, boundForegroundRanges = true)
+    val playbackStreams: PlaybackStreamCache = PhonePlaybackStreamCacheHolder.get(context)
     private val legacyPlayback = MutableStateFlow(0L to 0)
     // The index is owned by this controller and all access is under lock.
     private var imageIndex: List<CachedImage>? = null
@@ -446,5 +466,5 @@ class CacheController(private val context: Context, private val scope: Coroutine
         playbackStreams.resumePrefetch()
         updatePlaybackUsage(playbackStreams.state.value, legacyPlayback.value)
     }
-    fun close() { playbackStreams.release(); thumbnailLoader.value.shutdown(); imageLoader.value.shutdown(); thumbnailDisk?.shutdown(); imageDisk?.shutdown() }
+    fun close() { playbackStreams.detachPlayback(); thumbnailLoader.value.shutdown(); imageLoader.value.shutdown(); thumbnailDisk?.shutdown(); imageDisk?.shutdown() }
 }

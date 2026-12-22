@@ -206,6 +206,9 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     private var catalogRepository: Pair<SessionContext, MediaLibraryRepository>? = null
     private var catalogClosed = false
 
+    internal fun cachedMediaLibraryRepository(bound: SessionContext): MediaLibraryRepository? =
+        catalogRepository?.takeIf { !catalogClosed && it.first === bound && sessionCurrent(bound) }?.second
+
     internal suspend fun mediaLibraryRepository(bound: SessionContext): MediaLibraryRepository =
         catalogRepositoryLock.withLock {
             if (catalogClosed || !sessionCurrent(bound)) throw CancellationException("影视库会话已切换")

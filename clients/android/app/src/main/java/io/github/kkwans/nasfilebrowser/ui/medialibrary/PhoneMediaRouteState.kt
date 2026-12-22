@@ -205,6 +205,10 @@ internal class PhoneMediaRouteState(
     private var userStateJob: Job? = null
     private var variantsRef: MediaCatalogRef? = null
 
+    init {
+        localCache?.peekHome(repository.scope)?.let(::publishHome)
+    }
+
     fun close() {
         cancelPreview()
         catalogPages.clear()
@@ -259,7 +263,27 @@ internal class PhoneMediaRouteState(
     fun start(initialSelection: PhoneMediaBrowseSelection, root: PhoneMediaPage = PhoneMediaPage.HOME) {
         catalogRoot = root
         selection = initialSelection
-        refreshHome()
+        if (catalog.isEmpty()) {
+            localCache?.peekCatalog(
+                repository.scope,
+                initialSelection.libraryId,
+                initialSelection.kind,
+                initialSelection.sort,
+                initialSelection.cacheFilterKey(),
+            )?.takeIf { it.isNotEmpty() }?.let { cached ->
+                catalog = cached
+                catalogLoading = false
+                checking = false
+            }
+        }
+        if (collectionHub.isEmpty()) {
+            localCache?.peekCollections(repository.scope, initialSelection.libraryId)
+                ?.takeIf { it.isNotEmpty() }?.let { cached ->
+                    collectionHub = cached
+                    hubInitialized = true
+                }
+        }
+        refreshHome(refreshCatalog = true)
     }
 
     fun refreshHome() = refreshHome(refreshCatalog = catalog.isEmpty() || catalogStale)

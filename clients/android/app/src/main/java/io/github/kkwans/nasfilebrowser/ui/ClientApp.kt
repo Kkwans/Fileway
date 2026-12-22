@@ -553,11 +553,16 @@ private fun MediaCatalogDestination(model: ClientModel, onPlaybackSettings: () -
     val state by model.state.collectAsStateWithLifecycle()
     val onExit = LocalFilewayBack.current ?: { model.back(); Unit }
     var attempt by remember(session) { mutableIntStateOf(0) }
-    val result by produceState<Result<MediaLibraryRepository>?>(null, session, attempt) {
-        value = null
-        value = try { Result.success(model.mediaLibraryRepository(session)) }
-        catch (canceled: CancellationException) { throw canceled }
-        catch (failure: Exception) { Result.failure(failure) }
+    val initialRepository = remember(session) {
+        model.cachedMediaLibraryRepository(session)?.let { Result.success(it) }
+    }
+    val result by produceState<Result<MediaLibraryRepository>?>(initialRepository, session, attempt) {
+        if (value == null || attempt > 0) {
+            if (attempt > 0) value = null
+            value = try { Result.success(model.mediaLibraryRepository(session)) }
+            catch (canceled: CancellationException) { throw canceled }
+            catch (failure: Exception) { Result.failure(failure) }
+        }
     }
     val repository = result?.getOrNull()
     if (repository != null) {
