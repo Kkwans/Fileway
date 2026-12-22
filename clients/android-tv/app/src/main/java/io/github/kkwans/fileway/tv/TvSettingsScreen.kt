@@ -71,20 +71,24 @@ internal enum class TvSettingsSection(val title: String, val icon: Int, val subt
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun TvSettingsScreen(model: TvModel, onBack: () -> Unit) {
+internal fun TvSettingsScreen(
+    model: TvModel,
+    onBack: () -> Unit,
+    initialSection: TvSettingsSection = TvSettingsSection.INTERFACE,
+) {
     CompositionLocalProvider(LocalBringIntoViewSpec provides FullRowVisibility) {
-        SettingsContent(model, onBack)
+        SettingsContent(model, onBack, initialSection)
     }
 }
 
 @Composable
-private fun SettingsContent(model: TvModel, onBack: () -> Unit) {
+private fun SettingsContent(model: TvModel, onBack: () -> Unit, initialSection: TvSettingsSection) {
     val state by model.state.collectAsStateWithLifecycle()
     val controllers by remember(model) { model.remote.store.dao.controllers() }.collectAsStateWithLifecycle(initialValue = emptyList())
     val cache by model.media.cache.state.collectAsStateWithLifecycle()
     val host by model.remote.state.collectAsStateWithLifecycle()
     val interactive = LocalTvInteractive.current
-    var section by rememberSaveable { mutableStateOf(TvSettingsSection.INTERFACE) }
+    var section by rememberSaveable { mutableStateOf(initialSection) }
     var cacheInput by remember { mutableStateOf((cache.limitBytes / TvVideoCache.MIB).toString()) }
     val cacheLimitMib = cacheInput.toLongOrNull()
     val cacheLimitValid = cacheLimitMib != null && cacheLimitMib in TvVideoCache.MIN_MIB..TvVideoCache.MAX_MIB
@@ -99,11 +103,9 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var clearConfirm by remember { mutableStateOf(false) }
     var logoutConfirm by remember { mutableStateOf(false) }
-    var updateScreenOpen by rememberSaveable { mutableStateOf(false) }
     var cacheError by remember { mutableStateOf<String?>(null) }
     var savingExit by remember { mutableStateOf(false) }
     var exitError by remember { mutableStateOf<String?>(null) }
-    val updatesState by model.updates.state.collectAsStateWithLifecycle()
 
     fun saveExit(minutes: Int?) {
         if (savingExit) return
@@ -212,18 +214,6 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit) {
         replacePane(links.getValue(current))
         detail = null
     }
-    if (updateScreenOpen) {
-        ribbon.Hide()
-        BackHandler(interactive) {
-            updateScreenOpen = false
-            replacePane(body)
-        }
-        TvUpdateScreen(model) {
-            updateScreenOpen = false
-            replacePane(body)
-        }
-        return
-    }
     fun returnToMenu() {
         when {
             detail != null -> closeDetail()
@@ -285,8 +275,8 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit) {
             Box(Modifier.height(36.dp).padding(start = 10.dp), contentAlignment = Alignment.CenterStart) {
                 Text("设置", style = MaterialTheme.typography.titleLarge)
             }
-            Spacer(Modifier.height(6.dp))
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Spacer(Modifier.height(4.dp))
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 val groups = listOf(
                     "观影与显示" to listOf(
                         TvSettingsSection.INTERFACE, TvSettingsSection.MOTION,
@@ -370,6 +360,8 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit) {
                     },
                         ::returnToMenu, bytesPerSecond = cache.bytesPerSecond, compact = compact)
                 }
+            } else if (current == TvSettingsSection.UPDATES) {
+                TvUpdatePane(model, body, panel, onBack = ::returnToMenu, compact = compact)
             } else {
                 checkNotNull(list)
                 val reading = if (current == TvSettingsSection.DEVICE) Modifier.tvRemoteKeys { event ->
@@ -530,31 +522,7 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit) {
                                     }
                                 }
                             }
-                            TvSettingsSection.UPDATES -> {
-                                item(key = "updates", contentType = "updates") {
-                                    TvSettingsGroup("版本状态") {
-                                        TvKeyValueRow("当前版本", BuildConfig.VERSION_NAME)
-                                        val statusText = when {
-                                            updatesState.offers.isNotEmpty() ->
-                                                "发现 ${updatesState.offers.size} 个可用更新（${updatesState.offers.first().manifest.versionName}）"
-                                            updatesState.phase == TvUpdatePhase.CHECKING -> "正在检查更新…"
-                                            updatesState.phase == TvUpdatePhase.DOWNLOADING -> "正在下载更新…"
-                                            updatesState.phase == TvUpdatePhase.READY -> "安装包已就绪，等待安装"
-                                            updatesState.phase == TvUpdatePhase.ERROR -> updatesState.message ?: "检查失败"
-                                            else -> updatesState.message ?: "点击下方按钮检查最新版本"
-                                        }
-                                        TvKeyValueRow("更新状态", statusText)
-                                        TvKeyValueRow("下载目录", updatesState.directory)
-                                        Spacer(Modifier.height(4.dp))
-                                        TvButton("检查更新与更新日志", {
-                                            updateScreenOpen = true
-                                            if (!updatesState.busy && updatesState.phase != TvUpdatePhase.DISCONNECTED) {
-                                                model.updates.check()
-                                            }
-                                        }, icon = Art.drawable.fileway_ic_update)
-                                    }
-                                }
-                            }
+                            TvSettingsSection.UPDATES -> Unit
                             TvSettingsSection.DEVICE -> {
                                 item(key = "device", contentType = "device") {
                                     var info by remember { mutableStateOf<String?>(null) }
@@ -651,7 +619,7 @@ private fun TvSettingsSidebarItem(
         onClick = onClick,
         enabled = active,
         interactionSource = interaction,
-        modifier = modifier.height(if (compact) 34.dp else 35.dp)
+        modifier = modifier.height(if (compact) 31.dp else 33.dp)
             .tvTouch(onClick, active, interaction)
             .hoverable(interaction, enabled = active)
             .semantics {

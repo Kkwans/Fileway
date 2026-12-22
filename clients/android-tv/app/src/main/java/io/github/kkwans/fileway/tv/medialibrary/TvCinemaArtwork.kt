@@ -260,7 +260,7 @@ internal fun CinemaTile(card: TvMediaCard, loader: ImageLoader, width: Dp, resum
             artworkStyle = if (library) MediaArtworkStyle.Library else MediaArtworkStyle.Home,
             usePosterFrame = library, selected = home && picked, selectionContainer = false, onLongClick = onHold) {
             MediaArtwork(if (wide) card.backdrop ?: card.poster else card.poster ?: card.backdrop,
-                loader, Modifier.fillMaxSize(), fallbackTitle = if (wide) null else card.title,
+                loader, Modifier.fillMaxSize(), fallbackTitle = if (wide || resume != null) null else card.title,
                 fixedWidth = width, fixedHeight = width * if (wide) 9f / 16f else 1.5f)
             if (wide) {
                 Box(Modifier.matchParentSize().background(Brush.verticalGradient(

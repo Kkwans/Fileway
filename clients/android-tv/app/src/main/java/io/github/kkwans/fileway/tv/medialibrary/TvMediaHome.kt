@@ -164,20 +164,24 @@ internal data class CinemaBand(
 }
 
 internal fun cinemaBands(state: TvMediaHomeState): List<CinemaBand> = buildList {
-    if (state.continuing.isNotEmpty()) add(CinemaBand(TvMediaShelf("continue", "继续观看",
+    val seen = mutableSetOf<String>()
+    fun addUnique(band: CinemaBand) {
+        if (seen.add(band.id)) add(band)
+    }
+    if (state.continuing.isNotEmpty()) addUnique(CinemaBand(TvMediaShelf("continue", "继续观看",
         state.continuing.map { it.item }, state.continueLoading, state.continueError, state.continueHasMore),
         resume = state.continuing))
     val recent = state.rows.firstOrNull { it.rowId == MediaCatalogRowId.RECENTLY_ADDED && it.items.isNotEmpty() }
-    if (recent != null) add(CinemaBand(TvMediaShelf("recent", "新入库", recent.items, recent.loading,
+    if (recent != null) addUnique(CinemaBand(TvMediaShelf("recent", "新入库", recent.items, recent.loading,
         recent.error, recent.hasMore), recent.rowId))
-    else if (state.featured.isNotEmpty()) add(CinemaBand(TvMediaShelf("recent", "新入库", state.featured)))
-    state.shelves.filter { it.items.isNotEmpty() && it.id != "catalog" }.forEach { add(CinemaBand(it)) }
+    else if (state.featured.isNotEmpty()) addUnique(CinemaBand(TvMediaShelf("recent", "新入库", state.featured)))
+    state.shelves.filter { it.items.isNotEmpty() && it.id != "catalog" }.forEach { addUnique(CinemaBand(it)) }
     state.rows.firstOrNull { it.rowId == MediaCatalogRowId.FAVORITES && it.items.isNotEmpty() }?.let {
-        add(CinemaBand(TvMediaShelf("favorites", "我的收藏", it.items, it.loading, it.error, it.hasMore), it.rowId,
+        addUnique(CinemaBand(TvMediaShelf("favorites", "我的收藏", it.items, it.loading, it.error, it.hasMore), it.rowId,
             paused = it.paused, pageVersion = it.pageVersion))
     }
     state.rows.firstOrNull { it.items.isNotEmpty() && it.rowId == MediaCatalogRowId.RECENTLY_UPDATED_SERIES }
-        ?.let { row -> tvMediaHomeRowShelf(row)?.let { add(CinemaBand(it, row.rowId)) } }
+        ?.let { row -> tvMediaHomeRowShelf(row)?.let { addUnique(CinemaBand(it, row.rowId)) } }
 }
 
 internal fun cinemaWindow(first: Int, index: Int, size: Int, columns: Int): Int =
@@ -520,45 +524,54 @@ private fun CinemaHome(
                 }
             }
             Spacer(Modifier.height(geometry.shelfGap))
-            Row(Modifier.fillMaxWidth().height(27.dp * textScale), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(34.dp * textScale), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 val error = shelf.error ?: failure
                 if (bands.size > 1) {
-                    Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.height(34.dp * textScale)
+                            .clip(CircleShape)
+                            .background(androidx.compose.ui.graphics.Color(0x660B1518))
+                            .border(.75.dp, androidx.compose.ui.graphics.Color.White.copy(alpha = .12f), CircleShape)
+                            .padding(3.dp)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         bands.forEach { targetBand ->
                             val isCurrent = targetBand.id == band.id
-                            if (isCurrent) {
-                                Box(Modifier.clip(CircleShape)
-                                    .background(colors.accent.copy(alpha = .18f))
-                                    .border(.75.dp, colors.accent.copy(alpha = .5f), CircleShape)
-                                    .padding(horizontal = 10.dp, vertical = 2.dp)) {
-                                    Text(targetBand.shelf.title,
-                                        style = MediaType.sectionTitle.copy(fontWeight = FontWeight.Medium),
-                                        color = colors.accent, maxLines = 1)
-                                }
-                            } else {
-                                Text(targetBand.shelf.title,
-                                    Modifier.clip(CircleShape)
-                                        .clickable(enabled = enabled) {
-                                            move(targetBand, targetBand.restoreIndex(savedIds[targetBand.id], positions[targetBand.id], 0))
-                                        }
-                                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                                    style = MediaType.secondary, color = colors.secondary, maxLines = 1)
+                            Box(
+                                Modifier.fillMaxHeight()
+                                    .clip(CircleShape)
+                                    .background(if (isCurrent) colors.accent.copy(alpha = .20f) else androidx.compose.ui.graphics.Color.Transparent)
+                                    .then(if (isCurrent) Modifier.border(.75.dp, colors.accent.copy(alpha = .55f), CircleShape) else Modifier)
+                                    .clickable(enabled = enabled && !isCurrent) {
+                                        move(targetBand, targetBand.restoreIndex(savedIds[targetBand.id], positions[targetBand.id], 0))
+                                    }
+                                    .padding(horizontal = 13.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    targetBand.shelf.title,
+                                    style = tvTextStyle(if (isCurrent) 13.5f else 13f, 17f,
+                                        if (isCurrent) FontWeight.Medium else FontWeight.Normal),
+                                    color = if (isCurrent) colors.accent else colors.secondary.copy(alpha = .78f),
+                                    maxLines = 1,
+                                )
                             }
                         }
-                        if (error != null) {
-                            Spacer(Modifier.width(8.dp))
-                            Text(error, style = MediaType.secondary, color = colors.secondary,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        } else if (band.row == MediaCatalogRowId.FAVORITES && delayedBusy(shelf.loading)) {
-                            Spacer(Modifier.width(8.dp))
-                            TvLoadingLabel("正在加载收藏", inline = true)
-                        }
+                    }
+                    if (error != null) {
+                        Text(error, Modifier.weight(1f), style = MediaType.secondary, color = colors.secondary,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    } else if (band.row == MediaCatalogRowId.FAVORITES && delayedBusy(shelf.loading)) {
+                        TvLoadingLabel("正在加载收藏", Modifier.weight(1f), inline = true)
+                    } else {
+                        Spacer(Modifier.weight(1f))
                     }
                 } else {
                     Text(shelf.title, style = MediaType.sectionTitle, color = colors.text)
-                    Spacer(Modifier.width(16.dp))
+                    Spacer(Modifier.width(12.dp))
                     if (error != null) {
                         Text(error, Modifier.weight(1f), style = MediaType.secondary, color = colors.secondary,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -566,15 +579,33 @@ private fun CinemaHome(
                         TvLoadingLabel("正在加载收藏", Modifier.weight(1f), inline = true)
                     } else Spacer(Modifier.weight(1f))
                 }
-                if (row < bands.lastIndex) {
-                    Text("↓ 下一分区", Modifier.padding(end = 14.dp), style = MediaType.secondary,
-                        color = colors.secondary.copy(alpha = .75f), maxLines = 1)
+                bands.getOrNull(row + 1)?.let { nextBand ->
+                    Box(
+                        Modifier.height(28.dp * textScale)
+                            .clip(CircleShape)
+                            .background(androidx.compose.ui.graphics.Color(0x52111E22))
+                            .border(.75.dp, androidx.compose.ui.graphics.Color.White.copy(alpha = .10f), CircleShape)
+                            .clickable(enabled = enabled) {
+                                move(nextBand, nextBand.restoreIndex(savedIds[nextBand.id], positions[nextBand.id], 0))
+                            }
+                            .padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("↓ ${nextBand.shelf.title}", style = tvTextStyle(12f, 16f, FontWeight.Medium),
+                            color = colors.secondary, maxLines = 1)
+                    }
                 }
                 if (count > 1 || shelf.hasMore) {
-                    Text((index + 1).toString().padStart(2, '0'), style = MediaType.itemTitle, color = colors.text)
-                    if (!shelf.hasMore) {
-                        Text("/", Modifier.padding(horizontal = 11.dp), style = MediaType.secondary, color = colors.secondary)
-                        Text(count.toString().padStart(2, '0'), style = MediaType.secondary, color = colors.secondary)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text((index + 1).toString().padStart(2, '0'),
+                            style = tvTextStyle(13.5f, 17f, FontWeight.Medium).copy(fontFeatureSettings = "tnum"),
+                            color = colors.text)
+                        if (!shelf.hasMore) {
+                            Text("/", style = tvTextStyle(12.5f, 16f), color = colors.secondary.copy(alpha = .65f))
+                            Text(count.toString().padStart(2, '0'),
+                                style = tvTextStyle(12.5f, 16f).copy(fontFeatureSettings = "tnum"),
+                                color = colors.secondary.copy(alpha = .75f))
+                        }
                     }
                 }
             }

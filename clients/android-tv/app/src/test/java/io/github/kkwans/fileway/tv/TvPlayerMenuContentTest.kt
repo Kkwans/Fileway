@@ -12,19 +12,18 @@ import org.junit.Test
 class TvPlayerMenuContentTest {
     private val file = ResourceRef("/movie.mkv", "", "movie.mkv", false, "video", 42)
 
-    @Test fun settingsKeepOneSpeedDestinationAndOnlyApplicableVideoActions() {
+    @Test fun settingsKeepOnlyApplicableVideoActions() {
         val opened = mutableListOf<TvPlayerPage>()
         fun rows(media: TvMediaState) = tvPlayerSettingsRows(media, PlayerState(rate = 1.37f), 2) { opened += it }
         val video = TvMediaState(file = file)
         val actions = rows(video)
-        assertEquals(listOf("SPEED", "RATIO", "HDR"), actions.map { it.key })
-        assertEquals("1.37×", actions.first().value)
-        assertEquals("裁切", actions[1].value)
+        assertEquals(listOf("RATIO", "HDR"), actions.map { it.key })
+        assertEquals("裁切", actions.first().value)
         actions.forEach { it.action() }
-        assertEquals(listOf(TvPlayerPage.SPEED, TvPlayerPage.RATIO, TvPlayerPage.HDR), opened)
-        assertEquals(listOf("SPEED", "RATIO"), rows(video.copy(catalogSource = true)).map { it.key })
+        assertEquals(listOf(TvPlayerPage.RATIO, TvPlayerPage.HDR), opened)
+        assertEquals(listOf("RATIO"), rows(video.copy(catalogSource = true)).map { it.key })
         val music = TvMediaState(file = file.copy(name = "song.flac", type = "audio"))
-        assertEquals(listOf("SPEED"), rows(music).map { it.key })
+        assertEquals(emptyList<String>(), rows(music).map { it.key })
     }
 
     @Test fun settingsExcludeRedundantInfoJumpTile() {

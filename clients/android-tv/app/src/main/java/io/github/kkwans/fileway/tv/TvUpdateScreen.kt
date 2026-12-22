@@ -67,6 +67,25 @@ import kotlinx.coroutines.delay
 
 @Composable
 internal fun TvUpdateScreen(model: TvModel, onBack: () -> Unit) {
+    val layout = LocalTvLayout.current
+    val checkFocus = remember { FocusRequester() }
+    TvUpdatePane(
+        model = model,
+        bodyFocus = checkFocus,
+        modifier = Modifier.fillMaxSize().padding(layout.horizontal, layout.vertical),
+        onBack = onBack,
+        compact = true,
+    )
+}
+
+@Composable
+internal fun TvUpdatePane(
+    model: TvModel,
+    bodyFocus: FocusRequester,
+    modifier: Modifier = Modifier,
+    onBack: (() -> Unit)? = null,
+    compact: Boolean = false,
+) {
     val state by model.updates.state.collectAsStateWithLifecycle()
     val interactive = LocalTvInteractive.current
     val activity = LocalActivity.current
@@ -79,34 +98,31 @@ internal fun TvUpdateScreen(model: TvModel, onBack: () -> Unit) {
     }
     fun publicStorageGranted() = Build.VERSION.SDK_INT >= 29 ||
         activity?.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
-    val checkFocus = remember { FocusRequester() }
     var directoryDraft by remember(state.directory) { mutableStateOf(state.directory) }
     var directoryError by remember { mutableStateOf<String?>(null) }
     var directoryOpen by remember { mutableStateOf(false) }
 
-    LaunchedEffect(interactive) {
-        if (interactive) {
+    LaunchedEffect(interactive, compact) {
+        if (interactive && compact) {
             withFrameNanos {}
-            checkFocus.requestFocus()
+            bodyFocus.requestFocus()
         }
     }
     LaunchedEffect(state.phase) {
         if (interactive && state.phase == TvUpdatePhase.ERROR && state.offers.isEmpty()) {
             withFrameNanos {}
-            checkFocus.requestFocus()
+            bodyFocus.requestFocus()
         }
     }
 
-    val layout = LocalTvLayout.current
     Column(
-        Modifier.fillMaxSize().padding(layout.horizontal, layout.vertical),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
+        Row(Modifier.fillMaxWidth().heightIn(min = 38.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            TvToolbarAction("返回设置", Art.drawable.fileway_ic_arrow_back, onBack)
-            Text("应用更新", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+            if (compact && onBack != null) TvToolbarAction("返回设置", Art.drawable.fileway_ic_arrow_back, onBack)
+            Text("应用更新", Modifier.weight(1f), style = if (compact) MaterialTheme.typography.titleLarge else tvTextStyle(21, 29, FontWeight.Medium))
             TvButton("安装包目录", {
                 directoryDraft = state.directory
                 directoryError = null
@@ -129,13 +145,13 @@ internal fun TvUpdateScreen(model: TvModel, onBack: () -> Unit) {
                         !state.busy -> model.updates.check()
                     }
                 },
-                Modifier.focusRequester(checkFocus),
+                Modifier.focusRequester(bodyFocus),
             )
         }
         LazyColumn(
-            Modifier.fillMaxSize().widthIn(max = 960.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
-            contentPadding = PaddingValues(bottom = 32.dp),
+            Modifier.fillMaxWidth().weight(1f),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(bottom = 16.dp),
         ) {
             item("status") { TvUpdateStatus(state) }
             items(state.offers, key = { it.manifest.channel }) { offer ->
@@ -150,39 +166,40 @@ internal fun TvUpdateScreen(model: TvModel, onBack: () -> Unit) {
                     else -> "下载此版本"
                 }
                 Column(
-                    Modifier.fillMaxWidth().preferencePanel().padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    Modifier.fillMaxWidth().preferencePanel().padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Row(verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                             TvUpdateVersion("当前版本", BuildConfig.VERSION_NAME)
-                            Box(
-                                Modifier.size(32.dp).clip(CircleShape).background(LocalTvSurfaces.current.raised),
-                                contentAlignment = Alignment.Center,
+                            Row(
+                                Modifier.weight(1f).padding(horizontal = 18.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(
-                                    painterResource(Art.drawable.fileway_ic_arrow_forward),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
+                                Box(Modifier.weight(1f).height(1.dp).background(LocalTvSurfaces.current.outline.copy(alpha = .35f)))
+                                Box(
+                                    Modifier.padding(horizontal = 10.dp).size(30.dp)
+                                        .clip(CircleShape).background(LocalTvSurfaces.current.raised),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        painterResource(Art.drawable.fileway_ic_arrow_forward),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                                Box(Modifier.weight(1f).height(1.dp).background(LocalTvSurfaces.current.outline.copy(alpha = .35f)))
                             }
-                            TvUpdateVersion("目标版本", manifest.versionName, highlight = true)
+                            TvUpdateVersion("目标版本", manifest.versionName, highlight = true, badge = manifest.channel.title)
                         }
-                        Box(Modifier.width(1.dp).height(32.dp).background(LocalTvSurfaces.current.outline.copy(alpha = .45f)))
-                        TvUpdateVersion("安装包", tvSize(manifest.size))
-                        Spacer(Modifier.weight(1f))
-                        Box(Modifier.clip(RoundedCornerShape(8.dp))
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = .16f))
-                            .padding(horizontal = 10.dp, vertical = 5.dp)) {
-                            Text(manifest.channel.title, style = tvTextStyle(13, 18, FontWeight.Medium),
-                                color = MaterialTheme.colorScheme.primary)
-                        }
+                        Spacer(Modifier.width(22.dp))
+                        Box(Modifier.width(1.dp).height(34.dp).background(LocalTvSurfaces.current.outline.copy(alpha = .45f)))
+                        Spacer(Modifier.width(22.dp))
+                        TvUpdateVersion("安装包", tvSize(manifest.size), alignment = Alignment.End)
                     }
                     if (manifest.notes.isNotBlank()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("更新日志", style = MaterialTheme.typography.titleSmall)
                             TvUpdateNotesInline(manifest.notes)
                         }
@@ -267,11 +284,29 @@ private fun TvUpdateDirectoryDialog(
 }
 
 @Composable
-private fun TvUpdateVersion(label: String, version: String, modifier: Modifier = Modifier, highlight: Boolean = false) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(label, style = MaterialTheme.typography.bodySmall, color = LocalTvSurfaces.current.secondaryText)
-        Text(version, style = MaterialTheme.typography.titleMedium,
-            color = if (highlight) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+private fun TvUpdateVersion(
+    label: String,
+    version: String,
+    modifier: Modifier = Modifier,
+    highlight: Boolean = false,
+    badge: String? = null,
+    alignment: Alignment.Horizontal = Alignment.Start,
+) {
+    Column(modifier, horizontalAlignment = alignment, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(label, style = MaterialTheme.typography.bodySmall, color = LocalTvSurfaces.current.secondaryText)
+            if (!badge.isNullOrBlank()) {
+                Box(Modifier.clip(RoundedCornerShape(5.dp))
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = .16f))
+                    .padding(horizontal = 6.dp, vertical = 1.dp)) {
+                    Text(badge, style = tvTextStyle(11, 14, FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.primary, maxLines = 1)
+                }
+            }
+        }
+        Text(version, style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+            color = if (highlight) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1)
     }
 }
 
@@ -289,7 +324,7 @@ private fun TvUpdateNotesInline(notes: String) {
     val step = with(LocalDensity.current) { 72.dp.toPx() * fontScale }
     Column(
         Modifier.fillMaxWidth()
-            .heightIn(max = 210.dp)
+            .heightIn(max = 175.dp)
             .clip(RoundedCornerShape(10.dp))
             .then(if (scrollable && focused) Modifier.border(1.5.dp, accent, RoundedCornerShape(10.dp)) else Modifier)
             .onFocusChanged { focused = it.isFocused }

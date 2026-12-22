@@ -108,7 +108,6 @@ internal fun tvPlayerSettingsRows(
         action = { onNavigate(target) },
     )
     return buildList {
-        add(destination(TvPlayerPage.SPEED, tvPlaybackRate(player.rate)))
         if (!audio) {
             add(destination(TvPlayerPage.RATIO, TvRatioLabels[resize]))
             if (state.fileSource) add(destination(TvPlayerPage.HDR, state.mode.title))
@@ -230,7 +229,7 @@ internal fun tvPlayerTrackRows(
                 onBack()
             }.copy(fontFamily = FontFamily(font.typeface ?: android.graphics.Typeface.DEFAULT))
         }
-        TvPlayerPage.SPEED -> listOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f).map { rate ->
+        TvPlayerPage.SPEED -> listOf(.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f).map { rate ->
             choice("rate/$rate", tvPlaybackRate(rate), abs(player.rate - rate) < .001f) {
                 model.media.player.rate(rate)
                 if (quick) onBack()
@@ -559,50 +558,229 @@ private fun TvSpeedEditor(
     presets: List<TvPlayerRow.Choice>, rate: Float, focus: TvPlayerPanelFocus, applyRate: (Float) -> Unit,
 ) {
     val slider = remember { FocusRequester() }
+    val minusBtn = remember { FocusRequester() }
+    val plusBtn = remember { FocusRequester() }
+    val resetBtn = remember { FocusRequester() }
     val presetFocus = remember(presets.map { it.key }) { presets.associate { it.key to FocusRequester() } }
     val preferred = focus.initialKey ?: presets.firstOrNull { it.selected }?.key ?: "custom-speed"
+    val isNormal = abs(rate - 1f) < 0.005f
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-        val split = maxWidth >= 560.dp * scale
-        val readoutWidth = 144.dp * scale
-        val editorWidth = if (split) maxWidth - readoutWidth - 24.dp else maxWidth
-        val lines = presets.chunked(tvSpeedColumns(editorWidth, scale))
-        val readout: @Composable () -> Unit = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("当前倍速", style = tvTextStyle(17, 24), color = TvPlayerDesign.secondary)
-                Text(tvPlaybackRate(rate),
-                    style = tvTextStyle(44, 54, FontWeight.Medium).copy(fontFeatureSettings = "tnum"),
-                    color = TvPlayerDesign.text, maxLines = 1)
+        val split = maxWidth >= 600.dp * scale
+        val heroShape = RoundedCornerShape(14.dp)
+        val cardShape = RoundedCornerShape(14.dp)
+        val heroBrush = remember {
+            androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0x5A182E30), Color(0x5A0D191C)))
+        }
+        val readoutCard: @Composable (Modifier) -> Unit = { mod ->
+            Column(
+                mod.clip(heroShape)
+                    .background(heroBrush)
+                    .border(.75.dp, Color.White.copy(alpha = .10f), heroShape)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("当前倍速", style = tvTextStyle(12.5f, 17f, FontWeight.Medium), color = TvPlayerDesign.secondary)
+                Text(
+                    tvPlaybackRate(rate),
+                    style = tvTextStyle(42, 48, FontWeight.Medium).copy(fontFeatureSettings = "tnum"),
+                    color = if (isNormal) TvPlayerDesign.text else TvPlayerDesign.accent,
+                    maxLines = 1,
+                )
+                if (isNormal) {
+                    Box(
+                        Modifier.height(28.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = .07f))
+                            .border(.75.dp, Color.White.copy(alpha = .09f), CircleShape)
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("标准原速", style = tvTextStyle(12, 16, FontWeight.Medium), color = TvPlayerDesign.muted, maxLines = 1)
+                    }
+                } else {
+                    TvSpeedActionChip("恢复 1.0×", { applyRate(1f) },
+                        focus.target("speed-reset", preferred == "speed-reset",
+                            Modifier.height(28.dp).focusRequester(resetBtn).focusProperties {
+                                up = focus.header
+                                right = presets.firstOrNull()?.key?.let(presetFocus::getValue) ?: slider
+                            }))
+                }
             }
         }
-        val editor: @Composable () -> Unit = {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                lines.forEachIndexed { index, line ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        line.forEach { preset ->
-                            TvSpeedPreset(preset, focus.target(preset.key, preferred == preset.key,
-                                Modifier.weight(1f).focusRequester(presetFocus.getValue(preset.key)).focusProperties {
-                                    if (index == 0) up = focus.header
-                                    if (index == lines.lastIndex) down = slider
-                                }))
+        val controlCard: @Composable (Modifier) -> Unit = { mod ->
+            Column(
+                mod.clip(cardShape)
+                    .background(Color(0x45122024))
+                    .border(.75.dp, Color.White.copy(alpha = .09f), cardShape)
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("常用倍速", style = tvTextStyle(12, 16, FontWeight.Medium), color = TvPlayerDesign.accent.copy(alpha = .85f))
+                    Row(
+                        Modifier.fillMaxWidth().height(40.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0x550A1316))
+                            .border(.75.dp, Color.White.copy(alpha = .08f), RoundedCornerShape(10.dp))
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        presets.forEachIndexed { idx, preset ->
+                            TvSpeedPreset(
+                                preset,
+                                focus.target(
+                                    preset.key,
+                                    preferred == preset.key,
+                                    Modifier.weight(1f).fillMaxHeight()
+                                        .focusRequester(presetFocus.getValue(preset.key))
+                                        .focusProperties {
+                                            up = focus.header
+                                            down = slider
+                                            if (idx == 0) left = if (!isNormal) resetBtn else FocusRequester.Cancel
+                                            if (idx == presets.lastIndex) right = FocusRequester.Cancel
+                                        },
+                                ),
+                            )
                         }
                     }
                 }
-                val nearestPreset = lines.lastOrNull()?.let { line -> line.firstOrNull { it.selected } ?: line.firstOrNull() }
-                TvPlayerRange("微调倍速", rate, .1f..5f, .01f, ::tvPlaybackRate,
-                    focus.target("custom-speed", preferred == "custom-speed", Modifier.focusRequester(slider)
-                        .focusProperties { up = nearestPreset?.key?.let(presetFocus::getValue) ?: focus.header }),
-                    expandTrack = true, accelerate = true, onCommit = applyRate)
+                Box(Modifier.fillMaxWidth().height(.75.dp).background(Color.White.copy(alpha = .07f)))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("精细微调", style = tvTextStyle(12, 16, FontWeight.Medium), color = TvPlayerDesign.accent.copy(alpha = .85f))
+                        Spacer(Modifier.weight(1f))
+                        Text("0.1× – 5.0× · 步进 0.01×", style = tvTextStyle(12, 16), color = TvPlayerDesign.muted)
+                    }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TvSpeedStepButton(
+                            label = "−",
+                            description = "减速 0.05 倍",
+                            enabled = rate > 0.105f,
+                            onClick = { applyRate(((rate - 0.05f) * 100f).roundToInt() / 100f) },
+                            modifier = focus.target("speed-minus", preferred == "speed-minus",
+                                Modifier.width(44.dp).height(36.dp).focusRequester(minusBtn).focusProperties {
+                                    up = presets.firstOrNull()?.key?.let(presetFocus::getValue) ?: focus.header
+                                    right = slider
+                                    left = if (!isNormal) resetBtn else FocusRequester.Cancel
+                                }),
+                        )
+                        TvPlayerRange(
+                            "微调倍速", rate, .1f..5f, .01f, ::tvPlaybackRate,
+                            focus.target("custom-speed", preferred == "custom-speed",
+                                Modifier.weight(1f).focusRequester(slider).focusProperties {
+                                    up = (presets.firstOrNull { it.selected } ?: presets.getOrNull(presets.size / 2))
+                                        ?.key?.let(presetFocus::getValue) ?: focus.header
+                                    left = minusBtn
+                                    right = plusBtn
+                                }),
+                            expandTrack = true, accelerate = true, onCommit = applyRate,
+                        )
+                        TvSpeedStepButton(
+                            label = "+",
+                            description = "加速 0.05 倍",
+                            enabled = rate < 4.995f,
+                            onClick = { applyRate(((rate + 0.05f) * 100f).roundToInt() / 100f) },
+                            modifier = focus.target("speed-plus", preferred == "speed-plus",
+                                Modifier.width(44.dp).height(36.dp).focusRequester(plusBtn).focusProperties {
+                                    up = presets.lastOrNull()?.key?.let(presetFocus::getValue) ?: focus.header
+                                    left = slider
+                                    right = FocusRequester.Cancel
+                                }),
+                        )
+                    }
+                }
             }
         }
-        val content = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-        if (split) Row(content.heightIn(min = maxHeight), horizontalArrangement = Arrangement.spacedBy(24.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(readoutWidth), contentAlignment = Alignment.CenterStart) { readout() }
-            Box(Modifier.weight(1f)) { editor() }
-        } else Column(content, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            readout()
-            editor()
+        if (split) {
+            Row(
+                Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                readoutCard(Modifier.width(196.dp * scale).fillMaxHeight())
+                controlCard(Modifier.weight(1f).fillMaxHeight())
+            }
+        } else {
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                readoutCard(Modifier.fillMaxWidth().heightIn(min = 110.dp))
+                controlCard(Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+
+@Composable private fun TvSpeedActionChip(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val hovered by interaction.collectIsHoveredAsState()
+    Surface(
+        onClick = onClick,
+        interactionSource = interaction,
+        modifier = modifier
+            .border(if (focused) 2.dp else .75.dp, if (focused) PanelFocus else TvPlayerDesign.accent.copy(alpha = .45f), CircleShape)
+            .hoverable(interaction)
+            .tvTouch(onClick, interaction = interaction),
+        shape = ClickableSurfaceDefaults.shape(CircleShape),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = 1f),
+        border = ClickableSurfaceDefaults.border(focusedBorder = Border.None),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = if (hovered) TvPlayerDesign.raised else TvPlayerDesign.selected,
+            contentColor = TvPlayerDesign.accent,
+            focusedContainerColor = PanelFocus,
+            focusedContentColor = PanelInk,
+            pressedContainerColor = TvPlayerDesign.accent,
+            pressedContentColor = PanelInk,
+        ),
+    ) {
+        Box(Modifier.fillMaxHeight().padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+            Text(label, style = tvTextStyle(12, 16, FontWeight.Medium), maxLines = 1)
+        }
+    }
+}
+
+@Composable private fun TvSpeedStepButton(
+    label: String, description: String, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val hovered by interaction.collectIsHoveredAsState()
+    val shape = RoundedCornerShape(9.dp)
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        interactionSource = interaction,
+        modifier = modifier
+            .border(if (focused) 2.dp else .75.dp,
+                if (focused) PanelFocus else Color.White.copy(alpha = if (enabled) .12f else .05f), shape)
+            .hoverable(interaction, enabled = enabled)
+            .tvTouch(onClick, enabled = enabled, interaction = interaction)
+            .semantics { contentDescription = description },
+        shape = ClickableSurfaceDefaults.shape(shape),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = 1f),
+        border = ClickableSurfaceDefaults.border(focusedBorder = Border.None),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = if (hovered) TvPlayerDesign.raised else Color(0x550A1316),
+            contentColor = if (enabled) TvPlayerDesign.text else TvPlayerDesign.muted,
+            focusedContainerColor = PanelFocus,
+            focusedContentColor = PanelInk,
+            pressedContainerColor = TvPlayerDesign.accent,
+            pressedContentColor = PanelInk,
+            disabledContainerColor = Color(0x280A1316),
+            disabledContentColor = TvPlayerDesign.muted.copy(alpha = .5f),
+        ),
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(label, style = tvTextStyle(18, 22, FontWeight.Medium), maxLines = 1)
         }
     }
 }
@@ -611,22 +789,136 @@ private fun TvSpeedEditor(
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val hovered by interaction.collectIsHoveredAsState()
-    Button(onClick = preset.action, interactionSource = interaction,
-        modifier = modifier.heightIn(min = 48.dp).border(2.dp,
-            if (focused) PanelFocus else Color.Transparent,
-            TvShape)
-            .hoverable(interaction).tvTouch(preset.action, interaction = interaction).semantics { selected = preset.selected },
-        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-        shape = ButtonDefaults.shape(TvShape), scale = ButtonDefaults.scale(focusedScale = 1f),
-        border = ButtonDefaults.border(focusedBorder = Border.None),
-        colors = ButtonDefaults.colors(
-            containerColor = if (hovered) TvPlayerDesign.raised else if (preset.selected) TvPlayerDesign.selected else Color.White.copy(alpha = .04f),
-            contentColor = TvPlayerDesign.text, focusedContentColor = PanelInk,
-            focusedContainerColor = PanelFocus, pressedContainerColor = TvPlayerDesign.accent, pressedContentColor = PanelInk)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically) {
-            Text(preset.title, style = tvTextStyle(16, 23, FontWeight.Medium), maxLines = 1)
-            if (preset.selected) Icon(painterResource(Art.drawable.fileway_ic_check), null, Modifier.size(14.dp))
+    val shape = RoundedCornerShape(7.dp)
+    Surface(
+        onClick = preset.action,
+        interactionSource = interaction,
+        modifier = modifier
+            .border(
+                when {
+                    focused -> 1.5.dp
+                    preset.selected -> .75.dp
+                    else -> 0.dp
+                },
+                when {
+                    focused -> PanelFocus
+                    preset.selected -> TvPlayerDesign.accent.copy(alpha = .7f)
+                    else -> Color.Transparent
+                },
+                shape,
+            )
+            .hoverable(interaction)
+            .tvTouch(preset.action, interaction = interaction)
+            .semantics { selected = preset.selected },
+        shape = ClickableSurfaceDefaults.shape(shape),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = 1f),
+        border = ClickableSurfaceDefaults.border(focusedBorder = Border.None),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = when {
+                hovered -> TvPlayerDesign.raised
+                preset.selected -> TvPlayerDesign.selected
+                else -> Color.Transparent
+            },
+            contentColor = if (preset.selected) TvPlayerDesign.accent else TvPlayerDesign.text,
+            focusedContainerColor = PanelFocus,
+            focusedContentColor = PanelInk,
+            pressedContainerColor = TvPlayerDesign.accent,
+            pressedContentColor = PanelInk,
+        ),
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(
+                preset.title,
+                style = tvTextStyle(14.5f, 19f, if (preset.selected || focused) FontWeight.Medium else FontWeight.Normal)
+                    .copy(fontFeatureSettings = "tnum"),
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable internal fun TvPanelViewModeBar(
+    leading: @Composable RowScope.() -> Unit,
+    firstLabel: String,
+    secondLabel: String,
+    secondActive: Boolean,
+    onSelectSecond: (Boolean) -> Unit,
+    toggleKey: String,
+    toggleRequester: FocusRequester,
+    focus: TvPlayerPanelFocus,
+    modifier: Modifier = Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val hovered by interaction.collectIsHoveredAsState()
+    val trackShape = RoundedCornerShape(9.dp)
+    val thumbShape = RoundedCornerShape(7.dp)
+    Row(
+        modifier.fillMaxWidth().height(30.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp), content = leading)
+        Surface(
+            onClick = { onSelectSecond(!secondActive) },
+            interactionSource = interaction,
+            modifier = focus.target(
+                toggleKey,
+                focus.initialKey == toggleKey,
+                Modifier.height(30.dp)
+                    .focusRequester(toggleRequester)
+                    .focusProperties { up = focus.header },
+            )
+                .border(if (focused) 1.5.dp else .75.dp,
+                    if (focused) PanelFocus else Color.White.copy(alpha = .12f), trackShape)
+                .hoverable(interaction)
+                .tvTouch({ onSelectSecond(!secondActive) }, interaction = interaction)
+                .semantics {
+                    contentDescription = "切换视图"
+                    stateDescription = if (secondActive) secondLabel else firstLabel
+                },
+            shape = ClickableSurfaceDefaults.shape(trackShape),
+            scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = 1f),
+            border = ClickableSurfaceDefaults.border(focusedBorder = Border.None),
+            colors = ClickableSurfaceDefaults.colors(
+                containerColor = if (hovered) Color(0x6616262A) else Color(0x550A1316),
+                contentColor = TvPlayerDesign.text,
+                focusedContainerColor = Color(0x7A16262A),
+                focusedContentColor = TvPlayerDesign.text,
+                pressedContainerColor = TvPlayerDesign.raised,
+                pressedContentColor = TvPlayerDesign.text,
+            ),
+        ) {
+            Row(Modifier.fillMaxHeight().padding(2.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                listOf(false to firstLabel, true to secondLabel).forEach { (isSecond, text) ->
+                    val active = secondActive == isSecond
+                    Box(
+                        Modifier.fillMaxHeight()
+                            .clip(thumbShape)
+                            .background(when {
+                                active && focused -> PanelFocus
+                                active -> TvPlayerDesign.selected
+                                else -> Color.Transparent
+                            })
+                            .then(if (active && !focused) Modifier.border(.75.dp, TvPlayerDesign.accent.copy(alpha = .5f), thumbShape) else Modifier)
+                            .padding(horizontal = 11.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text,
+                            style = tvTextStyle(12.5f, 16f, if (active) FontWeight.Medium else FontWeight.Normal),
+                            color = when {
+                                active && focused -> PanelInk
+                                active -> TvPlayerDesign.accent
+                                else -> TvPlayerDesign.secondary
+                            },
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -642,6 +934,26 @@ private fun TvSpeedEditor(
     val preferred = rows.firstOrNull { it.enabled && it.key == focus.initialKey }?.key
         ?: rows.firstOrNull { it.enabled && it.selected }?.key ?: rows.firstOrNull { it.enabled }?.key
     val preferredIndex = rows.indexOfFirst { it.key == preferred }
+    val activeNumber = (state.queue?.index ?: 0) + 1
+    val toggleFocus = remember { FocusRequester() }
+    TvPanelViewModeBar(
+        leading = {
+            Text(
+                "第 $activeNumber / ${items.size} 项",
+                style = tvTextStyle(13.5f, 18f, FontWeight.Medium).copy(fontFeatureSettings = "tnum"),
+                color = TvPlayerDesign.secondary,
+                maxLines = 1,
+            )
+        },
+        firstLabel = "卡片",
+        secondLabel = "列表",
+        secondActive = listMode,
+        onSelectSecond = { model.setPlayerQueueListMode(it) },
+        toggleKey = "queue-mode",
+        toggleRequester = toggleFocus,
+        focus = focus,
+        modifier = Modifier.padding(bottom = 8.dp),
+    )
     if (listMode) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
@@ -658,7 +970,7 @@ private fun TvSpeedEditor(
             }
             val groups = remember(items, columns) { items.indices.chunked(columns) }
             LazyColumn(Modifier.fillMaxSize(), state = listScroll,
-                verticalArrangement = Arrangement.spacedBy(7.dp), contentPadding = PaddingValues(vertical = 2.dp)) {
+                verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(vertical = 1.dp)) {
                 itemsIndexed(groups, key = { rowIndex, _ -> "qrow/$rowIndex/${groups[rowIndex].first()}" }) { rowIndex, indices ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         indices.forEachIndexed { col, index ->
@@ -666,7 +978,7 @@ private fun TvSpeedEditor(
                             val row = rows.getOrNull(index) ?: return@forEachIndexed
                             val modifier = focus.target(row.key, row.key == preferred && !prefersHeader && focus.initialKey != "queue-mode",
                                 Modifier.weight(1f).focusProperties {
-                                    if (rowIndex == 0) up = focus.header
+                                    if (rowIndex == 0) up = toggleFocus
                                     if (col == 0) left = FocusRequester.Cancel
                                     if (col == indices.lastIndex) right = FocusRequester.Cancel
                                 })
@@ -685,7 +997,7 @@ private fun TvSpeedEditor(
         val focused by interaction.collectIsFocusedAsState()
         Button(onClick = row.action, interactionSource = interaction,
             modifier = focus.target(row.key, !prefersHeader && focus.initialKey != "queue-mode",
-                Modifier.widthIn(max = 640.dp).fillMaxWidth().focusProperties { up = focus.header })
+                Modifier.widthIn(max = 640.dp).fillMaxWidth().focusProperties { up = toggleFocus })
                 .border(2.dp, playerFocusColor(focused), TvShape).tvTouch(row.action, interaction = interaction)
                 .semantics { selected = row.selected },
             shape = ButtonDefaults.shape(TvShape), scale = ButtonDefaults.scale(focusedScale = 1f),
@@ -714,10 +1026,10 @@ private fun TvSpeedEditor(
         }
     }
     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-        val gap = 13.dp
-        val count = if (LocalDensity.current.fontScale >= 1.1f) 4 else 5
-        val cardWidth = ((maxWidth - gap * (count - 1)) / count).coerceIn(124.dp, 240.dp)
-        val artworkHeight = cardWidth * (9f / 16f)
+        val gap = 14.dp
+        val count = if (LocalDensity.current.fontScale >= 1.1f) 3 else 4
+        val cardWidth = ((maxWidth - gap * (count - 1)) / count).coerceIn(156.dp, 260.dp)
+        val artworkHeight = minOf(cardWidth * (9f / 16f), (maxHeight - 46.dp).coerceAtLeast(80.dp))
         LazyRow(Modifier.fillMaxSize(), state = scroll,
             contentPadding = PaddingValues(vertical = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
@@ -725,7 +1037,7 @@ private fun TvSpeedEditor(
                 val row = rows.getOrNull(index) ?: return@itemsIndexed
                 val modifier = focus.target(row.key, row.key == preferred && !prefersHeader && focus.initialKey != "queue-mode",
                     Modifier.width(cardWidth).focusProperties {
-                        up = focus.header
+                        up = toggleFocus
                         if (index == 0) left = FocusRequester.Cancel
                         if (index == items.lastIndex) right = FocusRequester.Cancel
                     })
@@ -744,7 +1056,7 @@ private fun TvSpeedEditor(
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(10.dp)
     Button(onClick = row.action, enabled = row.enabled, interactionSource = interaction,
-        modifier = modifier.height(56.dp).onFocusChanged { focused = it.isFocused }
+        modifier = modifier.height(50.dp).onFocusChanged { focused = it.isFocused }
             .border(if (focused) 2.dp else .75.dp,
                 when { focused -> PanelFocus; row.selected -> TvPlayerDesign.accent.copy(alpha = .45f); else -> Color.White.copy(alpha = .08f) }, shape)
             .hoverable(interaction, enabled = row.enabled)
@@ -752,29 +1064,29 @@ private fun TvSpeedEditor(
                 selected = row.selected
                 if (row.selected) stateDescription = phase
             },
-        contentPadding = PaddingValues(5.dp), shape = ButtonDefaults.shape(shape),
+        contentPadding = PaddingValues(4.dp), shape = ButtonDefaults.shape(shape),
         scale = ButtonDefaults.scale(focusedScale = 1f), border = ButtonDefaults.border(focusedBorder = Border.None),
         colors = ButtonDefaults.colors(
             containerColor = when { hovered -> TvPlayerDesign.raised; row.selected -> TvPlayerDesign.selected; else -> Color(0x38121E22) },
             focusedContainerColor = TvPlayerDesign.raised, pressedContainerColor = Color(0xFF28413D),
             contentColor = TvPlayerDesign.text, focusedContentColor = TvPlayerDesign.text)) {
         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-            val thumbShape = RoundedCornerShape(7.dp)
-            Box(Modifier.width(88.dp).height(46.dp).clip(thumbShape)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            val thumbShape = RoundedCornerShape(6.dp)
+            Box(Modifier.width(82.dp).height(42.dp).clip(thumbShape)
                 .then(if (row.selected) Modifier.border(1.25.dp, TvPlayerDesign.accent.copy(alpha = .78f), thumbShape) else Modifier)) {
                 TvThumbnail(model, file, Modifier.fillMaxSize(), shape = thumbShape)
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(file.name, Modifier.then(if (focused) Modifier.basicMarquee() else Modifier),
-                    style = tvTextStyle(15f, 20f, FontWeight.Medium),
+                    style = tvTextStyle(14.5f, 19f, FontWeight.Medium),
                     color = if (row.selected || focused) TvPlayerDesign.accent else TvPlayerDesign.text,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(if (row.selected) "第 ${index + 1} 项 · ${if (playing) "播放中" else phase}" else "第 ${index + 1} 项",
-                    style = tvTextStyle(12.5f, 17f), color = if (row.selected) TvPlayerDesign.accent.copy(alpha = .85f) else TvPlayerDesign.secondary, maxLines = 1)
+                Text(if (row.selected) "第 ${index + 1} 项 · ${if (playing) "播放中" else phase}" else "第 ${index + 1} 项" + (file.size.takeIf { it > 0L }?.let { " · ${tvSize(it)}" } ?: ""),
+                    style = tvTextStyle(12f, 16f), color = if (row.selected) TvPlayerDesign.accent.copy(alpha = .85f) else TvPlayerDesign.secondary, maxLines = 1)
             }
             if (row.selected) Icon(painterResource(Art.drawable.fileway_ic_check), "当前播放",
-                Modifier.padding(end = 6.dp).size(17.dp), tint = TvPlayerDesign.accent)
+                Modifier.padding(end = 6.dp).size(16.dp), tint = TvPlayerDesign.accent)
         }
     }
 }
@@ -787,6 +1099,8 @@ private fun TvSpeedEditor(
     val hovered by interaction.collectIsHoveredAsState()
     val artworkShape = RoundedCornerShape(10.dp)
     var focused by remember { mutableStateOf(false) }
+    val metaText = if (row.selected) "第 ${index + 1} 项 · ${if (playing) "播放中" else "当前"}"
+    else "第 ${index + 1} 项" + (file.size.takeIf { it > 0L }?.let { " · ${tvSize(it)}" } ?: "")
     Button(onClick = row.action, enabled = row.enabled, interactionSource = interaction,
         modifier = modifier.onFocusChanged { focused = it.isFocused }
             .hoverable(interaction, enabled = row.enabled)
@@ -798,7 +1112,7 @@ private fun TvSpeedEditor(
         scale = ButtonDefaults.scale(focusedScale = 1f), border = ButtonDefaults.border(focusedBorder = Border.None),
         colors = ButtonDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = Color.Transparent,
             pressedContainerColor = Color.Transparent, contentColor = Color.White, focusedContentColor = Color.White)) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(Modifier.fillMaxWidth().height(artworkHeight).clip(artworkShape)
                 .border(
                     width = if (focused) 2.dp else if (row.selected) 1.25.dp else .75.dp,
@@ -825,11 +1139,16 @@ private fun TvSpeedEditor(
                         color = TvPlayerDesign.accent, maxLines = 1)
                 }
             }
-            Text(file.name, Modifier.fillMaxWidth().padding(horizontal = 2.dp)
-                .then(if (focused) Modifier.basicMarquee() else Modifier),
-                style = tvTextStyle(14.5f, 20f, FontWeight.Medium),
-                color = if (row.selected || focused) TvPlayerDesign.accent else TvPlayerDesign.text,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Start)
+            Column(Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(file.name, Modifier.fillMaxWidth()
+                    .then(if (focused) Modifier.basicMarquee() else Modifier),
+                    style = tvTextStyle(14.5f, 19f, FontWeight.Medium),
+                    color = if (row.selected || focused) TvPlayerDesign.accent else TvPlayerDesign.text,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Start)
+                Text(metaText, style = tvTextStyle(12f, 16f),
+                    color = if (row.selected) TvPlayerDesign.accent.copy(alpha = .85f) else TvPlayerDesign.secondary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Start)
+            }
         }
     }
 }
@@ -850,156 +1169,198 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
 ) {
     val audio = state.file?.mediaKind() == MediaKind.AUDIO
     val interfaceState by model.state.collectAsStateWithLifecycle()
-    data class Option(val key: String, val label: String, val selected: Boolean, val enabled: Boolean = true, val action: () -> Unit)
-    data class SettingRow(val key: String, val icon: Int, val label: String, val options: List<Option>)
-    val rows = buildList {
-        add(SettingRow("speed", Art.drawable.fileway_ic_speed, "播放速度",
-            listOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f).map { rate ->
-                Option("rate/$rate", tvPlaybackRate(rate), abs(player.rate - rate) < .001f) {
-                    model.media.player.rate(rate)
-                }
-            } + Option("speed/custom", "微调…", false) { onNavigate(TvPlayerPage.SPEED) }
-        ))
-        if (!audio) {
-            add(SettingRow("ratio", Art.drawable.fileway_ic_fit_screen, "画面比例",
-                TvRatioLabels.mapIndexed { index, title ->
-                    Option("ratio/$index", title, resize == index) { onResize(index) }
-                }
-            ))
-            if (state.fileSource) {
-                add(SettingRow("hdr", Art.drawable.fileway_ic_image, "动态范围",
-                    TvHdrMode.entries.map { mode ->
-                        Option("hdr/${mode.name}", mode.title, state.mode == mode,
-                            enabled = !state.busy && (mode != TvHdrMode.SDR || state.sdrAvailable)) {
-                            model.media.switchMode(mode)
-                        }
-                    }
-                ))
-            }
-            add(SettingRow("pause", Art.drawable.fileway_ic_pause, "暂停界面",
-                TvPauseInfoMode.entries.map { mode ->
-                    val label = when (mode) {
-                        TvPauseInfoMode.FULL -> "完整资料"
-                        TvPauseInfoMode.COMPACT -> "简要信息"
-                        TvPauseInfoMode.ICON_ONLY -> "仅图标"
-                    }
-                    Option("pause/${mode.name}", label, interfaceState.pauseInfoMode == mode) {
-                        model.setPauseInfoMode(mode)
-                    }
-                }
-            ))
-            fun TvReadoutMode.readoutLabel() = when (this) {
-                TvReadoutMode.OFF -> "关闭"
-                TvReadoutMode.CONTROLS -> "跟随控件"
-                TvReadoutMode.TOP_LEFT -> "左上"
-                TvReadoutMode.TOP_RIGHT -> "右上"
-            }
-            add(SettingRow("clock", Art.drawable.fileway_ic_history, "时间显示",
-                TvReadoutMode.entries.map { mode ->
-                    Option("clock/${mode.name}", mode.readoutLabel(), interfaceState.clockDisplay == mode) {
-                        model.setClockDisplay(mode)
-                    }
-                }
-            ))
-            add(SettingRow("net", Art.drawable.fileway_ic_speed, "缓冲速度",
-                TvReadoutMode.entries.map { mode ->
-                    Option("net/${mode.name}", mode.readoutLabel(), interfaceState.speedDisplay == mode) {
-                        model.setSpeedDisplay(mode)
-                    }
-                }
-            ))
-        }
+    if (audio) {
+        TvPlayerMessage("音频播放暂无画面设置，请在顶部「倍速」或「音轨」页签调整", focus)
+        return
     }
+    data class Option(val key: String, val label: String, val selected: Boolean, val enabled: Boolean = true, val action: () -> Unit)
+    data class SettingRow(val key: String, val label: String, val options: List<Option>)
+
+    fun TvReadoutMode.shortLabel() = when (this) {
+        TvReadoutMode.OFF -> "关闭"
+        TvReadoutMode.CONTROLS -> "跟随"
+        TvReadoutMode.TOP_LEFT -> "左上"
+        TvReadoutMode.TOP_RIGHT -> "右上"
+    }
+
+    val pictureRows = buildList {
+        add(SettingRow("ratio", "画面比例", TvRatioLabels.mapIndexed { index, title ->
+            Option("ratio/$index", title, resize == index) { onResize(index) }
+        }))
+        if (state.fileSource) {
+            add(SettingRow("hdr", "动态范围", TvHdrMode.entries.map { mode ->
+                Option("hdr/${mode.name}", mode.title, state.mode == mode,
+                    enabled = !state.busy && (mode != TvHdrMode.SDR || state.sdrAvailable)) {
+                    model.media.switchMode(mode)
+                }
+            }))
+        }
+        add(SettingRow("pause", "暂停界面", TvPauseInfoMode.entries.map { mode ->
+            val label = when (mode) {
+                TvPauseInfoMode.FULL -> "完整资料"
+                TvPauseInfoMode.COMPACT -> "简要信息"
+                TvPauseInfoMode.ICON_ONLY -> "仅图标"
+            }
+            Option("pause/${mode.name}", label, interfaceState.pauseInfoMode == mode) {
+                model.setPauseInfoMode(mode)
+            }
+        }))
+    }
+    val readoutRows = listOf(
+        SettingRow("clock", "时间显示", TvReadoutMode.entries.map { mode ->
+            Option("clock/${mode.name}", mode.shortLabel(), interfaceState.clockDisplay == mode) {
+                model.setClockDisplay(mode)
+            }
+        }),
+        SettingRow("net", "缓冲速度", TvReadoutMode.entries.map { mode ->
+            Option("net/${mode.name}", mode.shortLabel(), interfaceState.speedDisplay == mode) {
+                model.setSpeedDisplay(mode)
+            }
+        }),
+    )
+    val allRows = pictureRows + readoutRows
     val preferred = focus.initialKey?.takeIf { key ->
-        key.startsWith("header/") || rows.any { row -> row.options.any { it.key == key } }
-    } ?: rows.first().options.firstOrNull { it.selected }?.key ?: rows.first().options.first().key
+        key.startsWith("header/") || allRows.any { row -> row.options.any { it.key == key } }
+    } ?: pictureRows.first().options.firstOrNull { it.selected }?.key ?: pictureRows.first().options.first().key
+
+    val leftSummary = buildList {
+        if (interfaceState.clockDisplay == TvReadoutMode.TOP_LEFT) add("时间")
+        if (interfaceState.speedDisplay == TvReadoutMode.TOP_LEFT) add("网速")
+    }.joinToString(" · ")
+    val rightSummary = buildList {
+        if (interfaceState.clockDisplay == TvReadoutMode.TOP_RIGHT) add("时间")
+        if (interfaceState.speedDisplay == TvReadoutMode.TOP_RIGHT) add("网速")
+    }.joinToString(" · ")
+    val followSummary = buildList {
+        if (interfaceState.clockDisplay == TvReadoutMode.CONTROLS) add("时间")
+        if (interfaceState.speedDisplay == TvReadoutMode.CONTROLS) add("网速")
+    }.joinToString(" · ")
+
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-        val twoColumn = maxWidth >= 740.dp * scale && rows.size > 1
-        @Composable fun SettingRowCell(row: SettingRow, compact: Boolean, isFirstRow: Boolean, isLastRow: Boolean,
-            isLeftEdge: Boolean, isRightEdge: Boolean, modifier: Modifier = Modifier) {
-            Row(modifier.heightIn(min = if (compact) 34.dp else 40.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp)) {
-                Row(Modifier.width((if (compact) 86.dp else 108.dp) * scale),
+        val split = maxWidth >= 700.dp * scale
+        val cardShape = RoundedCornerShape(14.dp)
+
+        @Composable fun SegmentedRow(row: SettingRow, isFirstRow: Boolean, isLastRow: Boolean,
+            isLeftCard: Boolean, isRightCard: Boolean) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(row.label, Modifier.width(68.dp * scale),
+                    style = tvTextStyle(14f, 19f, FontWeight.Medium), color = TvPlayerDesign.text, maxLines = 1)
+                Row(
+                    Modifier.weight(1f).height(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0x550A1316))
+                        .border(.75.dp, Color.White.copy(alpha = .08f), RoundedCornerShape(10.dp))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp)) {
-                    Icon(painterResource(row.icon), null, Modifier.size(if (compact) 16.dp else 18.dp), tint = TvPlayerDesign.accent)
-                    Text(row.label, style = tvTextStyle(if (compact) 14f else 15f, if (compact) 19f else 21f, FontWeight.Medium),
-                        color = TvPlayerDesign.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 7.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
+                ) {
                     row.options.forEachIndexed { col, option ->
-                        TvDirectSettingPill(
-                            option.label, option.selected, option.enabled, option.action,
-                            focus.target(option.key, option.key == preferred, Modifier.focusProperties {
-                                if (isFirstRow) up = focus.header
-                                if (isLastRow) down = FocusRequester.Cancel
-                                if (isLeftEdge && col == 0) left = FocusRequester.Cancel
-                                if (isRightEdge && col == row.options.lastIndex) right = FocusRequester.Cancel
-                            }),
-                            compact = compact,
+                        TvSegmentedSettingOption(
+                            label = option.label,
+                            selected = option.selected,
+                            enabled = option.enabled,
+                            onClick = option.action,
+                            modifier = focus.target(
+                                option.key,
+                                option.key == preferred,
+                                Modifier.weight(1f).fillMaxHeight().focusProperties {
+                                    if (isFirstRow) up = focus.header
+                                    if (isLastRow) down = FocusRequester.Cancel
+                                    if (isLeftCard && col == 0) left = FocusRequester.Cancel
+                                    if (isRightCard && col == row.options.lastIndex) right = FocusRequester.Cancel
+                                },
+                            ),
                         )
                     }
                 }
             }
         }
-        if (twoColumn) {
-            val speedRow = rows.first()
-            val pairedRows = rows.drop(1).chunked(2)
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically)) {
-                SettingRowCell(speedRow, compact = true, isFirstRow = true, isLastRow = pairedRows.isEmpty(),
-                    isLeftEdge = true, isRightEdge = true, modifier = Modifier.fillMaxWidth())
-                pairedRows.forEachIndexed { pairIndex, pair ->
-                    Box(Modifier.fillMaxWidth().padding(vertical = 2.dp).height(.75.dp).background(Color.White.copy(alpha = .06f)))
-                    val isLast = pairIndex == pairedRows.lastIndex
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        SettingRowCell(pair[0], compact = true, isFirstRow = false, isLastRow = isLast,
-                            isLeftEdge = true, isRightEdge = pair.size == 1, modifier = Modifier.weight(1f))
-                        if (pair.size > 1) {
-                            SettingRowCell(pair[1], compact = true, isFirstRow = false, isLastRow = isLast,
-                                isLeftEdge = false, isRightEdge = true, modifier = Modifier.weight(1f))
-                        } else {
-                            Spacer(Modifier.weight(1f))
-                        }
-                    }
+
+        val leftCard: @Composable (Modifier) -> Unit = { mod ->
+            Column(
+                mod.clip(cardShape)
+                    .background(Color(0x45122024))
+                    .border(.75.dp, Color.White.copy(alpha = .09f), cardShape)
+                    .padding(horizontal = 15.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("画面与暂停", style = tvTextStyle(12f, 16f, FontWeight.Medium), color = TvPlayerDesign.accent.copy(alpha = .85f))
+                pictureRows.forEachIndexed { idx, row ->
+                    SegmentedRow(row, isFirstRow = idx == 0, isLastRow = idx == pictureRows.lastIndex,
+                        isLeftCard = true, isRightCard = !split)
                 }
+            }
+        }
+        val rightCard: @Composable (Modifier) -> Unit = { mod ->
+            Column(
+                mod.clip(cardShape)
+                    .background(Color(0x45122024))
+                    .border(.75.dp, Color.White.copy(alpha = .09f), cardShape)
+                    .padding(horizontal = 15.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("常驻读数", style = tvTextStyle(12f, 16f, FontWeight.Medium), color = TvPlayerDesign.accent.copy(alpha = .85f))
+                readoutRows.forEachIndexed { idx, row ->
+                    SegmentedRow(row, isFirstRow = idx == 0, isLastRow = idx == readoutRows.lastIndex,
+                        isLeftCard = !split, isRightCard = true)
+                }
+                Row(
+                    Modifier.fillMaxWidth().height(34.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(Color(0x520B1417))
+                        .border(.75.dp, Color.White.copy(alpha = .06f), RoundedCornerShape(9.dp))
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    val leftText = when {
+                        leftSummary.isNotEmpty() -> "左上：$leftSummary"
+                        followSummary.isNotEmpty() -> "跟随控件：$followSummary"
+                        else -> "左上：—"
+                    }
+                    Text(leftText, style = tvTextStyle(12.5f, 16f),
+                        color = if (leftSummary.isNotEmpty()) TvPlayerDesign.accent else TvPlayerDesign.secondary,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("右上：${rightSummary.ifEmpty { "—" }}", style = tvTextStyle(12.5f, 16f),
+                        color = if (rightSummary.isNotEmpty()) TvPlayerDesign.accent else TvPlayerDesign.secondary,
+                        maxLines = 1)
+                }
+            }
+        }
+
+        if (split) {
+            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                leftCard(Modifier.weight(1f).fillMaxHeight())
+                rightCard(Modifier.weight(1f).fillMaxHeight())
             }
         } else {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                rows.forEachIndexed { rowIndex, row ->
-                    SettingRowCell(row, compact = false, isFirstRow = rowIndex == 0, isLastRow = rowIndex == rows.lastIndex,
-                        isLeftEdge = true, isRightEdge = true, modifier = Modifier.fillMaxWidth())
-                    if (rowIndex < rows.lastIndex) Box(Modifier.fillMaxWidth().height(.75.dp)
-                        .background(Color.White.copy(alpha = .06f)))
-                }
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                leftCard(Modifier.fillMaxWidth())
+                rightCard(Modifier.fillMaxWidth())
             }
         }
     }
 }
 
-@Composable private fun TvDirectSettingPill(
+@Composable private fun TvSegmentedSettingOption(
     label: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier,
-    compact: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val hovered by interaction.collectIsHoveredAsState()
-    val shape = RoundedCornerShape(if (compact) 9.dp else 10.dp)
+    val shape = RoundedCornerShape(7.dp)
     val container = when {
-        !enabled -> Color(0x20162428)
+        !enabled -> Color.Transparent
         focused -> PanelFocus
         hovered -> TvPlayerDesign.raised
         selected -> TvPlayerDesign.selected
-        else -> Color(0x45162428)
+        else -> Color.Transparent
     }
     val content = when {
-        !enabled -> TvPlayerDesign.muted
+        !enabled -> TvPlayerDesign.muted.copy(alpha = .5f)
         focused -> PanelInk
         selected -> TvPlayerDesign.accent
         else -> TvPlayerDesign.text
@@ -1008,16 +1369,20 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
         onClick = onClick,
         enabled = enabled,
         interactionSource = interaction,
-        modifier = modifier.height(if (compact) 34.dp else 40.dp)
-            .border(when {
-                focused -> 2.dp
-                selected -> 1.dp
-                else -> .75.dp
-            }, when {
-                focused -> PanelFocus
-                selected -> TvPlayerDesign.accent.copy(alpha = .75f)
-                else -> Color.White.copy(alpha = .10f)
-            }, shape)
+        modifier = modifier
+            .border(
+                when {
+                    focused -> 1.5.dp
+                    selected -> .75.dp
+                    else -> 0.dp
+                },
+                when {
+                    focused -> PanelFocus
+                    selected -> TvPlayerDesign.accent.copy(alpha = .68f)
+                    else -> Color.Transparent
+                },
+                shape,
+            )
             .hoverable(interaction, enabled = enabled)
             .tvTouch(onClick, enabled = enabled, interaction = interaction)
             .semantics { this.selected = selected },
@@ -1031,15 +1396,18 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
             focusedContentColor = PanelInk,
             pressedContainerColor = TvPlayerDesign.accent,
             pressedContentColor = PanelInk,
-            disabledContainerColor = Color(0x20162428),
-            disabledContentColor = TvPlayerDesign.muted,
+            disabledContainerColor = Color.Transparent,
+            disabledContentColor = TvPlayerDesign.muted.copy(alpha = .5f),
         ),
     ) {
-        Box(Modifier.fillMaxHeight().padding(horizontal = if (compact) 10.dp else 12.dp),
-            contentAlignment = Alignment.Center) {
-            Text(label, style = tvTextStyle(if (compact) 13.5f else 14.5f, if (compact) 18f else 20f,
-                if (selected || focused) FontWeight.Medium else FontWeight.Normal),
-                color = content, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Box(Modifier.fillMaxSize().padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
+            Text(
+                label,
+                style = tvTextStyle(13f, 17f, if (selected || focused) FontWeight.Medium else FontWeight.Normal),
+                color = content,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
