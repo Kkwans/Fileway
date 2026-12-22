@@ -1286,7 +1286,7 @@ private fun PredictiveBackSettingsGroup(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-                FilewayIcon(R.drawable.ic_theme_system, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                FilewayIcon(R.drawable.ic_info, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("减少动态效果", style = MaterialTheme.typography.bodyMedium)

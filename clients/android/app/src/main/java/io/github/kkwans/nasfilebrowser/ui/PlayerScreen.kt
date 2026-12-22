@@ -878,7 +878,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                             containerColor = Color.White,
                                             contentColor = Color(0xFF141519),
                                         ),
-                                        modifier = Modifier.height(42.dp).widthIn(min = 136.dp),
+                                        modifier = Modifier.heightIn(min = 42.dp).widthIn(min = 136.dp),
                                     ) {
                                         Text(
                                             "重新加载",
@@ -1121,12 +1121,28 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                 // range badge shares the shorter options row, not the six icons.
                                 val badgeOnOptionsRow = maxWidth < 360.dp
                                 val transport: @Composable RowScope.() -> Unit = {
-                                    PlayerIcon(
-                                        if (state.playing) R.drawable.art_pause else R.drawable.art_play,
-                                        if (state.playing) "暂停播放" else "开始播放",
-                                        { touch(); model.togglePlayback() },
-                                        iconAlphaEnabled,
-                                    )
+                                    Box(
+                                        modifier = Modifier.size(48.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Surface(
+                                            onClick = { touch(); model.togglePlayback() },
+                                            enabled = iconAlphaEnabled,
+                                            modifier = Modifier.size(40.dp),
+                                            shape = CircleShape,
+                                            color = if (useHostChrome) MaterialTheme.colorScheme.primaryContainer else Color.White.copy(alpha = 0.16f),
+                                            border = if (useHostChrome) null else BorderStroke(0.5.dp, Color.White.copy(alpha = 0.22f)),
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                FilewayIcon(
+                                                    if (state.playing) R.drawable.art_pause else R.drawable.art_play,
+                                                    if (state.playing) "暂停播放" else "开始播放",
+                                                    Modifier.size(22.dp),
+                                                    tint = if (useHostChrome) MaterialTheme.colorScheme.onPrimaryContainer else Color.White,
+                                                )
+                                            }
+                                        }
+                                    }
                                     PlayerIcon(
                                         R.drawable.ic_skip_next,
                                         "下一个视频",
@@ -1333,12 +1349,6 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                                 touch()
                                             }
                                         }
-                                        PlayerIcon(
-                                            R.drawable.art_fullscreen_on,
-                                            "全屏播放",
-                                            { changeDisplay(PlayerDisplayMode.LANDSCAPE_FULLSCREEN) },
-                                            !touchLocked,
-                                        )
                                         PlayerTvHandoffIcon(model, file, client.previewScope, enabled = controlsEnabled)
                                         PlayerIcon(R.drawable.ic_info, "播放信息", { touch(); sheet = PlayerSheet.SOURCE })
                                     },

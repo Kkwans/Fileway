@@ -24,6 +24,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalContext
@@ -199,7 +200,7 @@ import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
                         if (savedAccounts.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             savedAccounts.forEach { account -> key(account.key) {
                                 val canRestore = !state.busy && unchanged && (mode == "direct" || network.connected)
-                                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surface) {
+                                Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainerLow) {
                                     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp)
                                         .clickable(enabled = canRestore, role = Role.Button) {
                                             focus.clearFocus()
@@ -412,7 +413,18 @@ import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
             Text(title, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             actions()
         }
-        content()
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                content = content,
+            )
+        }
     }
 }
 
@@ -440,8 +452,11 @@ import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
         supportingText = if (supporting == null) null else ({ Text(supporting) }),
         visualTransformation = visualTransformation, keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
         keyboardActions = KeyboardActions(onDone = { onDone() }), shape = MaterialTheme.shapes.medium,
-        colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = MaterialTheme.colorScheme.surface, focusedContainerColor = MaterialTheme.colorScheme.surface,
-            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.fillMaxWidth())
+        colors = OutlinedTextFieldDefaults.colors(
+            unfocusedContainerColor = Color.Transparent,
+            focusedContainerColor = Color.Transparent,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+        ), modifier = Modifier.fillMaxWidth())
 }
 
 /** Keep port and base path: identical hosts can represent different servers. */

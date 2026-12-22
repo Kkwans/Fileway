@@ -356,7 +356,7 @@ internal fun phoneMediaCatalogHeading(sort: MediaCatalogSort): String = when (so
                             PhoneMediaGlassPill(
                                 onClick = if (state.canSearch) ({ onAction(PhoneMediaAction.Search) }) else null,
                                 onDarkBackdrop = overDarkHero,
-                                modifier = Modifier.weight(1f).height(34.dp).padding(horizontal = 4.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 34.dp).padding(horizontal = 4.dp),
                             ) {
                                 Spacer(Modifier.width(12.dp))
                                 FilewayIcon(
@@ -971,8 +971,18 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
                                     }
                                 }
                                 if (direct) {
-                                    TextButton(onClick = { onAction(PhoneMediaAction.OpenItem(entry.id)) }) {
-                                        Text("查看详情", style = PhoneMediaType.action, color = Color.White)
+                                    Surface(
+                                        onClick = { onAction(PhoneMediaAction.OpenItem(entry.id)) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = Color.Black.copy(alpha = 0.36f),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                                    ) {
+                                        Row(
+                                            Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text("查看详情", style = PhoneMediaType.action, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
                                     }
                                 }
                             }

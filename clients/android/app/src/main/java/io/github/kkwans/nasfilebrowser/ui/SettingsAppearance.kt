@@ -139,7 +139,7 @@ internal fun AppearanceReadingAndDensityGroup(showDensityControl: Boolean) {
                         Modifier.size(36.dp).background(colors.primaryContainer, MaterialTheme.shapes.extraSmall),
                         contentAlignment = Alignment.Center,
                     ) {
-                        FilewayIcon(R.drawable.ic_folder, null, Modifier.size(20.dp), tint = colors.primary)
+                        FilewayIcon(R.drawable.ic_file_video_clean, null, Modifier.size(20.dp), tint = colors.primary)
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text("年度旅行影像合集.mp4", style = FilewayTheme.text.fileName, color = colors.onSurface)
@@ -156,10 +156,27 @@ internal fun AppearanceReadingAndDensityGroup(showDensityControl: Boolean) {
                     steps = 7,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("小 (90%)", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-                    Text("标准 (100%)", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-                    Text("大 (130%)", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                Box(Modifier.fillMaxWidth()) {
+                    Text(
+                        "90%",
+                        modifier = Modifier.align(Alignment.CenterStart),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                    Text(
+                        "100% 标准",
+                        modifier = Modifier.align(androidx.compose.ui.BiasAlignment(-0.5f, 0f)),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = if (normalizedScale == AppFontScalePreference.DEFAULT) FontWeight.SemiBold else FontWeight.Normal,
+                        ),
+                        color = if (normalizedScale == AppFontScalePreference.DEFAULT) colors.primary else colors.onSurfaceVariant,
+                    )
+                    Text(
+                        "130%",
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant,
+                    )
                 }
             }
 

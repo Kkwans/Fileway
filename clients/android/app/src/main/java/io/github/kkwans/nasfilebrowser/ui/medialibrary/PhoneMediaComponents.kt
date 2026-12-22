@@ -618,30 +618,19 @@ internal fun mediaPosterSubtitle(item: MediaPoster): String? {
                 }
             }
             item.cornerBadge?.takeIf(String::isNotBlank)?.let { badge ->
-                if (posterLoaded) {
-                    Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-                        0.70f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.62f))))
+                Surface(
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 6.dp),
+                    shape = RoundedCornerShape(PhoneMediaRadius.chip),
+                    color = Color(0xFF0E121A).copy(alpha = 0.72f),
+                    border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.16f)),
+                ) {
                     Text(
                         badge,
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(end = 7.dp, bottom = 6.dp),
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                         color = Color.White.copy(alpha = 0.94f),
                         style = PhoneMediaType.badge.copy(fontFeatureSettings = "tnum"),
                         maxLines = 1,
                     )
-                } else {
-                    Surface(
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 6.dp),
-                        shape = RoundedCornerShape(PhoneMediaRadius.chip),
-                        color = Color.Black.copy(alpha = 0.48f),
-                    ) {
-                        Text(
-                            badge,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            color = Color.White.copy(alpha = 0.94f),
-                            style = PhoneMediaType.badge.copy(fontFeatureSettings = "tnum"),
-                            maxLines = 1,
-                        )
-                    }
                 }
             }
         }

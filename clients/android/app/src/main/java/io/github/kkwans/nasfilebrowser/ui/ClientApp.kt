@@ -136,7 +136,13 @@ import java.util.Locale
         }
     }
     val pageState = key(state.previewScope) { rememberSaveableStateHolder() }
-    var settingsVisits by rememberSaveable(state.previewScope) { mutableStateOf(hashMapOf<String, Int>()) }
+    val settingsVisitsSaver = remember {
+        androidx.compose.runtime.saveable.listSaver<Map<String, Int>, Any>(
+            save = { map -> map.entries.flatMap { listOf(it.key, it.value) } },
+            restore = { list -> list.chunked(2).associate { (it[0] as String) to (it[1] as Int) } },
+        )
+    }
+    var settingsVisits by rememberSaveable(state.previewScope, stateSaver = settingsVisitsSaver) { mutableStateOf<Map<String, Int>>(emptyMap()) }
     fun openSettings(target: ClientDestination) {
         pageState.removeState(target.settingsPageKey(settingsVisits))
         settingsVisits = target.nextSettingsVisit(settingsVisits)
@@ -266,18 +272,23 @@ import java.util.Locale
             Box(Modifier.weight(1f).consumeWindowInsets(WindowInsets.navigationBars)) {
                 connectionDraft?.SaveableStateProvider(draftKey) { ConnectionScreen(model, state) }
             }
-            if (!imeVisible) Box(Modifier.fillMaxWidth().navigationBarsPadding(), contentAlignment = Alignment.Center) {
-                Row(Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    listOf(Triple(ClientDestination.CACHE_IMAGES, "图片缓存", R.drawable.ic_image),
-                        Triple(ClientDestination.DOWNLOADS, "下载文件", R.drawable.ic_download),
-                        Triple(ClientDestination.CACHE_SETTINGS, "缓存设置", R.drawable.ic_settings)).forEach { (target, label, icon) ->
-                        FilewayTextButton({
-                            if (target.isSettingsEntry) openSettings(target) else model.tab(target.route)
-                        }, Modifier.weight(1f).heightIn(min = 48.dp)) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                FilewayIcon(icon, null, Modifier.size(22.dp))
-                                Text(label, style = MaterialTheme.typography.labelSmall)
+            if (!imeVisible) Surface(color = MaterialTheme.colorScheme.surface) {
+                Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
+                    HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Row(Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            listOf(Triple(ClientDestination.CACHE_IMAGES, "图片缓存", R.drawable.ic_image),
+                                Triple(ClientDestination.DOWNLOADS, "下载文件", R.drawable.ic_download),
+                                Triple(ClientDestination.CACHE_SETTINGS, "缓存设置", R.drawable.ic_settings)).forEach { (target, label, icon) ->
+                                FilewayTextButton({
+                                    if (target.isSettingsEntry) openSettings(target) else model.tab(target.route)
+                                }, Modifier.weight(1f).heightIn(min = 48.dp)) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        FilewayIcon(icon, null, Modifier.size(22.dp))
+                                        Text(label, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
                             }
                         }
                     }
