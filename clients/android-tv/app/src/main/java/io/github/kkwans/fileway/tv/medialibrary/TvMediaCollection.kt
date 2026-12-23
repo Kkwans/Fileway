@@ -71,8 +71,6 @@ internal fun TvMediaCollectionShelf(collections: List<TvMediaCollectionResult>, 
 internal fun TvMediaCollectionWorksHeader(name: String, onBack: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(start = MediaLayout.pageInset, end = MediaLayout.pageInset, top = LocalTvLayout.current.vertical),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-        MediaIconAction("返回合集", onBack, Art.drawable.fileway_ic_arrow_back,
-            modifier = Modifier.tvMediaReturnFocus("collection-back", "search-collection"))
         Text(name, style = MediaType.pageTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -99,8 +97,6 @@ internal fun TvMediaCollectionDiscovery(
         Column(Modifier.fillMaxSize().padding(top = layout.vertical)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = layout.horizontal),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                MediaIconAction("返回片库", onBack, Art.drawable.fileway_ic_arrow_back,
-                    Modifier.tvMediaReturnFocus("collection-back", "search-collection"))
                 Text("合集", style = MediaType.pageTitle, color = colors.text)
                 Spacer(Modifier.weight(1f))
                 MediaAction("按名称搜索", onSearch, Modifier.tvMediaReturnFocus("collection-query", "search-collection"),

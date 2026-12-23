@@ -163,7 +163,7 @@ internal fun TvRibbonAction(
     ) {
         val buttonShape = if (iconLabel != null) CircleShape else RoundedCornerShape(10.dp)
         val geometry = if (iconLabel != null) Modifier.wrapContentSize().size(41.5.dp) else
-            Modifier.wrapContentHeight().padding(horizontal = if (primary) 3.dp else 0.dp).heightIn(min = 41.5.dp)
+            Modifier.wrapContentHeight().heightIn(min = 41.5.dp)
         Row(Modifier.align(Alignment.Center).then(geometry)
             .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
             .drawBehind {

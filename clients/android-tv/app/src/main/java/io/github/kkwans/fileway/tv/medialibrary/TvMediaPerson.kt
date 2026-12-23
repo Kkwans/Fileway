@@ -75,11 +75,9 @@ internal fun TvMediaPersonWorksHeader(
     localCredit: Boolean,
 ) {
     val colors = LocalMediaColors.current
-    Row(Modifier.fillMaxWidth().padding(start = MediaLayout.pageInset - 4.dp, end = MediaLayout.pageInset,
+    Row(Modifier.fillMaxWidth().padding(start = MediaLayout.pageInset, end = MediaLayout.pageInset,
         top = LocalTvLayout.current.vertical, bottom = 16.dp).heightIn(min = 72.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        MediaIconAction("返回上一页", onBack, Art.drawable.fileway_ic_arrow_back,
-            modifier = Modifier.tvMediaReturnFocus("person-back", "search-person"))
         if (profile != null && portrait != null) {
             MediaArtwork(portrait, imageLoader, Modifier.size(72.dp).clip(CircleShape), Art.drawable.fileway_ic_person)
         }

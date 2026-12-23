@@ -88,12 +88,6 @@ internal fun TvMediaDownloadsScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            MediaIconAction(
-                if (openedEntries != null) "返回下载列表" else "返回片库",
-                { if (openedEntries != null) selectedWorkKey = null else onBack() },
-                Art.drawable.fileway_ic_arrow_back,
-                modifier = Modifier.focusRequester(backFocus),
-            )
             Column(Modifier.weight(1f)) {
                 Text(
                     openedEntries?.firstOrNull()?.mediaWorkTitle?.ifBlank { "影视下载" } ?: "影视下载",
@@ -106,7 +100,8 @@ internal fun TvMediaDownloadsScreen(
                 )
             }
             if (openedEntries == null) {
-                CinemaChip("已下载 (${scoped.count { it.complete }})", { showCompleted = true }, selected = showCompleted)
+                CinemaChip("已下载 (${scoped.count { it.complete }})", { showCompleted = true },
+                    Modifier.focusRequester(backFocus), selected = showCompleted)
                 CinemaChip("下载中 (${scoped.count { !it.complete }})", { showCompleted = false }, selected = !showCompleted)
                 CinemaChip("全部任务", onAllDownloads)
             }

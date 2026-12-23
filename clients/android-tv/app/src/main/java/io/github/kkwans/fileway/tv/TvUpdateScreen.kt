@@ -201,9 +201,24 @@ internal fun TvUpdatePane(
                         }
                     }
                     if (manifest.notes.isNotBlank()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("更新日志", style = MaterialTheme.typography.titleSmall)
-                            TvUpdateNotesInline(manifest.notes)
+                        Box(Modifier.fillMaxWidth().height(.75.dp).background(LocalTvSurfaces.current.outline.copy(alpha = .35f)))
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                "更新日志",
+                                style = tvTextStyle(12.5f, 17f, FontWeight.Medium),
+                                color = LocalTvSurfaces.current.secondaryText,
+                            )
+                            val notesShape = RoundedCornerShape(10.dp)
+                            val notesBg = if (LocalTvRibbonDark.current) Color(0x450A1316) else LocalTvSurfaces.current.raised.copy(alpha = .5f)
+                            Box(
+                                Modifier.fillMaxWidth()
+                                    .clip(notesShape)
+                                    .background(notesBg)
+                                    .border(.75.dp, LocalTvSurfaces.current.outline.copy(alpha = .4f), notesShape)
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                            ) {
+                                TvUpdateNotesInline(manifest.notes)
+                            }
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -349,8 +364,8 @@ private fun TvUpdateNotesInline(notes: String) {
                     if (index > 0) Spacer(Modifier.height(if (block.level <= 2) 6.dp else 2.dp))
                     Text(
                         tvMarkdownInline(block.text, codeBg, accent),
-                        style = if (block.level <= 2) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
-                        fontWeight = if (block.level <= 2) FontWeight.SemiBold else FontWeight.Medium,
+                        style = if (block.level <= 2) tvTextStyle(15.5f, 22f, FontWeight.SemiBold)
+                        else tvTextStyle(14.5f, 20f, FontWeight.Medium),
                         color = if (block.level <= 2) primary else accent,
                     )
                 }

@@ -192,9 +192,8 @@ internal fun CinemaSummary(
     val rating = card.primaryRating ?: card.ratings.firstOrNull()
     @Composable fun Metadata() {
         Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (library && rating != null) {
-                Icon(painterResource(Art.drawable.fileway_ic_star), null, Modifier.size(16.dp), tint = Color(0xFFFFDA94))
-                Text("${rating.source.label} ${rating.valueLabel}", style = MediaType.itemTitle, color = Color(0xFFFFDA94))
+            if (rating != null) {
+                TvMediaRatingTag(rating, compact = true)
             }
             Text(line, style = tvTextStyle(14, 21, FontWeight.Medium), color = Color(0xFFE2E9EA),
                 maxLines = 1, overflow = TextOverflow.Ellipsis)

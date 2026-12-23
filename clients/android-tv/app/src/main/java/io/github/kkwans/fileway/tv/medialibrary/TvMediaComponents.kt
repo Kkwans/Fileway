@@ -57,6 +57,9 @@ import coil3.compose.AsyncImage
 import io.github.kkwans.fileway.tv.LocalTvLayout
 import io.github.kkwans.fileway.tv.LocalTvMotion
 import io.github.kkwans.fileway.tv.TvLoadingLabel
+import androidx.compose.foundation.border
+import androidx.compose.ui.text.font.FontWeight
+import io.github.kkwans.fileway.tv.tvTextStyle
 import io.github.kkwans.fileway.tv.TvRibbonAction
 import io.github.kkwans.fileway.tv.TvRibbonColors
 import io.github.kkwans.fileway.tv.TvRibbonEasing
@@ -106,6 +109,57 @@ fun TvMediaTheme(dark: Boolean = true, content: @Composable () -> Unit) {
     TvTheme(dark) {
         CompositionLocalProvider(LocalMediaColors provides if (dark) TvRibbonColors.dark else TvRibbonColors.light,
             content = content)
+    }
+}
+
+private data class RatingTagStyle(
+    val brand: String,
+    val chipBg: Color,
+    val chipText: Color,
+    val scoreColor: Color,
+    val pillBg: Color,
+    val pillBorder: Color,
+)
+
+@Composable
+internal fun TvMediaRatingTag(rating: TvMediaRating, compact: Boolean = false) {
+    val style = when (rating.source) {
+        TvMediaRatingSource.DOUBAN -> RatingTagStyle("豆瓣", Color(0xFF1E9B47), Color.White, Color(0xFF8EF5AE), Color(0x2E1FD158), Color(0x6B2EE56B))
+        TvMediaRatingSource.IMDB -> RatingTagStyle("IMDb", Color(0xFFF5C518), Color(0xFF121212), Color(0xFFFFE175), Color(0x29F5C518), Color(0x66F5C518))
+        TvMediaRatingSource.ROTTEN_TOMATOES_CRITICS -> RatingTagStyle("烂番茄", Color(0xFFE53935), Color.White, Color(0xFFFF9E94), Color(0x29FA320A), Color(0x66FF5252))
+        TvMediaRatingSource.ROTTEN_TOMATOES_AUDIENCE -> RatingTagStyle("爆米花", Color(0xFFF59E0B), Color(0xFF121212), Color(0xFFFFD180), Color(0x29F59E0B), Color(0x66FFB74D))
+        TvMediaRatingSource.TMDB -> RatingTagStyle("TMDB", Color(0xFF01B4E4), Color(0xFF04141A), Color(0xFF7CE8FF), Color(0x2901B4E4), Color(0x6601B4E4))
+    }
+    val outerShape = RoundedCornerShape(6.dp)
+    val innerShape = RoundedCornerShape(4.dp)
+    Row(
+        Modifier.clip(outerShape)
+            .background(style.pillBg)
+            .border(.75.dp, style.pillBorder, outerShape)
+            .padding(start = 3.dp, end = 7.dp, top = 3.dp, bottom = 3.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.clip(innerShape)
+                .background(style.chipBg)
+                .padding(horizontal = 5.dp, vertical = 1.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                style.brand,
+                style = tvTextStyle(if (compact) 10.5f else 11f, if (compact) 14f else 15f, FontWeight.SemiBold),
+                color = style.chipText,
+                maxLines = 1,
+            )
+        }
+        Text(
+            rating.valueLabel,
+            style = tvTextStyle(if (compact) 12.5f else 13f, if (compact) 16f else 17f, FontWeight.SemiBold)
+                .copy(fontFeatureSettings = "tnum"),
+            color = style.scoreColor,
+            maxLines = 1,
+        )
     }
 }
 

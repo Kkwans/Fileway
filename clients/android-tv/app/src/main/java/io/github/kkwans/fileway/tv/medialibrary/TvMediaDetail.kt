@@ -193,7 +193,6 @@ fun TvMediaDetail(
     Box(modifier.fillMaxSize().background(TvRibbonColors.background)) {
         if (cold) {
             TvLoadingSkeleton(TvSkeleton.DETAIL, Modifier.fillMaxSize())
-            DetailBackButton("返回", onBack, backInset.tvMediaReturnFocus(item.id, "detail-back"))
             return@Box
         }
         if (scrollState.firstVisibleItemIndex == 0) {
@@ -203,22 +202,19 @@ fun TvMediaDetail(
             contentPadding = PaddingValues(bottom = safe.vertical + MediaLayout.focusGutter)) {
             item(key = "hero:${item.id}", contentType = "hero") {
                 Column(Modifier.fillMaxWidth().onFocusChanged { heroFocused = it.hasFocus }.focusGroup()) {
-                    Row(backInset.fillMaxWidth().padding(end = safe.horizontal), verticalAlignment = Alignment.CenterVertically) {
-                        DetailBackButton("返回", onBack,
-                            Modifier.then(if (!playable && !selectEpisodes && onSources == null) Modifier.focusRequester(hero) else Modifier)
-                                .tvMediaReturnFocus(item.id, "detail-back"))
-                        Spacer(Modifier.weight(1f))
+                    // No wasted top back row on TV (remote Back handles return). Reclaim height for cast & copy.
+                    val actionTop = if (hasEpisodes) 226.dp else 232.dp
+                    val copyHeight = (actionTop - safe.vertical).coerceAtLeast(140.dp)
+                    Box(Modifier.fillMaxWidth()) {
                         if (delayedBusy(state.userStateBusy || (state.loading && !episodeSkeleton))) {
-                            TvLoadingLabel(if (state.userStateBusy) "正在更新观看状态" else "正在更新影视资料")
+                            Box(Modifier.align(Alignment.TopEnd).padding(top = safe.vertical, end = safe.horizontal)) {
+                                TvLoadingLabel(if (state.userStateBusy) "正在更新观看状态" else "正在更新影视资料")
+                            }
                         }
-                    }
-                    // Reserve space for the copy only. The back control stays on the safe edge
-                    // even when metadata arrives late, and long titles grow down into the list.
-                    val actionTop = if (hasEpisodes) 254.dp else 258.dp
-                    val copyHeight = actionTop - minOf(safe.vertical, 36.dp) - 44.dp
-                    Column(Modifier.padding(horizontal = safe.horizontal).widthIn(max = minOf(520.dp, safe.width * .56f)).fillMaxWidth()
-                        .heightIn(min = copyHeight).padding(top = 6.dp, bottom = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Bottom)) {
+                        Column(Modifier.padding(start = safe.horizontal, end = safe.horizontal, top = safe.vertical, bottom = 10.dp)
+                            .widthIn(max = minOf(520.dp, safe.width * .56f)).fillMaxWidth()
+                            .heightIn(min = copyHeight),
+                            verticalArrangement = Arrangement.spacedBy(7.dp, Alignment.Bottom)) {
                         var overflow by remember(item.title) { mutableStateOf(false) }
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             CinemaTitleArtwork(state.titleArtwork, item.title, imageLoader,
@@ -238,7 +234,8 @@ fun TvMediaDetail(
                         if (metadata.isNotBlank()) Text(metadata, style = tvTextStyle(15, 22), color = colors.text,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (ratings.isNotEmpty() || badges.isNotEmpty() || lines.isNotEmpty() || state.offlineReady) FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically) {
                             if (state.offlineReady) Box(Modifier.clip(RoundedCornerShape(6.dp))
                                 .background(colors.accent.copy(alpha = .18f))
                                 .border(.75.dp, colors.accent.copy(alpha = .55f), RoundedCornerShape(6.dp))
@@ -256,6 +253,7 @@ fun TvMediaDetail(
                             .joinToString(" · ")
                         if (sourceInfo.isNotEmpty()) Text(sourceInfo, style = MediaType.secondary, color = colors.secondary,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                     }
                     FlowRow(Modifier.fillMaxWidth().focusGroup()
                         .padding(horizontal = safe.horizontal, vertical = 2.dp),
@@ -502,8 +500,7 @@ fun TvMediaCredits(
         Row(Modifier.fillMaxWidth().padding(start = MediaLayout.pageInset, end = MediaLayout.pageInset,
             top = LocalTvLayout.current.vertical, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            MediaIconAction("返回", onBack, Art.drawable.fileway_ic_arrow_back, Modifier.focusRequester(closeFocus))
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.focusRequester(closeFocus), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("演职人员", style = MediaType.pageTitle, color = colors.text)
                 Text(title, style = MediaType.secondary, color = colors.secondary, maxLines = 1,
                     overflow = TextOverflow.Ellipsis)
@@ -575,24 +572,18 @@ internal fun DetailBackdrop(item: TvMediaCard, imageLoader: ImageLoader, modifie
 
 @Composable
 private fun DetailRatings(ratings: List<TvMediaRating>, onClick: () -> Unit) {
-    val label = remember(ratings) {
-        buildAnnotatedString {
-            ratings.take(3).forEachIndexed { index, score ->
-                if (index > 0) append("  ·  ")
-                append(score.source.label)
-                append(" ")
-                withStyle(SpanStyle(color = TvRibbonColors.dark.score, fontWeight = FontWeight.Medium)) {
-                    append(score.valueLabel)
-                }
-            }
-        }
+    val summary = remember(ratings) {
+        ratings.take(3).joinToString(" · ") { "${it.source.label} ${it.valueLabel}" }
     }
-    MediaSurface(onClick, Modifier.semantics { contentDescription = "全部评分，${label.text}" },
-        container = Color(0xA60A1417)) {
-        Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(label, Modifier.weight(1f, fill = false), color = TvRibbonColors.text, style = MediaType.badge)
-            Icon(painterResource(Art.drawable.fileway_ic_arrow_forward), null, Modifier.size(16.dp), tint = TvRibbonColors.secondary)
+    MediaSurface(onClick, Modifier.semantics { contentDescription = "全部评分，$summary" },
+        container = Color.Transparent) {
+        Row(
+            Modifier.padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            ratings.take(3).forEach { rating -> TvMediaRatingTag(rating) }
+            Icon(painterResource(Art.drawable.fileway_ic_arrow_forward), null, Modifier.size(14.dp), tint = TvRibbonColors.secondary)
         }
     }
 }
@@ -601,7 +592,7 @@ private fun DetailRatings(ratings: List<TvMediaRating>, onClick: () -> Unit) {
 private fun DetailInfo(label: String, action: String, modifier: Modifier, overview: Boolean = false, onClick: () -> Unit) {
     MediaSurface(onClick, modifier.semantics { contentDescription = "$action，$label" },
         container = if (overview) Color.Transparent else Color(0xA60A1417)) {
-        Row(Modifier.padding(horizontal = if (overview) 2.dp else 8.dp, vertical = 4.dp),
+        Row(Modifier.padding(horizontal = if (overview) 0.dp else 8.dp, vertical = if (overview) 2.dp else 4.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Text(label, Modifier.weight(1f, fill = false), style = if (overview) tvTextStyle(16, 25) else MediaType.badge,
                 maxLines = if (overview) 3 else 1, color = TvRibbonColors.text, overflow = TextOverflow.Ellipsis)

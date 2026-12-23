@@ -364,7 +364,7 @@ private fun <T : Enum<T>> PreferenceChoices(
     val enabled = LocalTvInteractive.current
     val trackShape = RoundedCornerShape(10.dp)
     val thumbShape = RoundedCornerShape(7.dp)
-    val labelWidth = 108.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val labelWidth = 128.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp)
             .then(if (divider) Modifier.preferenceRule() else Modifier)
@@ -531,8 +531,9 @@ private fun PreferenceSlider(
         }.focusable(enabled)
         .background(if (focused || hovered) colors.selected else Color.Transparent, TvShape)
         .border(2.dp, if (focused) colors.focus else Color.Transparent, TvShape)
-        .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.fillMaxWidth(.32f), style = tvTextStyle(16, 24))
+        .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(label, Modifier.width(128.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)), style = tvTextStyle(16, 24), maxLines = 1)
         Spacer(Modifier.weight(1f).height(48.dp).pointerInput(enabled, range) {
             if (enabled) awaitEachGesture {
                 val down = awaitFirstDown()
