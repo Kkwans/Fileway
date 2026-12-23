@@ -206,7 +206,7 @@ internal fun CinemaSummary(
         ?: if (library) null else listOfNotNull(card.countryLabel, card.extentLabel,
             rating?.let { it.source.label + " " + it.valueLabel }).joinToString(" · ").ifBlank { null }
     Column(Modifier.fillMaxWidth(if (library) .71f else .62f)) {
-        if (!library && showMetadata) Box(Modifier.height(21.dp * LocalDensity.current.fontScale),
+        if (!library && showMetadata) Box(Modifier.height(26.dp * LocalDensity.current.fontScale),
             contentAlignment = Alignment.CenterStart) { Metadata() }
         val titleStyle = when {
             library && (compact || enlarged) -> tvTextStyle(30, 39, FontWeight.Medium)
