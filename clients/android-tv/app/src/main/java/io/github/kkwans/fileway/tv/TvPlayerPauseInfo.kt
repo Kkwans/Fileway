@@ -279,21 +279,25 @@ internal fun TvPlayerPauseOverlay(
     if (mode == TvPauseInfoMode.COMPACT) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val largeScreen = maxWidth >= 1100.dp && maxHeight >= 620.dp
-            val maxBlockWidth = ((maxWidth - layout.playerHorizontal * 2) * if (largeScreen) .68f else .74f).coerceAtLeast(320.dp)
-            val posterW = if (largeScreen) 66.dp else 54.dp
-            val posterH = if (largeScreen) 99.dp else 81.dp
+            val maxBlockWidth = ((maxWidth - layout.playerHorizontal * 2) * if (largeScreen) .70f else .76f).coerceAtLeast(320.dp)
             val overviewLines = if (maxHeight >= 660.dp) 3 else 2
+            val minPosterH = if (largeScreen) 104.dp else 88.dp
+            val maxPosterH = if (largeScreen) 156.dp else 132.dp
             Row(
                 Modifier.align(Alignment.BottomStart)
                     .padding(start = layout.playerHorizontal, bottom = bottomReserve + if (largeScreen) 18.dp else 14.dp)
-                    .widthIn(max = maxBlockWidth),
+                    .widthIn(max = maxBlockWidth)
+                    .height(IntrinsicSize.Min),
                 horizontalArrangement = Arrangement.spacedBy(if (largeScreen) 16.dp else 14.dp),
-                verticalAlignment = Alignment.Bottom,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (data.poster != null) {
                     val posterShape = RoundedCornerShape(if (largeScreen) 9.dp else 8.dp)
                     Box(
-                        Modifier.size(posterW, posterH).clip(posterShape)
+                        Modifier.fillMaxHeight()
+                            .heightIn(min = minPosterH, max = maxPosterH)
+                            .aspectRatio(2f / 3f, matchHeightConstraintsFirst = true)
+                            .clip(posterShape)
                             .border(.75.dp, Color.White.copy(alpha = .20f), posterShape),
                     ) {
                         MediaArtwork(data.poster, imageLoader, Modifier.fillMaxSize(), decorative = true)

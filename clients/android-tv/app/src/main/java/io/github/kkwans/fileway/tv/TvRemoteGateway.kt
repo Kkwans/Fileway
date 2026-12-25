@@ -194,6 +194,8 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
                 .put("transparency", ui.display.transparency)
                 .put("clockAlways", ui.clockAlways).put("speedAlways", ui.speedAlways)
                 .put("clockDisplay", ui.clockDisplay.name).put("speedDisplay", ui.speedDisplay.name)
+                .put("timeReadoutKind", ui.timeReadoutKind.name)
+                .put("bottomProgressBar", ui.bottomProgressBar)
                 .put("hudTextSize", ui.hudTextSize)
                 .put("readoutCorners", ui.readoutCorners.json())
                 .put("pauseInfoMode", ui.pauseInfoMode.name)
@@ -311,6 +313,8 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
                 "clockAlways"->model.setClockAlways(p.getBoolean("value"));"speedAlways"->model.setSpeedAlways(p.getBoolean("value"))
                 "clockDisplay" -> model.setClockDisplay(TvReadoutMode.valueOf(p.getString("value")))
                 "speedDisplay" -> model.setSpeedDisplay(TvReadoutMode.valueOf(p.getString("value")))
+                "timeReadoutKind" -> model.setTimeReadoutKind(TvTimeReadoutKind.valueOf(p.getString("value")))
+                "bottomProgressBar" -> model.setBottomProgressBar(p.get("value") as? Boolean ?: error("底部进度条设置无效"))
                 "hudTextSize" -> {
                     val size = p.getDouble("value")
                     require(size == size.toInt().toDouble() && size.toInt() in tvHudSizes) { "读数字号超出范围" }
@@ -386,6 +390,8 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
                         model.setDetailsHold(defaults.detailsHoldMillis)
                         model.setClockDisplay(defaults.clockDisplay)
                         model.setSpeedDisplay(defaults.speedDisplay)
+                        model.setTimeReadoutKind(defaults.timeReadoutKind)
+                        model.setBottomProgressBar(defaults.bottomProgressBar)
                         model.setHudTextSize(defaults.hudTextSize)
                         model.setReadoutCorners(defaults.readoutCorners)
                         if (model.media.playbackPreferences.videoDecodePolicy.value != io.github.kkwans.nasfilebrowser.data.VideoDecodePolicy.AUTO) {

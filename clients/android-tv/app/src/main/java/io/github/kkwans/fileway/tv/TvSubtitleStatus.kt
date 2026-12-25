@@ -30,8 +30,9 @@ internal fun SubtitleReadProgress.readPercent(): Int? {
     detail: String?, source: StateFlow<SubtitleReadProgress>?, modifier: Modifier = Modifier, compact: Boolean = false,
 ) {
     // Observe only the small feedback surface, sampling large files at most six times per second.
-    val progress = if (source != null) remember(source) { source.sample(180L) }
-        .collectAsStateWithLifecycle(initialValue = source.value).value else null
+    val initialProgress = remember(source) { source?.value }
+    val progress = if (source != null && initialProgress != null) remember(source) { source.sample(180L) }
+        .collectAsStateWithLifecycle(initialValue = initialProgress).value else null
     val percent = progress?.readPercent()
     val stage = when {
         progress == null || (progress.total == null && progress.bytes == 0L) -> "正在加载字幕"
