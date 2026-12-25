@@ -33,4 +33,24 @@ class ActiveConnectionsTest {
         assertNull(counts?.modeForHost("100.64.0.99"))
         assertNull(counts?.modeForHost(null))
     }
+
+    @Test fun parsesCustomAndOfficialRelayMetadataOnPeers() {
+        val status = JSONObject(
+            """{"connections":[
+                {"ip":"100.64.0.10","mode":"derp","relayCode":"myderp","relayName":"北京自建","relayRegionId":901,"relayCustom":true,"rxBytes":512,"txBytes":128},
+                {"ip":"100.64.0.20","mode":"derp","relayCode":"hkg","relayName":"Hong Kong","relayRegionId":20,"relayCustom":false}
+            ]}"""
+        )
+        val counts = parseActiveConnections(status)
+        val custom = counts?.peers?.firstOrNull { it.ip == "100.64.0.10" }
+        assertEquals("myderp", custom?.relayCode)
+        assertEquals("北京自建", custom?.relayName)
+        assertEquals(901, custom?.relayRegionId)
+        assertEquals(true, custom?.relayCustom)
+        val official = counts?.peers?.firstOrNull { it.ip == "100.64.0.20" }
+        assertEquals("hkg", official?.relayCode)
+        assertEquals("Hong Kong", official?.relayName)
+        assertEquals(20, official?.relayRegionId)
+        assertEquals(false, official?.relayCustom)
+    }
 }

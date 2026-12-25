@@ -195,6 +195,9 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     private var networkJob: Job? = null
     private var networkPollJob: Job? = null
     private var networkActivated = false
+    private var activeTransportNetwork: ConnectionMode? = null
+    private var smartRouteCheckJob: Job? = null
+    private var registeredNetworkCallback: android.net.ConnectivityManager.NetworkCallback? = null
     private var transferRefresh: Job? = null
     private var transferRefreshPending = false
     private var foreground = false
@@ -526,6 +529,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         }
         player.checkpoint = { saveProgress() }
         observeServerSubtitleChoice()
+        registerSmartNetworkObserver()
         val expected = generation
         startupJob = viewModelScope.launch {
             try {
@@ -542,8 +546,8 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                     catch (_: Exception) { null }
                 if (generation != expected) return@launch
                 if (resolved == null) connectTo(profile, account.username, "", account, automatic = true)
-                else connectTo(resolved.first, resolved.second.username, "", resolved.second, automatic = true,
-                    initialNotice = resolved.third, original = active)
+                else connectTo(resolved.profile, resolved.account.username, "", resolved.account, automatic = true,
+                    initialNotice = resolved.notice, original = resolved.original, transportOverride = resolved.transport)
             } catch (error: Exception) {
                 if (error !is CancellationException && generation == expected) {
                     val feedback = loginFailureFeedback(error, LoginPhase.LOCAL_RECORDS, restoring = true)
@@ -612,25 +616,69 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)
     }
 
+    private data class SmartRouteResolution(
+        val profile: ServerProfile,
+        val account: AccountRecord,
+        val notice: String,
+        val transport: ConnectionMode,
+        val original: Pair<ServerProfile, AccountRecord>?,
+    )
+
     private suspend fun resolveSmartNetworkProfile(
         profile: ServerProfile,
         account: AccountRecord,
-    ): Triple<ServerProfile, AccountRecord, String>? {
+    ): SmartRouteResolution? {
         val onWifi = isOnWifiNetwork()
         return when (profile.network) {
             ConnectionMode.DIRECT -> {
                 if (!isPrivateLanAddress(profile.address)) return null
                 // On cellular (not Wi-Fi), private LAN is immediately unreachable — switch to Tailscale with zero wait.
-                if (onWifi && isTcpReachable(profile.address, timeoutMs = 450)) return null
-                val tailnet = findAlternateProfile(profile, ConnectionMode.TAILNET, account) ?: return null
-                Triple(tailnet.first, tailnet.second, "当前不在局域网，已自动切换至 Tailscale 连接")
+                if (onWifi && isTcpReachable(profile.address, timeoutMs = 280)) return null
+                val tailnet = findAlternateProfile(profile, ConnectionMode.TAILNET, account)
+                if (tailnet != null) {
+                    return SmartRouteResolution(
+                        profile = tailnet.first,
+                        account = tailnet.second,
+                        notice = "当前不在局域网，已自动切换至 Tailscale 连接",
+                        transport = ConnectionMode.TAILNET,
+                        original = profile to account,
+                    )
+                }
+                // Same-address LAN ↔ Tailscale fallback when user has only one saved LAN profile.
+                val nodeStatus = runCatching { embeddedNetwork.status() }.getOrNull()
+                if (nodeStatus != null && (nodeStatus.authenticated || nodeStatus.connected)) {
+                    SmartRouteResolution(
+                        profile = profile,
+                        account = account,
+                        notice = "当前不在局域网，已自动切换至 Tailscale 通道",
+                        transport = ConnectionMode.TAILNET,
+                        original = null,
+                    )
+                } else null
             }
             ConnectionMode.TAILNET -> {
                 if (!onWifi) return null
                 val lan = findAlternateProfile(profile, ConnectionMode.DIRECT, account)
-                    ?.takeIf { isPrivateLanAddress(it.first.address) } ?: return null
-                if (!isTcpReachable(lan.first.address, timeoutMs = 350)) return null
-                Triple(lan.first, lan.second, "检测到局域网服务可达，已自动切换至内网直连")
+                    ?.takeIf { isPrivateLanAddress(it.first.address) }
+                if (lan != null && isTcpReachable(lan.first.address, timeoutMs = 280)) {
+                    return SmartRouteResolution(
+                        profile = lan.first,
+                        account = lan.second,
+                        notice = "检测到局域网服务可达，已自动切换至内网直连",
+                        transport = ConnectionMode.DIRECT,
+                        original = profile to account,
+                    )
+                }
+                // Same-address Tailscale → LAN直连 shortcut when the profile itself uses a LAN IP.
+                if (isPrivateLanAddress(profile.address) && isTcpReachable(profile.address, timeoutMs = 280)) {
+                    SmartRouteResolution(
+                        profile = profile,
+                        account = account,
+                        notice = "检测到局域网可达，已自动切换至内网直连",
+                        transport = ConnectionMode.DIRECT,
+                        original = null,
+                    )
+                } else null
             }
         }
     }
@@ -646,7 +694,8 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     }
     fun restore(account: AccountRecord) { mutable.value.profile?.let { connectTo(it, account.username, "", account) } }
     private fun connectTo(draft: ServerProfile, username: String, password: String, restored: AccountRecord?, automatic: Boolean = false, rememberPassword: Boolean = false, initialNotice: String? = null,
-                          original: Pair<ServerProfile, AccountRecord>? = null) {
+                          original: Pair<ServerProfile, AccountRecord>? = null,
+                          transportOverride: ConnectionMode? = null) {
         if (!automatic) startupJob?.cancel()
         operation?.cancel(); generation++
         closeSession(); navigation.clear()
@@ -669,8 +718,9 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                     }
                     current
                 }
+                val effectiveNetwork = transportOverride ?: profile.network
                 currentCoroutineContext().ensureActive()
-                if (profile.network == ConnectionMode.TAILNET) {
+                if (effectiveNetwork == ConnectionMode.TAILNET) {
                     phase = LoginPhase.EMBEDDED_NETWORK
                     mutable.value = mutable.value.copy(stage = "正在连接 Tailscale 节点")
                     var status = if (restored == null) embeddedNetwork.status() else embeddedNetwork.start()
@@ -680,9 +730,9 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                         try {
                             kotlinx.coroutines.withTimeout(20_000) {
                                 while (!status.connected && status.state !in setOf("NeedsLogin", "NeedsMachineAuth", "Error")) {
-                                    delay(150); polls++
+                                    delay(80); polls++
                                     status = embeddedNetwork.status()
-                                    if (polls == 20) mutable.value = mutable.value.copy(stage = "正在等待 Tailscale 网络就绪")
+                                    if (polls == 25) mutable.value = mutable.value.copy(stage = "正在等待 Tailscale 网络就绪")
                                 }
                             }
                         } catch (_: kotlinx.coroutines.TimeoutCancellationException) { throw IllegalStateException("内嵌节点尚未连接，请检查网络并重试。") }
@@ -701,7 +751,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                     // Verify with this endpoint's own saved token before reading any files.
                     val expectedInstance = verifiedInstances.getString(original.second.key, null)
                     val token = store.token(profile, restored) ?: error("保存的登录已失效，请重新输入密码")
-                    val candidate = NasSession.restore(profile, token, restored.userId)
+                    val candidate = NasSession.restore(profile, token, restored.userId, transportNetwork = effectiveNetwork)
                     opened = candidate
                     val instance = withTimeoutOrNull(5000) {
                         verifiedInstanceId(candidate.request("GET", "/api/instance").opt("id"))
@@ -719,17 +769,17 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                 var verifiedDirDirectly = prefetchedDir != null && prefetchedDir.path != "/"
                 val saved = restored?.let { target ->
                     suspend fun attemptRestore(endpoint: String): SavedSession {
-                        val backoffs = if (profile.network == ConnectionMode.TAILNET) {
-                            longArrayOf(400L, 700L, 1000L, 1300L, 1600L)
+                        val backoffs = if (effectiveNetwork == ConnectionMode.TAILNET) {
+                            longArrayOf(200L, 350L, 550L, 850L, 1200L)
                         } else {
-                            longArrayOf(400L)
+                            longArrayOf(250L)
                         }
                         var lastError: Exception? = null
                         for (attempt in 0..backoffs.size) {
                             try {
                                 val verified = opened
                                 return if (verified != null) SavedSession(verified, verified.request("GET", endpoint))
-                                else restoreSavedSession(store, profile, target, verificationEndpoint = endpoint)
+                                else restoreSavedSession(store, profile, target, verificationEndpoint = endpoint, transportNetwork = effectiveNetwork)
                             } catch (err: Exception) {
                                 if (err is CancellationException) throw err
                                 currentCoroutineContext().ensureActive()
@@ -737,7 +787,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                                     else loginFailureFeedback(err, LoginPhase.RESTORE, true).reason == "NETWORK"
                                 if (!retryable || attempt >= backoffs.size) throw err
                                 lastError = err
-                                val label = if (profile.network == ConnectionMode.TAILNET) {
+                                val label = if (effectiveNetwork == ConnectionMode.TAILNET) {
                                     "正在等待 Tailscale 加密隧道就绪 (${attempt + 1}/${backoffs.size})…"
                                 } else {
                                     "网络波动，正在重新连接…"
@@ -776,6 +826,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                 store.activate(profile, account, bound.owner)
                 if (generation != expected) return@launch
                 context = bound
+                activeTransportNetwork = effectiveNetwork
                 phase = LoginPhase.DIRECTORY
                 favorites.bind(bound)
                 tags.bind(bound)
@@ -3302,6 +3353,101 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+    private fun registerSmartNetworkObserver() {
+        runCatching {
+            val cm = getApplication<Application>().getSystemService(android.net.ConnectivityManager::class.java) ?: return
+            val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) { scheduleSmartRouteCheck(1200L) }
+                override fun onLost(network: android.net.Network) { scheduleSmartRouteCheck(1200L) }
+                override fun onCapabilitiesChanged(network: android.net.Network, caps: android.net.NetworkCapabilities) {
+                    scheduleSmartRouteCheck(1200L)
+                }
+            }
+            cm.registerDefaultNetworkCallback(callback)
+            registeredNetworkCallback = callback
+        }
+    }
+
+    private fun scheduleSmartRouteCheck(delayMs: Long) {
+        smartRouteCheckJob?.cancel()
+        smartRouteCheckJob = viewModelScope.launch {
+            delay(delayMs)
+            if (!foreground) return@launch
+            val bound = context ?: return@launch
+            if (operation?.isActive == true || startupJob?.isActive == true) return@launch
+            val currentTransport = activeTransportNetwork ?: bound.profile.network
+            val switch = try { resolveSmartRouteForActiveSession(bound, currentTransport) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { null } ?: return@launch
+            if (!foreground || context !== bound || operation?.isActive == true || startupJob?.isActive == true) return@launch
+            connectTo(
+                draft = switch.profile,
+                username = switch.account.username,
+                password = "",
+                restored = switch.account,
+                automatic = true,
+                initialNotice = switch.notice,
+                original = switch.original,
+                transportOverride = switch.transport,
+            )
+        }
+    }
+
+    private suspend fun resolveSmartRouteForActiveSession(
+        bound: SessionContext,
+        currentTransport: ConnectionMode,
+    ): SmartRouteResolution? {
+        val onWifi = isOnWifiNetwork()
+        return when (currentTransport) {
+            ConnectionMode.DIRECT -> {
+                if (onWifi || !isPrivateLanAddress(bound.profile.address)) return null
+                val tailnet = findAlternateProfile(bound.profile, ConnectionMode.TAILNET, bound.account)
+                if (tailnet != null) {
+                    return SmartRouteResolution(
+                        profile = tailnet.first,
+                        account = tailnet.second,
+                        notice = "已离开局域网，自动切换至 Tailscale 通道",
+                        transport = ConnectionMode.TAILNET,
+                        original = bound.profile to bound.account,
+                    )
+                }
+                val nodeStatus = runCatching { embeddedNetwork.status() }.getOrNull()
+                if (nodeStatus != null && (nodeStatus.authenticated || nodeStatus.connected)) {
+                    SmartRouteResolution(
+                        profile = bound.profile,
+                        account = bound.account,
+                        notice = "已离开局域网，自动切换至 Tailscale 通道",
+                        transport = ConnectionMode.TAILNET,
+                        original = null,
+                    )
+                } else null
+            }
+            ConnectionMode.TAILNET -> {
+                if (!onWifi || player.state.value.playing) return null
+                val lan = findAlternateProfile(bound.profile, ConnectionMode.DIRECT, bound.account)
+                    ?.takeIf { isPrivateLanAddress(it.first.address) }
+                if (lan != null && isTcpReachable(lan.first.address, timeoutMs = 280)) {
+                    return SmartRouteResolution(
+                        profile = lan.first,
+                        account = lan.second,
+                        notice = "检测到局域网可达，已自动切换至内网直连",
+                        transport = ConnectionMode.DIRECT,
+                        original = bound.profile to bound.account,
+                    )
+                }
+                if (isPrivateLanAddress(bound.profile.address) && isTcpReachable(bound.profile.address, timeoutMs = 280)) {
+                    SmartRouteResolution(
+                        profile = bound.profile,
+                        account = bound.account,
+                        notice = "检测到局域网可达，已自动切换至内网直连",
+                        transport = ConnectionMode.DIRECT,
+                        original = null,
+                    )
+                } else null
+            }
+        }
+    }
+
     private fun closeSession() {
         catalogRepository = null
         sessionSyncJob?.cancel(); sessionSyncJob = null; sessionSyncBound = null
@@ -3334,7 +3480,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         downloads.cancelFolderDownloads(quiet = true)
         uploads.cancelSelection(quiet = true)
         storageTools.bind(null)
-        endPlayback(); val old = context; context = null
+        endPlayback(); val old = context; context = null; activeTransportNetwork = null
         recentJob?.cancel(); recentCloudJob?.cancel(); recentCloudOwner = ""; recentCloudUnavailable = false
         recentLocalEntries = emptyList(); recentCloudEntries = null; recentMutable.value = emptyList()
         directoryCache.evictAll()
@@ -3355,6 +3501,18 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 if (context === bound) mutable.value = mutable.value.copy(busy = false, error = "退出登录未完成，请重试")
+            }
+        }
+    }
+    fun setPreferCustomDerp(prefer: Boolean) {
+        networkMutable.value = networkMutable.value.copy(preferCustomDerp = prefer)
+        viewModelScope.launch {
+            try {
+                networkMutable.value = embeddedNetwork.setPreferCustomDerp(prefer)
+            } catch (error: Exception) {
+                if (error !is CancellationException) {
+                    networkMutable.value = networkMutable.value.copy(error = networkError(error))
+                }
             }
         }
     }
@@ -3601,6 +3759,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         context?.let { bound ->
             startSessionSync(bound)
             syncPendingPlayback(bound)
+            scheduleSmartRouteCheck(600L)
         }
         if (networkActivated && networkJob?.isActive != true) observeNetwork()
     }
@@ -3612,6 +3771,14 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     }
     override fun onCleared() {
         catalogClosed = true
+        smartRouteCheckJob?.cancel()
+        registeredNetworkCallback?.let { cb ->
+            runCatching {
+                getApplication<Application>().getSystemService(android.net.ConnectivityManager::class.java)
+                    ?.unregisterNetworkCallback(cb)
+            }
+        }
+        registeredNetworkCallback = null
         cleanup.launch { catalogRepositoryLock.withLock { catalogJournal?.close(); catalogJournal = null } }
         operation?.cancel(); networkJob?.cancel(); networkPollJob?.cancel(); sessionSyncJob?.cancel(); sessionRecoveryJob?.cancel(); sessionFlushJob?.cancel(); closeSession(); cache.close(); player.checkpoint = null; player.release(); super.onCleared()
     }

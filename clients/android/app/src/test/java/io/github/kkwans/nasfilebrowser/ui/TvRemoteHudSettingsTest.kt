@@ -50,4 +50,29 @@ class TvRemoteHudSettingsTest {
         assertTrue(runCatching { edit.flush { error("rejected") } }.isFailure)
         assertEquals(22, edit.shown(22, 4))
     }
+
+    @Test fun parsesTimeReadoutKindAndBottomProgressBar() {
+        val prefs = TvRemoteHudPreferences.from(
+            JSONObject()
+                .put("timeReadoutKind", "PLAYBACK_PROGRESS")
+                .put("bottomProgressBar", true)
+        )
+        assertTrue(prefs.modern)
+        assertEquals("PLAYBACK_PROGRESS", prefs.timeKind)
+        assertEquals(true, prefs.bottomProgressBar)
+
+        val clockPrefs = TvRemoteHudPreferences.from(
+            JSONObject()
+                .put("timeReadoutKind", "CLOCK")
+                .put("bottomProgressBar", false)
+        )
+        assertEquals("CLOCK", clockPrefs.timeKind)
+        assertEquals(false, clockPrefs.bottomProgressBar)
+
+        val invalidPrefs = TvRemoteHudPreferences.from(
+            JSONObject().put("timeReadoutKind", "UNKNOWN")
+        )
+        assertNull(invalidPrefs.timeKind)
+        assertNull(invalidPrefs.bottomProgressBar)
+    }
 }

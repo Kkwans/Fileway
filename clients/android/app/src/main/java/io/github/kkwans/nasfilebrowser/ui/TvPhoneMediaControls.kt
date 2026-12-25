@@ -64,7 +64,14 @@ private enum class RemoteMediaPanel(val title:String, val subtitleSource: TvSubt
 }
 
 /** The same phone components and source-fenced actions across video, music and images. */
-@Composable internal fun TvPhoneMediaControls(phone: ClientModel, model: TvControlModel, snapshot: RemoteSnapshot, compact: Boolean = false, onBrowse: () -> Unit) {
+@Composable internal fun TvPhoneMediaControls(
+    phone: ClientModel,
+    model: TvControlModel,
+    snapshot: RemoteSnapshot,
+    compact: Boolean = false,
+    onSeekDraggingChange: (Boolean) -> Unit = {},
+    onBrowse: () -> Unit,
+) {
     val owner="${snapshot.connectionId}/${snapshot.sessionEpoch}/${snapshot.mediaEpoch}"
     var panel by remember(owner){mutableStateOf<RemoteMediaPanel?>(null)}
     val player=snapshot.content.optJSONObject("playback")?:JSONObject()
@@ -163,7 +170,7 @@ private enum class RemoteMediaPanel(val title:String, val subtitleSource: TvSubt
                 player.label("seekError"))
             val timeline: @Composable (Modifier) -> Unit = { modifier ->
                 RemoteSeekTimeline(phone, snapshot, seek, position, knownDuration, player.optBoolean("seekable"),
-                    bufferedThrough, cached, modifier, viewport) { target ->
+                    bufferedThrough, cached, modifier, viewport, onDraggingChange = onSeekDraggingChange) { target ->
                     send("playback.seekTo", JSONObject().put("positionMs", target))
                 }
             }

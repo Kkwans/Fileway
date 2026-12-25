@@ -114,6 +114,7 @@ import kotlinx.coroutines.launch
         }
     }
     var devicesOpen by remember{mutableStateOf(false)}
+    var seekDragging by remember(connection.device?.id, connection.snapshot?.mediaEpoch) { mutableStateOf(false) }
     var connectionNotice by remember{mutableStateOf<String?>(null)}
     var hadRemoteState by remember(connection.device?.id) { mutableStateOf(false) }
     val snapshot = connection.snapshot.takeIf { connection.phase == RemotePhase.CONNECTED }
@@ -164,7 +165,8 @@ import kotlinx.coroutines.launch
                     if (keepRemoteLayout || (!landscape && connection.device != null)) {
                         val pager=rememberFilewayPager(sections.indexOf(section).coerceAtLeast(0),sections.size){index->section=sections[index];selectedTab=true}
                         TvPhonePages(pager, sections, landscape, Modifier.weight(1f),
-                            connected = snapshot != null, swipeTabs = snapshot?.scene != "IMAGE" || section != "播放") { page, pageHeight ->
+                            connected = snapshot != null,
+                            swipeTabs = !seekDragging && (snapshot?.scene != "IMAGE" || section != "播放")) { page, pageHeight ->
                             val compactHeight = pageHeight < 360.dp
                             val currentSection=sections[page]
                             if (currentSection == "遥控") {
@@ -222,7 +224,11 @@ import kotlinx.coroutines.launch
                                 "播放" -> item(key = "playback", contentType = "playback") {
                                     key(snapshot.connectionId, snapshot.sessionEpoch, snapshot.mediaEpoch) {
                                         Box(Modifier.widthIn(max = TvRemoteStyle.panelWidth).fillMaxWidth()) {
-                                            TvPhoneMediaControls(phone, model, snapshot, compact = landscape && compactHeight) {
+                                            TvPhoneMediaControls(
+                                                phone, model, snapshot,
+                                                compact = landscape && compactHeight,
+                                                onSeekDraggingChange = { seekDragging = it },
+                                            ) {
                                                 section = "文件"
                                                 selectedTab = true
                                             }

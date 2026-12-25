@@ -2673,7 +2673,7 @@ private fun formatProgressAnnotated(text: String, baseColor: Color, baseSizeSp: 
                         Text("底部常驻进度条", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium), color = Color.White.copy(alpha = 0.90f))
                         Text("隐藏控件时显示细进度条", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.55f))
                     }
-                    FilewaySwitch(checked = settings.bottomProgressBar, onCheckedChange = null)
+                    Switch(checked = settings.bottomProgressBar, onCheckedChange = null)
                 }
             }
         }

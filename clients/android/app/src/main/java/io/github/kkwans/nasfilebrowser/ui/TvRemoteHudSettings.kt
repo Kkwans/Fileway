@@ -1,5 +1,6 @@
 package io.github.kkwans.nasfilebrowser.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -23,8 +24,10 @@ internal enum class TvReadoutMode(val label: String) {
 internal data class TvRemoteHudPreferences(
     val clock: TvReadoutMode?, val speed: TvReadoutMode?, val size: Int?,
     val clockAlways: Boolean?, val speedAlways: Boolean?,
+    val timeKind: String? = null,
+    val bottomProgressBar: Boolean? = null,
 ) {
-    val modern get() = clock != null || speed != null || size != null
+    val modern get() = clock != null || speed != null || size != null || timeKind != null || bottomProgressBar != null
 
     companion object {
         fun from(preferences: JSONObject): TvRemoteHudPreferences {
@@ -33,9 +36,13 @@ internal data class TvRemoteHudPreferences(
             val speed = mode("speedDisplay")
             val size = (preferences.opt("hudTextSize") as? Number)?.toDouble()
                 ?.takeIf { it in 14.0..24.0 && it % 2.0 == 0.0 }?.toInt()
+            val timeKind = preferences.optString("timeReadoutKind").takeIf { it == "CLOCK" || it == "PLAYBACK_PROGRESS" }
+            val bottomProgressBar = (preferences.opt("bottomProgressBar") as? Boolean)
             return TvRemoteHudPreferences(clock, speed, size,
                 (preferences.opt("clockAlways") as? Boolean).takeIf { clock == null },
-                (preferences.opt("speedAlways") as? Boolean).takeIf { speed == null })
+                (preferences.opt("speedAlways") as? Boolean).takeIf { speed == null },
+                timeKind = timeKind,
+                bottomProgressBar = bottomProgressBar)
         }
     }
 }
@@ -105,15 +112,26 @@ internal fun TvRemoteHudSettings(model: TvControlModel, snapshot: RemoteSnapshot
     val clock = hud.clock?.let { rememberTvSetting(model, snapshot, "clockDisplay", it.name) }
     val speed = hud.speed?.let { rememberTvSetting(model, snapshot, "speedDisplay", it.name) }
     val size = hud.size?.let { rememberTvSetting(model, snapshot, "hudTextSize", it) }
+    val timeKind = hud.timeKind?.let { rememberTvSetting(model, snapshot, "timeReadoutKind", it) }
+    val bottomBar = hud.bottomProgressBar?.let { rememberTvSetting(model, snapshot, "bottomProgressBar", it) }
     val options = remember { TvReadoutMode.entries.map { it.name to it.label } }
+    val timeKindOptions = remember { listOf("CLOCK" to "系统时间", "PLAYBACK_PROGRESS" to "播放进度") }
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     Text("播放信息", style = MaterialTheme.typography.titleSmall)
+    timeKind?.let { (value, change, error) ->
+        TvRemoteChoices("时间内容", value, timeKindOptions, busy, change = change)
+        TvSettingError(error)
+    }
     clock?.let { (value, change, error) ->
-        TvRemoteChoices("北京时间", value, options, busy, change = change)
+        TvRemoteChoices("时间显示", value, options, busy, change = change)
         TvSettingError(error)
     }
     speed?.let { (value, change, error) ->
         TvRemoteChoices("实时缓冲速度", value, options, busy, change = change)
+        TvSettingError(error)
+    }
+    bottomBar?.let { (value, change, error) ->
+        TvSettingSwitch("底部常驻进度条", value, !busy, change = change)
         TvSettingError(error)
     }
 
@@ -135,9 +153,10 @@ internal fun TvRemoteHudSettings(model: TvControlModel, snapshot: RemoteSnapshot
             lineHeight = (font + 6).sp, fontFeatureSettings = "tnum")
         Surface(shape = TvRemoteStyle.shape, color = FilewayPlayerColors.surface,
             contentColor = FilewayPlayerColors.onSurface) {
-            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                val time = "20:08"
-                val rate = "3.2 MB/s"
+            Column(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    val time = if (timeKind?.first == "PLAYBACK_PROGRESS") "1:23:45 / 2:12:20" else "20:08"
+                    val rate = "3.2 MB/s"
                 val leftText = when {
                     timeLeft && speedPosition == left -> "$time   $rate"
                     timeLeft -> time
@@ -169,6 +188,12 @@ internal fun TvRemoteHudSettings(model: TvControlModel, snapshot: RemoteSnapshot
                 }
                 Text("控件展开时的预览", style = MaterialTheme.typography.labelMedium,
                     color = FilewayPlayerColors.onSurfaceVariant, modifier = Modifier.align(Alignment.CenterHorizontally))
+                }
+                if (bottomBar?.first == true) {
+                    Box(Modifier.fillMaxWidth().height(2.dp).background(FilewayPlayerColors.onSurface.copy(alpha = 0.14f))) {
+                        Box(Modifier.fillMaxHeight().fillMaxWidth(0.63f).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)))
+                    }
+                }
             }
         }
     }

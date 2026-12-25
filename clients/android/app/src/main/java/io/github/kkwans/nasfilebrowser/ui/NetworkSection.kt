@@ -46,7 +46,7 @@ import io.github.kkwans.nasfilebrowser.core.NetworkState
             message = null
             context.showFilewayFeedback("登录链接已复制，请勿分享。")
         } catch (_: Exception) { message = "无法复制链接，请检查系统权限后重试。" }
-    }, { confirmLogout = true })
+    }, { confirmLogout = true }, onPreferCustomDerpChange = model::setPreferCustomDerp)
     if (confirmLogout) FileOperationSheet("退出 Tailscale？", { confirmLogout = false }, footer = {
         FilewayTextButton({ confirmLogout = false }) { Text("取消") }
         FilewayTextButton({ confirmLogout = false; model.stopNetwork(logout = true) }) { Text("退出账号", color = MaterialTheme.colorScheme.error) }
@@ -56,6 +56,7 @@ import io.github.kkwans.nasfilebrowser.core.NetworkState
 @Composable internal fun NetworkConnectionContent(
     network: NetworkState, message: String?, start: () -> Unit, stop: () -> Unit,
     openLogin: () -> Unit, copyLogin: () -> Unit, logout: () -> Unit,
+    onPreferCustomDerpChange: ((Boolean) -> Unit)? = null,
 ) {
     var details by remember { mutableStateOf(false) }
     val active = network.state in listOf("Starting", "NeedsLogin", "NeedsMachineAuth", "Running")
@@ -71,7 +72,11 @@ import io.github.kkwans.nasfilebrowser.core.NetworkState
                     Text("Tailscale", style = MaterialTheme.typography.bodyMedium)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (network.state == "Starting") CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                        Text(if (network.connected) "网络已连接" else network.label, style = MaterialTheme.typography.bodySmall,
+                        val statusText = when {
+                            network.connected -> network.channelSummary?.let { "已连接 · $it" } ?: "网络已连接"
+                            else -> network.label
+                        }
+                        Text(statusText, style = MaterialTheme.typography.bodySmall,
                             color = if (network.connected) colors.primary else colors.onSurfaceVariant,
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
@@ -98,8 +103,28 @@ import io.github.kkwans.nasfilebrowser.core.NetworkState
             if (network.authUrl.isNotEmpty()) FilewayOutlinedButton(copyLogin, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("复制登录链接") }
             network.error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall) }
             message?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall) }
+            if (onPreferCustomDerpChange != null) {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text("优先使用自建 DERP 中转", style = MaterialTheme.typography.bodySmall)
+                        val hint = if (network.customDerps.isNotEmpty()) {
+                            "已检测到自建节点：" + network.customDerps.joinToString("、") { it.name.ifBlank { it.code } }
+                        } else if (network.connected) {
+                            "当前网络未检测到自建 DERP 节点"
+                        } else {
+                            "连接后自动优先选择自建中转"
+                        }
+                        Text(hint, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Switch(checked = network.preferCustomDerp, onCheckedChange = onPreferCustomDerpChange)
+                }
+            }
             if (hasDetails && details) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (network.connected) ActiveConnectionSummary(network.activeConnections)
+                if (network.connected) ActiveConnectionSummary(network)
                 if (network.ips.isNotEmpty()) Text(network.ips.joinToString("\n"), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                 if (network.connected && network.acceptSubnets) Text("已启用子网路由", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                 network.health.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
@@ -108,30 +133,52 @@ import io.github.kkwans.nasfilebrowser.core.NetworkState
     }
 }
 
-@Composable private fun ActiveConnectionSummary(connections: ActiveConnections?) {
-    Text("活跃连接概览", style = MaterialTheme.typography.labelLarge)
+@Composable private fun ActiveConnectionSummary(network: NetworkState) {
+    val connections = network.activeConnections
+    Text("连接路径与中继状态", style = MaterialTheme.typography.labelLarge)
+    if (network.homeDerpCode.isNotBlank() || network.homeDerpName.isNotBlank()) {
+        val kind = if (network.homeDerpCustom) "自建 DERP" else "官方 DERP"
+        val region = network.homeDerpName.ifBlank { network.homeDerpCode }
+        Text("默认中继：$kind · $region", style = MaterialTheme.typography.bodySmall,
+            color = if (network.homeDerpCustom) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+    }
     val summary = if (connections == null) {
-        "无法确认连接模式。可能暂无活跃连接，或当前版本未提供详情。"
+        "暂无活跃对端流量，建立传输后将显示 P2P 打洞或中继路径。"
     } else {
         val counts = buildList {
-            if (connections.direct > 0) add("UDP 直连 ${connections.direct}")
-            if (connections.derp > 0) add("DERP 中继 ${connections.derp}")
-            if (connections.peerRelay > 0) add("Peer Relay 中继 ${connections.peerRelay}")
-            if (connections.unknown > 0) add("模式未知 ${connections.unknown}")
+            if (connections.direct > 0) add("P2P 打洞直连 ${connections.direct}")
+            val customDerp = connections.peers.count { it.mode == "derp" && it.relayCustom }
+            val officialDerp = connections.peers.count { it.mode == "derp" && !it.relayCustom }
+            if (customDerp > 0) add("自建 DERP 中转 $customDerp")
+            if (officialDerp > 0) add("官方 DERP 中转 $officialDerp")
+            if (connections.peerRelay > 0) add("Peer Relay 中转 ${connections.peerRelay}")
+            if (connections.unknown > 0) add("路径未知 ${connections.unknown}")
         }
         if (counts.isEmpty()) "暂无活跃连接" else {
             Text(counts.joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
-            if (connections.totalRxBytes > 0L || connections.totalTxBytes > 0L) {
+            connections.peers.forEach { peer ->
+                val modeLabel = when (peer.mode) {
+                    "direct" -> "P2P 打洞直连"
+                    "peer-relay" -> "Peer Relay 中转"
+                    "derp" -> {
+                        val region = peer.relayName.ifBlank { peer.relayCode }
+                        val tag = if (peer.relayCustom) "自建 DERP" else "官方 DERP"
+                        if (region.isNotBlank()) "$tag（$region）" else tag
+                    }
+                    else -> "路径未知"
+                }
                 Text(
-                    "累计接收 ${readableSize(connections.totalRxBytes)} · 发送 ${readableSize(connections.totalTxBytes)}",
+                    "$modeLabel · 接收 ${readableSize(peer.rxBytes)} / 发送 ${readableSize(peer.txBytes)}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (peer.mode == "direct" || peer.relayCustom) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (connections.derp > 0) {
-                "检测到 DERP 中继连接，高码率视频速率可能受中继带宽与延迟影响。"
+            if (connections.peers.any { it.mode == "derp" && !it.relayCustom }) {
+                "当前走官方 DERP 中转，可开启上方“优先使用自建 DERP 中转”提升速度。"
+            } else if (connections.peers.any { it.mode == "derp" && it.relayCustom }) {
+                "当前已优先走自建 DERP 中转。"
             } else {
-                "统计应用内所有活跃连接，当前 NAS 的路径尚未确认。"
+                "当前已通过直连传输。"
             }
         }
     }

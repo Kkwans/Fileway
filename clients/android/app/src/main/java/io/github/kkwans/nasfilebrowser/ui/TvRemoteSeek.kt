@@ -2,6 +2,9 @@ package io.github.kkwans.nasfilebrowser.ui
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -9,13 +12,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -78,23 +87,43 @@ internal class RemoteSeekViewport {
 internal fun RemoteSeekTimeline(
     phone: ClientModel, snapshot: RemoteSnapshot, seek: RemoteSeekState, position: Long, duration: Long,
     seekable: Boolean, buffered: Long?, cached: List<Pair<Float, Float>>, modifier: Modifier,
-    viewport: RemoteSeekViewport? = null, send: (Long) -> Unit,
+    viewport: RemoteSeekViewport? = null,
+    onDraggingChange: (Boolean) -> Unit = {},
+    send: (Long) -> Unit,
 ) {
     val enabled = seekable && duration > 0
     val shown = seek.shown(position)
     val maximum = duration.coerceAtLeast(1)
     val target = seek.drag
+    val latestDragCallback by rememberUpdatedState(onDraggingChange)
     val asset = if (snapshot.scene == "VIDEO" && !snapshot.content.has("catalog"))
         rememberRemoteSprite(phone, snapshot, enabled && target != null) else null
     key(seek, enabled) {
-        DisposableEffect(Unit) { onDispose { seek.cancel() } }
-        Layout(modifier = modifier.zIndex(1f), content = {
+        DisposableEffect(Unit) { onDispose { seek.cancel(); latestDragCallback(false) } }
+        Layout(
+            modifier = modifier
+                .zIndex(1f)
+                .pointerInput(enabled) {
+                    if (!enabled) return@pointerInput
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        latestDragCallback(true)
+                        try {
+                            do {
+                                val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                            } while (event.changes.any { it.pressed })
+                        } finally {
+                            latestDragCallback(false)
+                        }
+                    }
+                },
+            content = {
             PlayerSlider(if (duration > 0) shown.toFloat() else 0f, maximum.toFloat(), "TV 播放进度", enabled,
                 change = { if (enabled) seek.move(position, it.roundToLong().coerceIn(0, duration)) },
                 finish = { if (enabled) seek.finish(snapshot.revision, send) },
                 bufferedValue = buffered?.toFloat(), cachedRanges = cached, bufferedStartValue = position.toFloat(),
                 mediaSurface = false, description = "${tvRemoteTime(shown)} / ${if (duration > 0) tvRemoteTime(duration) else "时长未知"}")
-            if (enabled && target != null) RemoteSeekBubble(target, seek.start, asset)
+            if (enabled && target != null) RemoteSeekBubble(target, seek.start, duration, asset)
         }) { children, constraints ->
             // Only the slider owns layout size and pointer input. The bubble and thumb
             // use the same captured value, track width and frame, even during fast moves.
@@ -133,15 +162,44 @@ internal fun remoteSeekOffset(fraction: Float, direction: LayoutDirection, width
 }
 
 @Composable
-private fun RemoteSeekBubble(target: Long, start: Long, asset: Pair<VideoSprite, Bitmap>?) {
-    val colors = MaterialTheme.colorScheme
-    Column(Modifier.shadow(5.dp, RoundedCornerShape(14.dp)).background(colors.inverseSurface)
-        .padding(horizontal = 12.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        if (asset != null) SeekThumbnail(asset, target, 112.dp, Modifier.padding(bottom = 4.dp))
-        Text(tvRemoteTime(target), color = colors.inverseOnSurface,
-            style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Monospace)
-        Text((if (target < start) "−" else "+") + tvRemoteTime(abs(target - start)),
-            color = colors.inverseOnSurface, style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace)
+private fun RemoteSeekBubble(target: Long, start: Long, duration: Long, asset: Pair<VideoSprite, Bitmap>?) {
+    val deltaMs = target - start
+    val deltaLabel = formatSeekDeltaChinese(deltaMs)
+    val forward = deltaMs >= 0L
+    val deltaColor = when {
+        abs(deltaMs) < 1000L -> Color.White.copy(alpha = 0.72f)
+        forward -> Color(0xFF9BE7CE)
+        else -> Color(0xFFFFC98A)
+    }
+    val shape = RoundedCornerShape(14.dp)
+    Column(
+        Modifier.shadow(8.dp, shape)
+            .clip(shape)
+            .background(Color(0xEB0C1519))
+            .border(0.75.dp, Color.White.copy(alpha = 0.14f), shape)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        if (asset != null) SeekThumbnail(asset, target, 128.dp, Modifier.padding(bottom = 4.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(tvRemoteTime(target), color = Color.White,
+                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                fontFamily = FontFamily.Monospace, maxLines = 1)
+            if (duration > 0L) {
+                Text("/", color = Color.White.copy(alpha = 0.36f), style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                Text(tvRemoteTime(duration), color = Color.White.copy(alpha = 0.60f),
+                    style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace, maxLines = 1)
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (abs(deltaMs) >= 1000L) {
+                FilewayIcon(io.github.kkwans.nasfilebrowser.R.drawable.ic_fast, null,
+                    Modifier.size(15.dp).rotate(if (!forward) 180f else 0f), tint = deltaColor)
+            }
+            Text(deltaLabel, color = deltaColor,
+                style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium, maxLines = 1)
+        }
     }
 }
 

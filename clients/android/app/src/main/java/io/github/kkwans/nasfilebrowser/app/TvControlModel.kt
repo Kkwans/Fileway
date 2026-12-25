@@ -133,7 +133,21 @@ class TvControlModel(application:Application):AndroidViewModel(application){
             discover { result ->
                 if (remembered != null) result.devices.firstOrNull {
                     it.id == remembered.id && it.fingerprint == remembered.fingerprint
-                }?.let { restore(remembered.at(it.address, it.port), endpointUpdated = true) }
+                }?.let { found ->
+                    val updated = remembered.at(found.address, found.port)
+                    if (found.address != remembered.address || found.port != remembered.port) {
+                        viewModelScope.launch {
+                            runCatching {
+                                val existing = client.store.dao.device(remembered.id)
+                                if (existing != null && existing.trusted && existing.fingerprint == remembered.fingerprint &&
+                                    (existing.address != found.address || existing.port != found.port)) {
+                                    client.store.dao.saveDevice(existing.copy(address = found.address, port = found.port, updatedAt = System.currentTimeMillis()))
+                                }
+                            }
+                        }
+                    }
+                    restore(updated, endpointUpdated = true)
+                }
             }
         }
     }
@@ -170,26 +184,44 @@ class TvControlModel(application:Application):AndroidViewModel(application){
     private fun latest(device:TvDescriptor):TvDescriptor=discovery.value.devices
         .firstOrNull{it.id==device.id&&it.fingerprint==device.fingerprint}
         ?.let{device.at(it.address,it.port)}?:device
+    private fun persistRediscoveredEndpoint(device: TvDescriptor, found: TvDescriptor, onDone: () -> Unit) {
+        viewModelScope.launch {
+            try {
+                runCatching {
+                    val existing = client.store.dao.device(device.id)
+                    if (existing != null && existing.trusted && existing.fingerprint == device.fingerprint &&
+                        (existing.address != found.address || existing.port != found.port)) {
+                        client.store.dao.saveDevice(existing.copy(address = found.address, port = found.port, updatedAt = System.currentTimeMillis()))
+                    }
+                }
+            } finally {
+                onDone()
+            }
+        }
+    }
     fun reconnectNow(){
         val (device,expected)=synchronized(selectionLock){(connection.value.device?:selected?:return) to revision}
         viewModelScope.launch {
             runAction(expected) {
-                if (scan?.isActive != true) {
-                    val rediscovered = CompletableDeferred<Unit>()
-                    scan = viewModelScope.launch {
-                        discover(keepPreviousWhileSearching = true) { result ->
-                            if (!result.searching || result.devices.any { it.id == device.id && it.fingerprint == device.fingerprint }) {
-                                rediscovered.complete(Unit)
-                            }
+                scan?.cancel()
+                val rediscovered = CompletableDeferred<Unit>()
+                scan = viewModelScope.launch {
+                    discover(keepPreviousWhileSearching = true) { result ->
+                        val found = result.devices.firstOrNull { it.id == device.id && it.fingerprint == device.fingerprint }
+                        if (found != null) {
+                            persistRediscoveredEndpoint(device, found) { rediscovered.complete(Unit) }
+                        } else if (!result.searching) {
+                            rediscovered.complete(Unit)
                         }
                     }
-                    withTimeoutOrNull(TV_DISCOVERY_HEAD_START_MS) { rediscovered.await() }
                 }
+                withTimeoutOrNull(TV_DISCOVERY_HEAD_START_MS) { rediscovered.await() }
                 if (expected != revision) return@runAction
                 val saved=client.store.dao.device(device.id)
+                val target = latest(saved?.descriptor() ?: device)
                 val wantsNewApproval = connection.value.let { it.device?.id == device.id && it.needsPairing }
-                if(saved?.trusted==true&&saved.fingerprint==device.fingerprint&&!wantsNewApproval)connect(device,true,expected)
-                else select(device,predecessor=expected){client.requestTvConsent(latest(device))}
+                if(saved?.trusted==true&&saved.fingerprint==device.fingerprint&&!wantsNewApproval)connect(target,true,expected)
+                else select(target,predecessor=expected){client.requestTvConsent(target)}
             }
         }
     }
@@ -203,19 +235,21 @@ class TvControlModel(application:Application):AndroidViewModel(application){
         reconnect=viewModelScope.launch{
             delay(waitMs)
             if(expected!=revision||!visible||!automatic||connection.value.phase!=RemotePhase.FAILED||!connection.value.retryable)return@launch
-            // A restarted host can advertise a new listener after the first scan ends.
-            if (scan?.isActive != true) {
-                val rediscovered = CompletableDeferred<Unit>()
-                scan = viewModelScope.launch {
-                    discover(keepPreviousWhileSearching = true) { result ->
-                        if (!result.searching || result.devices.any { it.id == device.id && it.fingerprint == device.fingerprint }) {
-                            rediscovered.complete(Unit)
-                        }
+            // Always refresh discovery so an upgraded TV that moved ports/IPs reconnects seamlessly.
+            scan?.cancel()
+            val rediscovered = CompletableDeferred<Unit>()
+            scan = viewModelScope.launch {
+                discover(keepPreviousWhileSearching = true) { result ->
+                    val found = result.devices.firstOrNull { it.id == device.id && it.fingerprint == device.fingerprint }
+                    if (found != null) {
+                        persistRediscoveredEndpoint(device, found) { rediscovered.complete(Unit) }
+                    } else if (!result.searching) {
+                        rediscovered.complete(Unit)
                     }
                 }
-                withTimeoutOrNull(TV_DISCOVERY_HEAD_START_MS) { rediscovered.await() }
             }
-            connect(device,false,expected)
+            withTimeoutOrNull(TV_DISCOVERY_HEAD_START_MS) { rediscovered.await() }
+            connect(latest(device),false,expected)
         }
     }
     fun pair(text:String){

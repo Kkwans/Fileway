@@ -3,6 +3,7 @@ package io.github.kkwans.nasfilebrowser.ui
 import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -61,30 +62,62 @@ import kotlin.math.abs
     }
 }
 
+internal fun formatSeekDeltaChinese(deltaMs: Long): String {
+    val totalSeconds = (abs(deltaMs) / 1000L)
+    if (totalSeconds <= 0L) return "原位"
+    val prefix = if (deltaMs > 0L) "快进 " else "倒退 "
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    val span = when {
+        hours > 0L -> "${hours}小时${minutes.toString().padStart(2, '0')}分${seconds.toString().padStart(2, '0')}秒"
+        minutes > 0L && seconds > 0L -> "${minutes}分${seconds}秒"
+        minutes > 0L -> "${minutes}分钟"
+        else -> "${seconds}秒"
+    }
+    return prefix + span
+}
+
 @Composable private fun SeekFeedbackContent(target: Long, start: Long, duration: Long) {
     val time = clock(target)
+    val deltaMs = target - start
+    val deltaLabel = formatSeekDeltaChinese(deltaMs)
+    val forward = deltaMs >= 0L
+    val deltaColor = when {
+        abs(deltaMs) < 1000L -> Color.White.copy(alpha = .72f)
+        forward -> Color(0xFF9BE7CE)
+        else -> Color(0xFFFFC98A)
+    }
+    val shape = RoundedCornerShape(14.dp)
     Column(
-        Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xDB111722))
+        Modifier.clip(shape)
+            .background(Color(0xE00C1519))
+            .border(0.75.dp, Color.White.copy(alpha = .14f), shape)
             .clearAndSetSemantics {
                 contentDescription = "画面拖动进度"
-                stateDescription = if (duration > 0) "$time，共 ${clock(duration)}" else time
+                stateDescription = if (duration > 0) "$time，共 ${clock(duration)}，$deltaLabel" else "$time，$deltaLabel"
             }
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 9.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(time, color = Color.White, fontSize = 16.sp, lineHeight = 22.sp,
+            Text(time, color = Color.White, fontSize = 17.sp, lineHeight = 22.sp,
                 fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace, maxLines = 1)
-            if (duration > 0) Text("/ ${clock(duration)}", color = Color.White.copy(alpha = .68f),
-                fontSize = 12.sp, lineHeight = 22.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
+            if (duration > 0) {
+                Text("/", color = Color.White.copy(alpha = .38f),
+                    fontSize = 12.sp, lineHeight = 22.sp, maxLines = 1)
+                Text(clock(duration), color = Color.White.copy(alpha = .62f),
+                    fontSize = 13.sp, lineHeight = 22.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
+            }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            // The same Rounded fast-forward geometry faces the actual seek direction.
-            FilewayIcon(R.drawable.ic_fast, null, Modifier.size(18.dp).rotate(if (target < start) 180f else 0f),
-                tint = Color.White.copy(alpha = .76f))
-            Text((if (target < start) "−" else "+") + clock(abs(target - start)),
-                color = Color.White.copy(alpha = .76f), fontSize = 12.sp, lineHeight = 18.sp,
-                fontFamily = FontFamily.Monospace, maxLines = 1)
+            if (abs(deltaMs) >= 1000L) {
+                FilewayIcon(R.drawable.ic_fast, null, Modifier.size(16.dp).rotate(if (!forward) 180f else 0f),
+                    tint = deltaColor)
+            }
+            Text(deltaLabel, color = deltaColor, fontSize = 12.5f.sp, lineHeight = 17.sp,
+                fontWeight = FontWeight.Medium, maxLines = 1)
         }
     }
 }
