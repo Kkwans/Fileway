@@ -365,9 +365,6 @@ public sealed partial class CinemaWindow
         var title = Label("下载管理", 28, true);
         AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level1);
         Sections.Children.Add(title);
-        var intro = Label("查看当前原画下载，以及已保存到本机的文件。", 13, muted: true, lines: 2);
-        intro.Margin = new Thickness(0, -7, 0, 0);
-        Sections.Children.Add(intro);
 
         if (_transferStatus.Length > 0)
         {
