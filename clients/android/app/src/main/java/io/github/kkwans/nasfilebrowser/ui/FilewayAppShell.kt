@@ -57,6 +57,7 @@ internal fun FilewayAppShell(
     content: @Composable (ClientMainDestination?) -> Unit,
 ) {
     val appearance by model.appearance.state.collectAsStateWithLifecycle()
+    val network by model.networkState.collectAsStateWithLifecycle()
     val windowLayout = LocalFilewayWindowLayout.current
     val tabletConfig = LocalTabletLayoutConfig.current
     val context = LocalContext.current
@@ -131,8 +132,8 @@ internal fun FilewayAppShell(
                     }
                     Column(Modifier.fillMaxSize()) {
                         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
-                            FilewayDrawerAccount(state, enabled = !navigating,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
+                            FilewayDrawerAccount(state, network, enabled = !navigating,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
                                 navigate { openSettings(ClientDestination.SETTINGS) }
                             }
                             FilewayDrawerItem("连接 TV", Art.drawable.fileway_ic_cast) { navigate(openTvControl) }

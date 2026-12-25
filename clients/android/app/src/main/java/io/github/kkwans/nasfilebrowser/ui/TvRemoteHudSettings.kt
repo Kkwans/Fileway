@@ -116,23 +116,23 @@ internal fun TvRemoteHudSettings(model: TvControlModel, snapshot: RemoteSnapshot
     val bottomBar = hud.bottomProgressBar?.let { rememberTvSetting(model, snapshot, "bottomProgressBar", it) }
     val options = remember { TvReadoutMode.entries.map { it.name to it.label } }
     val timeKindOptions = remember { listOf("CLOCK" to "系统时间", "PLAYBACK_PROGRESS" to "播放进度") }
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-    Text("播放信息", style = MaterialTheme.typography.titleSmall)
-    timeKind?.let { (value, change, error) ->
-        TvRemoteChoices("时间内容", value, timeKindOptions, busy, change = change)
-        TvSettingError(error)
-    }
-    clock?.let { (value, change, error) ->
-        TvRemoteChoices("时间显示", value, options, busy, change = change)
-        TvSettingError(error)
-    }
-    speed?.let { (value, change, error) ->
-        TvRemoteChoices("实时缓冲速度", value, options, busy, change = change)
-        TvSettingError(error)
-    }
-    bottomBar?.let { (value, change, error) ->
-        TvSettingSwitch("底部常驻进度条", value, !busy, change = change)
-        TvSettingError(error)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        timeKind?.let { (value, change, error) ->
+            TvRemoteChoices("时间内容", value, timeKindOptions, busy, inlineSegmented = true, change = change)
+            TvSettingError(error)
+        }
+        clock?.let { (value, change, error) ->
+            TvRemoteChoices("时间显示", value, options, busy, change = change)
+            TvSettingError(error)
+        }
+        speed?.let { (value, change, error) ->
+            TvRemoteChoices("实时缓冲速度", value, options, busy, change = change)
+            TvSettingError(error)
+        }
+        bottomBar?.let { (value, change, error) ->
+            TvSettingSwitch("底部常驻进度条", value, !busy, change = change)
+            TvSettingError(error)
+        }
     }
 
     if (snapshot.content.optJSONObject("preferences")?.optJSONObject("readoutCorners") != null) {

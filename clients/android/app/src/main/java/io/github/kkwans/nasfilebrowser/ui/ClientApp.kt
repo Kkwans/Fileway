@@ -950,7 +950,7 @@ private fun FilewayHazeContainer(
 private fun StartupRestoreScreen(state: ClientState, onCancel: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val profile = state.profile
-    val networkBadge = when (profile?.network) {
+    val networkBadge = when (state.activeTransport ?: profile?.network) {
         io.github.kkwans.nasfilebrowser.data.ConnectionMode.TAILNET -> "Tailscale 隧道"
         io.github.kkwans.nasfilebrowser.data.ConnectionMode.DIRECT -> "直连"
         null -> null

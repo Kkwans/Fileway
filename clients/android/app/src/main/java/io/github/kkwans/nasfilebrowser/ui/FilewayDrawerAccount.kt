@@ -1,7 +1,10 @@
 package io.github.kkwans.nasfilebrowser.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -9,7 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -17,78 +20,157 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.app.ClientState
 import io.github.kkwans.nasfilebrowser.app.destination
+import io.github.kkwans.nasfilebrowser.core.NetworkState
 import io.github.kkwans.nasfilebrowser.data.ConnectionMode
 import io.github.kkwans.nasfilebrowser.data.SessionHealthCode
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
 
-/** One account entry, with session actions owned by the existing My/settings page. */
+/** Redesigned profile header with live transport badge (内网直连 / Tailscale · P2P / DERP). */
 @Composable
 internal fun FilewayDrawerAccount(
     state: ClientState,
+    network: NetworkState = NetworkState(),
     enabled: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val connected = state.connected
-    val account = if (connected) state.accountName.ifBlank { "当前账号" } else "尚未连接"
-    // Never fall back to an address or a stale profile after the session is closed.
-    val server = if (connected) state.profile?.name?.takeIf { it.isNotBlank() } ?: "当前服务器" else "本机设置"
-    val status = when {
-        !connected -> "外观与缓存管理"
+    val account = if (connected) state.accountName.ifBlank { "当前账号" } else "未登录"
+    val server = if (connected) state.profile?.name?.takeIf { it.isNotBlank() } ?: "已连接服务器" else "外观与缓存设置"
+    val initial = account.trim().firstOrNull()?.uppercaseChar()?.toString().orEmpty()
+    val effectiveTransport = state.activeTransport ?: state.profile?.network
+    val isTailnet = connected && effectiveTransport == ConnectionMode.TAILNET
+    val hasIssue = connected && (state.health != null || state.recoveryInProgress)
+    val badgeColor = when {
+        !connected -> colors.onSurfaceVariant
+        hasIssue -> FilewayTheme.status.warning
+        isTailnet -> colors.primary
+        else -> FilewayTheme.status.success
+    }
+    val badgeText = when {
+        !connected -> null
         state.recoveryInProgress -> "正在恢复登录"
         state.health?.code == SessionHealthCode.EXPIRED -> "登录已过期"
-        state.health?.code == SessionHealthCode.ACCOUNT_CHANGED -> "登录账号待确认"
-        state.health?.code == SessionHealthCode.TOKEN_STORAGE_FAILED -> "登录状态暂未保存"
-        state.health?.code == SessionHealthCode.RENEWAL_FAILED -> "登录续期暂不可用"
-        else -> "已连接 · ${if (state.profile?.network == ConnectionMode.TAILNET) "Tailscale" else "直接连接"}"
+        state.health?.code == SessionHealthCode.ACCOUNT_CHANGED -> "账号待确认"
+        state.health?.code == SessionHealthCode.TOKEN_STORAGE_FAILED -> "状态未保存"
+        state.health?.code == SessionHealthCode.RENEWAL_FAILED -> "续期不可用"
+        isTailnet -> {
+            val tag = network.shortChannelTag
+            if (!tag.isNullOrBlank()) "Tailscale · $tag" else "Tailscale"
+        }
+        else -> "内网直连"
     }
-    val statusColor = when {
-        !connected -> colors.onSurfaceVariant
-        state.health != null || state.recoveryInProgress -> FilewayTheme.status.warning
+    val dotColor = when {
+        !connected -> colors.outline
+        hasIssue -> FilewayTheme.status.warning
         else -> FilewayTheme.status.success
     }
     FilewayGlassSection(modifier.fillMaxWidth()) {
         Column(
             Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
-                .clickable(enabled = enabled, role = Role.Button, onClickLabel = "打开我的设置", onClick = onClick)
+                .clickable(enabled = enabled, role = Role.Button, onClickLabel = "打开账户与设置", onClick = onClick)
                 .semantics { selected = state.destination.highlightsSettings }
-                .heightIn(min = 48.dp).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Surface(
-                    modifier = Modifier.size(48.dp),
-                    shape = CircleShape,
-                    color = if (connected) colors.primaryContainer else colors.surfaceContainerHighest,
-                    contentColor = if (connected) colors.onPrimaryContainer else colors.onSurfaceVariant,
-                ) {
-                    FilewayIcon(R.drawable.ic_person, null, Modifier.padding(12.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(Modifier.size(46.dp)) {
+                    Box(
+                        modifier = Modifier.size(44.dp).align(Alignment.Center)
+                            .clip(CircleShape)
+                            .background(
+                                if (connected) {
+                                    Brush.linearGradient(listOf(colors.primary, colors.tertiary.copy(alpha = 0.85f)))
+                                } else {
+                                    Brush.linearGradient(listOf(colors.surfaceContainerHighest, colors.surfaceContainerHigh))
+                                },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (connected && initial.isNotEmpty()) {
+                            Text(
+                                text = initial,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.onPrimary,
+                            )
+                        } else {
+                            FilewayIcon(
+                                R.drawable.ic_server,
+                                null,
+                                Modifier.size(20.dp),
+                                tint = colors.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (connected) {
+                        Box(
+                            Modifier.size(12.dp)
+                                .align(Alignment.BottomEnd)
+                                .clip(CircleShape)
+                                .background(dotColor)
+                                .border(2.dp, colors.surfaceContainerLow, CircleShape),
+                        )
+                    }
                 }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("我的", style = MaterialTheme.typography.labelLarge,
-                        color = if (state.destination.highlightsSettings) colors.primary else colors.onSurfaceVariant)
-                    Text(account, style = MaterialTheme.typography.titleLarge, color = colors.onSurface,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = account,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = server,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
-                FilewayIcon(R.drawable.ic_arrow_forward, null, Modifier.size(18.dp), tint = colors.onSurfaceVariant)
+                FilewayIcon(
+                    R.drawable.ic_arrow_forward,
+                    null,
+                    Modifier.size(18.dp),
+                    tint = if (state.destination.highlightsSettings) colors.primary else colors.onSurfaceVariant,
+                )
             }
-            HorizontalDivider(color = colors.outlineVariant.copy(alpha = .65f))
-            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                FilewayIcon(if (connected) R.drawable.ic_server else R.drawable.ic_settings, null,
-                    Modifier.padding(top = 2.dp).size(20.dp), tint = colors.onSurfaceVariant)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(server, style = MaterialTheme.typography.bodyMedium, color = colors.onSurface,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(status, style = MaterialTheme.typography.bodySmall, color = statusColor)
+            if (badgeText != null) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = badgeColor.copy(alpha = 0.12f),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(
+                            Modifier.size(6.dp).clip(CircleShape).background(badgeColor),
+                        )
+                        Text(
+                            text = badgeText,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                            color = badgeColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }

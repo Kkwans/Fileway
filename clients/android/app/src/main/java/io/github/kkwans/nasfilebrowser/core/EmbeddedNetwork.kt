@@ -11,6 +11,42 @@ import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 
+enum class TailscaleRoutingMode {
+    SMART_CUSTOM,
+    FORCE_CUSTOM_DERP,
+    OFFICIAL_AUTO,
+}
+
+data class PeerSpeedResult(
+    val ip: String,
+    val nodeName: String = "",
+    val mode: String = "unknown",
+    val relayCode: String = "",
+    val relayName: String = "",
+    val relayRegionId: Int = 0,
+    val relayCustom: Boolean = false,
+    val latencyMs: Double = 0.0,
+    val error: String = "",
+)
+
+data class DerpSpeedResult(
+    val regionId: Int,
+    val code: String = "",
+    val name: String = "",
+    val custom: Boolean = false,
+    val latencyMs: Double = 0.0,
+    val error: String = "",
+)
+
+data class TailscaleSpeedTestResult(
+    val measuredAtMs: Long = 0L,
+    val homeDerpCode: String = "",
+    val homeDerpName: String = "",
+    val homeDerpCustom: Boolean = false,
+    val peers: List<PeerSpeedResult> = emptyList(),
+    val derps: List<DerpSpeedResult> = emptyList(),
+)
+
 data class DerpRegionInfo(
     val id: Int,
     val code: String,
@@ -32,8 +68,14 @@ data class NetworkState(
     val homeDerpName: String = "",
     val homeDerpCustom: Boolean = false,
     val preferCustomDerp: Boolean = true,
+    val forceCustomDerp: Boolean = false,
     val customDerps: List<DerpRegionInfo> = emptyList(),
 ) {
+    val routingMode: TailscaleRoutingMode get() = when {
+        forceCustomDerp -> TailscaleRoutingMode.FORCE_CUSTOM_DERP
+        preferCustomDerp -> TailscaleRoutingMode.SMART_CUSTOM
+        else -> TailscaleRoutingMode.OFFICIAL_AUTO
+    }
     val connected get() = state == "Running"
     val canLogout get() = authenticated && state != "Starting"
     val label get() = when (state) {
@@ -44,6 +86,19 @@ data class NetworkState(
         "Error" -> "连接失败"
         "Stopped", "Configured", "Unconfigured", "Closed" -> "未连接"
         else -> "正在准备连接"
+    }
+    val shortChannelTag: String? get() {
+        if (!connected) return null
+        val peer = activeConnections?.peers?.maxByOrNull { it.rxBytes + it.txBytes }
+        return when (peer?.mode) {
+            "direct" -> "P2P 直连"
+            "peer-relay" -> "Peer Relay"
+            "derp" -> if (peer.relayCustom) "自建 DERP" else "官方 DERP"
+            else -> when {
+                homeDerpCode.isNotBlank() || homeDerpName.isNotBlank() -> if (homeDerpCustom) "自建 DERP" else "官方 DERP"
+                else -> "Tailscale"
+            }
+        }
     }
     val channelSummary: String? get() {
         if (!connected) return null
@@ -136,6 +191,12 @@ class EmbeddedNetwork(context: Context) {
     private val prefs = application.getSharedPreferences("embedded-network-prefs", Context.MODE_PRIVATE)
     private val mutex = Mutex()
     fun preferCustomDerp(): Boolean = prefs.getBoolean("prefer_custom_derp", true)
+    fun forceCustomDerp(): Boolean = prefs.getBoolean("force_custom_derp", false)
+    fun hasSavedAccount(): Boolean {
+        if (prefs.getBoolean("has_saved_account", false)) return true
+        val stateFile = File(application.noBackupFilesDir, "tailnet/node.state")
+        return stateFile.isFile && stateFile.length() > 0L
+    }
     private suspend fun ensureConfigured() = mutex.withLock {
         AndroidNetworkPlatform.refresh(application)
         val status = NativeTransport.call(JSONObject().put("op", "network_status")) as JSONObject
@@ -151,17 +212,72 @@ class EmbeddedNetwork(context: Context) {
             .put("stateDir", File(application.noBackupFilesDir, "tailnet").absolutePath)
             .put("hostname", keyAndName.second)
             .put("storageKey", keyAndName.first)
-            .put("preferCustomDerp", preferCustomDerp()))
+            .put("preferCustomDerp", preferCustomDerp())
+            .put("forceCustomDerp", forceCustomDerp()))
     }
     suspend fun status(): NetworkState { ensureConfigured(); return parse(NativeTransport.call(JSONObject().put("op", "network_status")) as JSONObject) }
     suspend fun start(): NetworkState { ensureConfigured(); return parse(NativeTransport.call(JSONObject().put("op", "network_start")) as JSONObject) }
-    suspend fun setPreferCustomDerp(prefer: Boolean): NetworkState {
-        prefs.edit().putBoolean("prefer_custom_derp", prefer).apply()
+    suspend fun setPreferCustomDerp(prefer: Boolean): NetworkState = setDerpPolicy(prefer, forceCustomDerp())
+    suspend fun setDerpPolicy(preferCustom: Boolean, forceCustom: Boolean): NetworkState {
+        val effectivePrefer = preferCustom || forceCustom
+        prefs.edit()
+            .putBoolean("prefer_custom_derp", effectivePrefer)
+            .putBoolean("force_custom_derp", forceCustom)
+            .apply()
         ensureConfigured()
-        return parse(NativeTransport.call(JSONObject().put("op", "network_set_prefer_custom_derp").put("preferCustomDerp", prefer)) as JSONObject)
+        return parse(
+            NativeTransport.call(
+                JSONObject()
+                    .put("op", "network_set_derp_policy")
+                    .put("preferCustomDerp", effectivePrefer)
+                    .put("forceCustomDerp", forceCustom),
+            ) as JSONObject,
+        )
+    }
+    suspend fun speedTest(): TailscaleSpeedTestResult {
+        ensureConfigured()
+        val json = NativeTransport.call(JSONObject().put("op", "network_speed_test")) as JSONObject
+        val peersArr = json.optJSONArray("peers")
+        val peers = if (peersArr == null) emptyList() else (0 until peersArr.length()).mapNotNull { i ->
+            val obj = peersArr.optJSONObject(i) ?: return@mapNotNull null
+            PeerSpeedResult(
+                ip = obj.optString("ip", ""),
+                nodeName = obj.optString("nodeName", ""),
+                mode = obj.optString("mode", "unknown"),
+                relayCode = obj.optString("relayCode", ""),
+                relayName = obj.optString("relayName", ""),
+                relayRegionId = obj.optInt("relayRegionId", 0),
+                relayCustom = obj.optBoolean("relayCustom", false),
+                latencyMs = obj.optDouble("latencyMs", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                error = obj.optString("error", ""),
+            )
+        }
+        val derpsArr = json.optJSONArray("derps")
+        val derps = if (derpsArr == null) emptyList() else (0 until derpsArr.length()).mapNotNull { i ->
+            val obj = derpsArr.optJSONObject(i) ?: return@mapNotNull null
+            DerpSpeedResult(
+                regionId = obj.optInt("regionId", 0),
+                code = obj.optString("code", ""),
+                name = obj.optString("name", ""),
+                custom = obj.optBoolean("custom", false),
+                latencyMs = obj.optDouble("latencyMs", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                error = obj.optString("error", ""),
+            )
+        }
+        return TailscaleSpeedTestResult(
+            measuredAtMs = json.optLong("measuredAtMs", System.currentTimeMillis()),
+            homeDerpCode = json.optString("homeDerpCode", ""),
+            homeDerpName = json.optString("homeDerpName", ""),
+            homeDerpCustom = json.optBoolean("homeDerpCustom", false),
+            peers = peers,
+            derps = derps,
+        )
     }
     suspend fun stop() { NativeTransport.call(JSONObject().put("op", "network_stop")) }
-    suspend fun logout() { NativeTransport.call(JSONObject().put("op", "network_logout")) }
+    suspend fun logout() {
+        prefs.edit().putBoolean("has_saved_account", false).apply()
+        NativeTransport.call(JSONObject().put("op", "network_logout"))
+    }
     private fun parse(json: JSONObject): NetworkState {
         fun strings(key: String): List<String> { val values = json.optJSONArray(key) ?: return emptyList(); return (0 until values.length()).map { values.optString(it) } }
         val customArr = json.optJSONArray("customDerps")
@@ -174,19 +290,27 @@ class EmbeddedNetwork(context: Context) {
                 custom = obj.optBoolean("custom", true),
             )
         }
+        val authenticated = json.optBoolean("authenticated")
+        val state = json.optString("state")
+        if (authenticated || state == "Running") {
+            if (!prefs.getBoolean("has_saved_account", false)) {
+                prefs.edit().putBoolean("has_saved_account", true).apply()
+            }
+        }
         return NetworkState(
-            state = json.optString("state"),
+            state = state,
             authUrl = json.optString("authUrl"),
             ips = strings("ips"),
             acceptSubnets = json.optBoolean("acceptSubnets"),
             health = strings("health"),
-            authenticated = json.optBoolean("authenticated"),
+            authenticated = authenticated,
             activeConnections = parseActiveConnections(json),
             homeDerpId = json.optInt("homeDerpId", 0),
             homeDerpCode = json.optString("homeDerpCode", ""),
             homeDerpName = json.optString("homeDerpName", ""),
             homeDerpCustom = json.optBoolean("homeDerpCustom", false),
             preferCustomDerp = json.optBoolean("preferCustomDerp", preferCustomDerp()),
+            forceCustomDerp = json.optBoolean("forceCustomDerp", forceCustomDerp()),
             customDerps = customDerps,
         )
     }

@@ -11,6 +11,7 @@ import io.github.kkwans.nasfilebrowser.BuildConfig
 import io.github.kkwans.nasfilebrowser.core.NativeTransport
 import io.github.kkwans.nasfilebrowser.core.EmbeddedNetwork
 import io.github.kkwans.nasfilebrowser.core.NetworkState
+import io.github.kkwans.nasfilebrowser.core.TailscaleSpeedTestResult
 import io.github.kkwans.nasfilebrowser.player.NativePlayer
 import io.github.kkwans.nasfilebrowser.player.PicturePipelineSetupException
 import io.github.kkwans.nasfilebrowser.player.CatalogWatchReporter
@@ -56,6 +57,20 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import java.net.URLEncoder
 
+data class TailscaleTrafficSample(
+    val timestampMs: Long,
+    val rxBytesPerSec: Long,
+    val txBytesPerSec: Long,
+    val totalRxBytes: Long,
+    val totalTxBytes: Long,
+)
+
+data class TailscaleSpeedTestUiState(
+    val running: Boolean = false,
+    val result: TailscaleSpeedTestResult? = null,
+    val error: String? = null,
+)
+
 typealias FileLayout = io.github.kkwans.nasfilebrowser.data.FileLayout
 
 internal suspend fun <T> localPlaybackProgressOrNull(block: suspend () -> T?): T? = withTimeoutOrNull(2500) {
@@ -88,6 +103,7 @@ data class ClientState(
     val progressStatus: String? = null, val tab: String = "files", val previewScope: String = "", val fileLayout: FileLayout = FileLayout.COVER,
     val searchDisplayed: Boolean = false, val compactGridSize: CompactGridSize = CompactGridSize.MEDIUM,
     val ugreenReturnVideo: UGreenVideo? = null,
+    val activeTransport: ConnectionMode? = null,
 )
 private data class PlaybackBinding(val context: SessionContext, val file: ResourceRef, val identity: String, val writer: PlaybackWriter,
     var sourceFactory: androidx.media3.datasource.DataSource.Factory? = null)
@@ -192,6 +208,10 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     private val embeddedNetwork = EmbeddedNetwork(application)
     private val networkMutable = MutableStateFlow(NetworkState())
     val networkState = networkMutable.asStateFlow()
+    private val tailscaleTrafficMutable = MutableStateFlow<List<TailscaleTrafficSample>>(emptyList())
+    val tailscaleTraffic = tailscaleTrafficMutable.asStateFlow()
+    private val tailscaleSpeedTestMutable = MutableStateFlow(TailscaleSpeedTestUiState())
+    val tailscaleSpeedTest = tailscaleSpeedTestMutable.asStateFlow()
     private var networkJob: Job? = null
     private var networkPollJob: Job? = null
     private var networkActivated = false
@@ -646,7 +666,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                 }
                 // Same-address LAN ↔ Tailscale fallback when user has only one saved LAN profile.
                 val nodeStatus = runCatching { embeddedNetwork.status() }.getOrNull()
-                if (nodeStatus != null && (nodeStatus.authenticated || nodeStatus.connected)) {
+                if (embeddedNetwork.hasSavedAccount() || nodeStatus?.authenticated == true || nodeStatus?.connected == true) {
                     SmartRouteResolution(
                         profile = profile,
                         account = account,
@@ -700,11 +720,12 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         operation?.cancel(); generation++
         closeSession(); navigation.clear()
         val expected = generation
+        val initialTransport = transportOverride ?: draft.network
         mutable.value = mutable.value.copy(startupPending = automatic, connected = false, busy = true,
             stage = if (restored == null) "正在登录服务器" else "正在准备连接", error = null, notice = null,
             selected = null, image = null, mediaQueue = null, previewScope = "", serverLabel = "",
             path = "/", wirePath = "/", files = emptyList(), permissions = ServerPermissions(),
-            fileLayout = FileLayout.COVER, searchDisplayed = false)
+            fileLayout = FileLayout.COVER, searchDisplayed = false, activeTransport = initialTransport)
         operation = viewModelScope.launch {
             var opened: NasSession? = null
             var phase = LoginPhase.LOCAL_RECORDS
@@ -719,6 +740,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                     current
                 }
                 val effectiveNetwork = transportOverride ?: profile.network
+                mutable.value = mutable.value.copy(activeTransport = effectiveNetwork)
                 currentCoroutineContext().ensureActive()
                 if (effectiveNetwork == ConnectionMode.TAILNET) {
                     phase = LoginPhase.EMBEDDED_NETWORK
@@ -770,7 +792,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                 val saved = restored?.let { target ->
                     suspend fun attemptRestore(endpoint: String): SavedSession {
                         val backoffs = if (effectiveNetwork == ConnectionMode.TAILNET) {
-                            longArrayOf(200L, 350L, 550L, 850L, 1200L)
+                            longArrayOf(250L, 450L, 750L, 1100L, 1600L, 2200L)
                         } else {
                             longArrayOf(250L)
                         }
@@ -893,6 +915,22 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                         return@launch
                     }
                     val feedback = loginFailureFeedback(error, phase, restoring = restored != null)
+                    if (restored != null && context == null && phase < LoginPhase.ACTIVATE &&
+                        transportOverride == null && draft.network == ConnectionMode.DIRECT &&
+                        isPrivateLanAddress(draft.address) && feedback.reason == "NETWORK" &&
+                        embeddedNetwork.hasSavedAccount()
+                    ) {
+                        connectTo(
+                            draft = draft,
+                            username = restored.username,
+                            password = "",
+                            restored = restored,
+                            automatic = automatic,
+                            initialNotice = "当前不在局域网，已自动切换至 Tailscale 通道",
+                            transportOverride = ConnectionMode.TAILNET,
+                        )
+                        return@launch
+                    }
                     android.util.Log.w("LoginRecovery", feedback.diagnostic)
                     val message = if (feedback.reason == "EMBEDDED_NETWORK") networkError(error) else feedback.message
                     closeSession()
@@ -3505,16 +3543,60 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         }
     }
     fun setPreferCustomDerp(prefer: Boolean) {
-        networkMutable.value = networkMutable.value.copy(preferCustomDerp = prefer)
+        setDerpPolicy(prefer, networkMutable.value.forceCustomDerp)
+    }
+    fun setDerpPolicy(preferCustom: Boolean, forceCustom: Boolean) {
+        val effectivePrefer = preferCustom || forceCustom
+        networkMutable.value = networkMutable.value.copy(
+            preferCustomDerp = effectivePrefer,
+            forceCustomDerp = forceCustom,
+            error = null,
+        )
         viewModelScope.launch {
             try {
-                networkMutable.value = embeddedNetwork.setPreferCustomDerp(prefer)
+                networkMutable.value = embeddedNetwork.setDerpPolicy(effectivePrefer, forceCustom)
             } catch (error: Exception) {
                 if (error !is CancellationException) {
                     networkMutable.value = networkMutable.value.copy(error = networkError(error))
                 }
             }
         }
+    }
+    fun runTailscaleSpeedTest() {
+        if (tailscaleSpeedTestMutable.value.running) return
+        tailscaleSpeedTestMutable.value = tailscaleSpeedTestMutable.value.copy(running = true, error = null)
+        viewModelScope.launch {
+            try {
+                val result = embeddedNetwork.speedTest()
+                tailscaleSpeedTestMutable.value = TailscaleSpeedTestUiState(running = false, result = result, error = null)
+            } catch (error: Exception) {
+                if (error !is CancellationException) {
+                    tailscaleSpeedTestMutable.value = tailscaleSpeedTestMutable.value.copy(
+                        running = false,
+                        error = "测速失败，请确认 Tailscale 已连接后重试。",
+                    )
+                }
+            }
+        }
+    }
+    private fun recordTrafficSample(status: NetworkState) {
+        if (!status.connected) {
+            if (tailscaleTrafficMutable.value.isNotEmpty()) tailscaleTrafficMutable.value = emptyList()
+            return
+        }
+        val now = System.currentTimeMillis()
+        val totalRx = status.activeConnections?.totalRxBytes ?: 0L
+        val totalTx = status.activeConnections?.totalTxBytes ?: 0L
+        val history = tailscaleTrafficMutable.value
+        val last = history.lastOrNull()
+        val (rxRate, txRate) = if (last != null && now > last.timestampMs) {
+            val dtSec = (now - last.timestampMs) / 1000.0
+            val rxDelta = (totalRx - last.totalRxBytes).coerceAtLeast(0L)
+            val txDelta = (totalTx - last.totalTxBytes).coerceAtLeast(0L)
+            (rxDelta / dtSec).toLong() to (txDelta / dtSec).toLong()
+        } else 0L to 0L
+        val next = (history + TailscaleTrafficSample(now, rxRate, txRate, totalRx, totalTx)).takeLast(30)
+        tailscaleTrafficMutable.value = next
     }
     fun connectNetwork() {
         networkActivated = true
@@ -3545,8 +3627,15 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         if (!foreground) return
         networkPollJob = viewModelScope.launch {
             try {
-                networkMutable.value = embeddedNetwork.status()
-                while (foreground) { delay(if (networkMutable.value.connected) 5000 else 1500); networkMutable.value = embeddedNetwork.status() }
+                val latest = embeddedNetwork.status()
+                networkMutable.value = latest
+                recordTrafficSample(latest)
+                while (foreground) {
+                    delay(if (networkMutable.value.connected) 2500 else 1500)
+                    val next = embeddedNetwork.status()
+                    networkMutable.value = next
+                    recordTrafficSample(next)
+                }
             }
             catch (error: Exception) { if (error !is CancellationException) networkMutable.value = networkMutable.value.copy(state = "Error", error = "无法确认内嵌网络状态，请重试") }
         }

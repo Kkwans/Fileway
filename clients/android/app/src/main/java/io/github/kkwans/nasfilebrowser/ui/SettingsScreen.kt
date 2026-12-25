@@ -783,44 +783,9 @@ private fun TailscaleSettingsGroup(
     model: ClientModel,
     network: NetworkState,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val dotColor = when {
-        network.connected -> Color(0xFF10B981)
-        network.state == "Error" -> colors.error
-        network.state == "Starting" || network.state.startsWith("Needs") -> Color(0xFFF59E0B)
-        else -> colors.outlineVariant
-    }
     SettingsGroup("应用内 Tailscale") {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(
-                Modifier
-                    .size(9.dp)
-                    .clip(CircleShape)
-                    .background(dotColor),
-            )
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    "连接状态 · ${network.label}",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.onSurface,
-                )
-                Text(
-                    if (network.ips.isNotEmpty()) "虚拟 IP：${network.ips.joinToString(" · ")}"
-                    else "无需系统 VPN，直接穿透访问内网服务器",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant.copy(alpha = 0.45f))
-        Box(Modifier.fillMaxWidth().padding(12.dp)) {
-            NetworkSection(model)
+        Box(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp)) {
+            NetworkSection(model, network)
         }
     }
 }

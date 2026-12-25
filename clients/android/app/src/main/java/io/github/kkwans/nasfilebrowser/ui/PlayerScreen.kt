@@ -312,7 +312,23 @@ private tailrec fun Context.activity(): Activity? = when (this) {
     // measurements over loopback traffic and never add the counters together.
     val activeTransferBps = (client.downloadBytesPerSecond ?: streamCache.bytesPerSecond).coerceAtLeast(0)
     val networkStatus = when {
-        isRemoteStream -> formatTransferSpeed(activeTransferBps)
+        isRemoteStream && activeTransferBps > 0L -> formatTransferSpeed(activeTransferBps)
+        isRemoteStream -> {
+            val fullyBuffered = streamCache.io.activity == io.github.kkwans.nasfilebrowser.player.PrefetchActivity.COMPLETE ||
+                streamCache.io.ahead == io.github.kkwans.nasfilebrowser.player.PlaybackAhead.BUFFERED_TO_END ||
+                (state.durationMs > 0L && streamCache.ranges.any { it.startMs <= state.positionMs + 1_500L && it.endMs >= state.durationMs - 2_000L })
+            val capped = streamCache.io.activity == io.github.kkwans.nasfilebrowser.player.PrefetchActivity.WINDOW_FULL ||
+                streamCache.io.activity == io.github.kkwans.nasfilebrowser.player.PrefetchActivity.STORAGE_LOW ||
+                streamCache.io.ahead == io.github.kkwans.nasfilebrowser.player.PlaybackAhead.WAITING_FOR_SPACE ||
+                streamCache.prefetchPaused ||
+                (streamCache.limitBytes > 0L && streamCache.usedBytes >= (streamCache.limitBytes * 95L) / 100L)
+            when {
+                fullyBuffered -> "已缓冲完"
+                capped -> "缓冲已达上限"
+                streamCache.io.activity == io.github.kkwans.nasfilebrowser.player.PrefetchActivity.DISABLED -> "预缓冲关闭"
+                else -> formatTransferSpeed(0L)
+            }
+        }
         !deviceVideo && (client.downloadBytesPerSecond ?: 0L) > 0L -> formatTransferSpeed(activeTransferBps)
         else -> null
     }
@@ -978,12 +994,38 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                 exit = fadeOut(tween(120)),
                                 modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
                             ) {
-                                val progress = (liveState.positionMs.toFloat() / liveState.durationMs.toFloat()).coerceIn(0f, 1f)
-                                val buffered = (liveState.bufferedPositionMs.toFloat() / liveState.durationMs.toFloat()).coerceIn(progress, 1f)
-                                Box(Modifier.fillMaxWidth().height(2.dp).background(Color.Black.copy(alpha = 0.30f))) {
-                                    Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.14f)))
-                                    if (buffered > 0f) Box(Modifier.fillMaxHeight().fillMaxWidth(buffered).background(Color.White.copy(alpha = 0.24f)))
-                                    if (progress > 0f) Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(Color.White.copy(alpha = 0.65f)))
+                                val duration = liveState.durationMs
+                                val progress = (liveState.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+                                val buffered = (liveState.bufferedPositionMs.toFloat() / duration.toFloat()).coerceIn(progress, 1f)
+                                val cachedRanges = streamCache.ranges
+                                Canvas(Modifier.fillMaxWidth().height(2.5.dp)) {
+                                    drawRect(Color.Black.copy(alpha = 0.42f))
+                                    drawRect(Color.White.copy(alpha = 0.14f))
+                                    if (buffered > progress) {
+                                        drawRect(
+                                            color = Color.White.copy(alpha = 0.42f),
+                                            topLeft = androidx.compose.ui.geometry.Offset(size.width * progress, 0f),
+                                            size = androidx.compose.ui.geometry.Size(size.width * (buffered - progress), size.height),
+                                        )
+                                    }
+                                    for (span in cachedRanges) {
+                                        val s = (span.startMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+                                        val e = (span.endMs.toFloat() / duration.toFloat()).coerceIn(s, 1f)
+                                        if (e > s) {
+                                            drawRect(
+                                                color = Color.White.copy(alpha = 0.42f),
+                                                topLeft = androidx.compose.ui.geometry.Offset(size.width * s, 0f),
+                                                size = androidx.compose.ui.geometry.Size(size.width * (e - s), size.height),
+                                            )
+                                        }
+                                    }
+                                    if (progress > 0f) {
+                                        drawRect(
+                                            color = Color.White.copy(alpha = 0.84f),
+                                            topLeft = androidx.compose.ui.geometry.Offset.Zero,
+                                            size = androidx.compose.ui.geometry.Size(size.width * progress, size.height),
+                                        )
+                                    }
                                 }
                             }
                         }
