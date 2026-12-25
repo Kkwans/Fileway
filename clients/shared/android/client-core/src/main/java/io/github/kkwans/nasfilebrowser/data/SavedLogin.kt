@@ -14,11 +14,12 @@ suspend fun restoreSavedSession(
     store: ProfileStore, profile: ServerProfile, account: AccountRecord,
     verificationEndpoint: String = "/api/resources/",
     native: suspend (JSONObject) -> Any? = NativeTransport::call,
+    transportNetwork: ConnectionMode = profile.network,
 ): SavedSession {
     val token = store.token(profile, account) ?: error("保存的登录已失效，请重新输入密码")
     var saved: NasSession? = null
     try {
-        val restored = NasSession.restore(profile, token, account.userId, native)
+        val restored = NasSession.restore(profile, token, account.userId, native, transportNetwork)
         saved = restored
         // Verify directly with the first authenticated read to avoid blocking cold-start
         // on a serial /api/renew round-trip; expired tokens still trigger 401 recovery below.
@@ -30,7 +31,7 @@ suspend fun restoreSavedSession(
             failure is IllegalStateException && failure.message == "服务器返回了不支持的账号格式"
         if (!expired) throw failure
         val password = store.password(profile, account) ?: throw failure
-        val renewed = try { NasSession.login(profile, account.username, password, native) }
+        val renewed = try { NasSession.login(profile, account.username, password, native, transportNetwork) }
         catch (loginFailure: Exception) {
             if (loginFailure is ServiceException && loginFailure.status in setOf(401, 403))
                 store.forgetRejectedPassword(profile, account, password)

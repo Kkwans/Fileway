@@ -35,6 +35,7 @@ class TvRemoteHost(context: Context, private val scope: CoroutineScope,
     private val snapshot: () -> JSONObject,
 ) {
     private val app = context.applicationContext
+    private val hostPrefs = app.getSharedPreferences("tv-remote-host", Context.MODE_PRIVATE)
     val store = RemoteStore(app)
     private val mutable = MutableStateFlow(TvHostState())
     val state = mutable.asStateFlow()
@@ -104,12 +105,15 @@ class TvRemoteHost(context: Context, private val scope: CoroutineScope,
                     val address = lanAddress(app, network) ?: error("当前网络没有可用的局域网地址")
                     observedLan=network to address
                     val controllers = pairingSaves.withLock { store.dao.currentControllers() }
+                    val preferredPort = hostPrefs.getInt("preferred_port", 0)
                     val config = JSONObject().put("identity", store.tvIdentity()).put("name", Build.MODEL.take(40).ifBlank { "栖卷 TV" })
                         .put("listenAddress", address).put("controllers", JSONArray(controllers.map { it.json() }))
                         .put("approvalPairing", true).put("qrApproval", true)
+                        .apply { if (preferredPort in 1024..65535) put("preferredPort", preferredPort) }
                     localHandle = NativeTransport.call(JSONObject().put("op", "remote_start").put("remoteConfig", config)) as String
                     handle = localHandle
                     val device = TvDescriptor.from(call("remote_descriptor") as JSONObject)
+                    if (device.port in 1024..65535) hostPrefs.edit().putInt("preferred_port", device.port).apply()
                     mutable.update { it.copy(device=device, phase=TvHostPhase.READY, error=null, invitation=null, controllerName=null,approval=null) }
                     registration = advertise(device)
                     // Pairing is opened by the TV entry or a discovered phone's

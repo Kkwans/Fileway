@@ -325,8 +325,9 @@ class NasSession private constructor(val profile: ServerProfile, val id: String,
             } catch (_: Exception) { error("服务器返回了不支持的账号格式") }
         }
         suspend fun login(profile: ServerProfile, username: String, password: String,
-            native: suspend (JSONObject) -> Any? = NativeTransport::call): NasSession {
-            val id = native(JSONObject().put("op", "open").put("baseUrl", profile.address).put("network", profile.network.name.lowercase())) as String
+            native: suspend (JSONObject) -> Any? = NativeTransport::call,
+            transportNetwork: ConnectionMode = profile.network): NasSession {
+            val id = native(JSONObject().put("op", "open").put("baseUrl", profile.address).put("network", transportNetwork.name.lowercase())) as String
             try {
                 val result = native(JSONObject().put("op", "login").put("session", id).put("username", username).put("password", password)) as JSONObject
                 when (result.getInt("status")) {
@@ -340,10 +341,11 @@ class NasSession private constructor(val profile: ServerProfile, val id: String,
             }
         }
         suspend fun restore(profile: ServerProfile, token: String, expectedUser: Long,
-            native: suspend (JSONObject) -> Any? = NativeTransport::call): NasSession {
+            native: suspend (JSONObject) -> Any? = NativeTransport::call,
+            transportNetwork: ConnectionMode = profile.network): NasSession {
             val identity = parseIdentity(token)
             check(identity.id == expectedUser) { "保存的账号不匹配，请重新登录" }
-            val id = native(JSONObject().put("op", "open").put("baseUrl", profile.address).put("network", profile.network.name.lowercase()).put("token", token)) as String
+            val id = native(JSONObject().put("op", "open").put("baseUrl", profile.address).put("network", transportNetwork.name.lowercase()).put("token", token)) as String
             return NasSession(profile, id, identity, native)
         }
     }

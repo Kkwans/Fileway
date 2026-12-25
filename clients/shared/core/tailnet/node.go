@@ -6,38 +6,60 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 
 	"tailscale.com/client/local"
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/tailcfg"
 	"tailscale.com/tsnet"
 )
 
+type DerpRegion struct {
+	ID     int    `json:"id"`
+	Code   string `json:"code"`
+	Name   string `json:"name"`
+	Custom bool   `json:"custom"`
+}
+
 type Connection struct {
-	IP      string `json:"ip"`
-	Mode    string `json:"mode"`
-	TxBytes int64  `json:"txBytes"`
-	RxBytes int64  `json:"rxBytes"`
+	IP            string `json:"ip"`
+	Mode          string `json:"mode"`
+	RelayCode     string `json:"relayCode,omitempty"`
+	RelayName     string `json:"relayName,omitempty"`
+	RelayRegionID int    `json:"relayRegionId,omitempty"`
+	RelayCustom   bool   `json:"relayCustom,omitempty"`
+	TxBytes       int64  `json:"txBytes"`
+	RxBytes       int64  `json:"rxBytes"`
 }
 type Status struct {
-	State         string       `json:"state"`
-	Authenticated bool         `json:"authenticated"`
-	AuthURL       string       `json:"authUrl,omitempty"`
-	IPs           []string     `json:"ips,omitempty"`
-	AcceptSubnets bool         `json:"acceptSubnets"`
-	Health        []string     `json:"health,omitempty"`
-	Connections   []Connection `json:"connections,omitempty"`
+	State            string       `json:"state"`
+	Authenticated    bool         `json:"authenticated"`
+	AuthURL          string       `json:"authUrl,omitempty"`
+	IPs              []string     `json:"ips,omitempty"`
+	AcceptSubnets    bool         `json:"acceptSubnets"`
+	Health           []string     `json:"health,omitempty"`
+	Connections      []Connection `json:"connections,omitempty"`
+	HomeDerpID       int          `json:"homeDerpId,omitempty"`
+	HomeDerpCode     string       `json:"homeDerpCode,omitempty"`
+	HomeDerpName     string       `json:"homeDerpName,omitempty"`
+	HomeDerpCustom   bool         `json:"homeDerpCustom,omitempty"`
+	PreferCustomDerp bool         `json:"preferCustomDerp"`
+	CustomDerps      []DerpRegion `json:"customDerps,omitempty"`
 }
 
 type Node struct {
-	mu        sync.Mutex
-	server    *tsnet.Server
-	local     *local.Client
-	attempted bool
-	closed    bool
-	newServer func() *tsnet.Server
+	mu               sync.Mutex
+	server           *tsnet.Server
+	local            *local.Client
+	attempted        bool
+	closed           bool
+	preferCustomDerp bool
+	appliedDerpID    int
+	hasAppliedDerp   bool
+	newServer        func() *tsnet.Server
 }
 
 func NewNode(dir, hostname string, key []byte) (*Node, error) {
@@ -55,7 +77,7 @@ func NewNode(dir, hostname string, key []byte) (*Node, error) {
 	newServer := func() *tsnet.Server {
 		return &tsnet.Server{Dir: dir, Hostname: hostname, Store: store, Logf: quiet, UserLogf: quiet}
 	}
-	return &Node{server: newServer(), newServer: newServer}, nil
+	return &Node{server: newServer(), preferCustomDerp: true, newServer: newServer}, nil
 }
 
 func (n *Node) Start(ctx context.Context) (Status, error) {
@@ -78,6 +100,7 @@ func (n *Node) Start(ctx context.Context) (Status, error) {
 		}
 		n.server = n.newServer()
 		n.attempted = false
+		n.hasAppliedDerp = false
 		return Status{}, errors.New("cannot start embedded network")
 	}
 	lc, err := n.server.LocalClient()
@@ -88,6 +111,7 @@ func (n *Node) Start(ctx context.Context) (Status, error) {
 	if _, err := lc.EditPrefs(ctx, &ipn.MaskedPrefs{Prefs: ipn.Prefs{RouteAll: true, WantRunning: true}, RouteAllSet: true, WantRunningSet: true}); err != nil {
 		return Status{}, errors.New("cannot enable approved subnet routes")
 	}
+	n.hasAppliedDerp = false
 	status, err := n.statusLocked(ctx)
 	if err != nil {
 		return Status{}, err
@@ -101,6 +125,92 @@ func (n *Node) Start(ctx context.Context) (Status, error) {
 		return n.statusLocked(ctx)
 	}
 	return status, nil
+}
+
+func (n *Node) SetPreferCustomDerp(ctx context.Context, prefer bool) (Status, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.preferCustomDerp = prefer
+	n.hasAppliedDerp = false
+	if n.closed {
+		return Status{State: "Closed", PreferCustomDerp: prefer}, nil
+	}
+	if n.local == nil {
+		return Status{State: "Configured", PreferCustomDerp: prefer}, nil
+	}
+	n.applyDerpPreferenceLocked(ctx, nil)
+	return n.statusLocked(ctx)
+}
+
+func customDerpRegions(dm *tailcfg.DERPMap) []DerpRegion {
+	if dm == nil || len(dm.Regions) == 0 {
+		return nil
+	}
+	var custom []DerpRegion
+	for _, r := range dm.Regions {
+		if r == nil || r.RegionID < 900 || r.Avoid || len(r.Nodes) == 0 {
+			continue
+		}
+		name := r.RegionName
+		if name == "" {
+			name = r.RegionCode
+		}
+		custom = append(custom, DerpRegion{
+			ID:     r.RegionID,
+			Code:   r.RegionCode,
+			Name:   name,
+			Custom: true,
+		})
+	}
+	sort.Slice(custom, func(i, j int) bool { return custom[i].ID < custom[j].ID })
+	return custom
+}
+
+func findDerpByCode(dm *tailcfg.DERPMap, code string) *tailcfg.DERPRegion {
+	if dm == nil || code == "" {
+		return nil
+	}
+	for _, r := range dm.Regions {
+		if r != nil && r.RegionCode == code {
+			return r
+		}
+	}
+	return nil
+}
+
+func (n *Node) applyDerpPreferenceLocked(ctx context.Context, dm *tailcfg.DERPMap) {
+	if n.local == nil || n.closed {
+		return
+	}
+	sys := n.server.Sys()
+	if sys == nil {
+		return
+	}
+	mc, ok := sys.MagicSock.GetOK()
+	if !ok || mc == nil {
+		return
+	}
+	if dm == nil {
+		var err error
+		dm, err = n.local.CurrentDERPMap(ctx)
+		if err != nil {
+			return
+		}
+	}
+	custom := customDerpRegions(dm)
+	target := 0
+	if n.preferCustomDerp && len(custom) > 0 {
+		target = custom[0].ID
+	}
+	if n.hasAppliedDerp && n.appliedDerpID == target {
+		return
+	}
+	mc.DebugForcePreferDERP(target)
+	n.appliedDerpID = target
+	n.hasAppliedDerp = true
+	if monitor, ok := sys.NetMon.GetOK(); ok && monitor != nil {
+		monitor.InjectEvent()
+	}
 }
 
 // Keep upstream initialization panics recoverable at the node boundary. The
@@ -118,10 +228,10 @@ func (n *Node) Status(ctx context.Context) (Status, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.closed {
-		return Status{State: "Closed"}, nil
+		return Status{State: "Closed", PreferCustomDerp: n.preferCustomDerp}, nil
 	}
 	if n.local == nil {
-		return Status{State: "Configured"}, nil
+		return Status{State: "Configured", PreferCustomDerp: n.preferCustomDerp}, nil
 	}
 	return n.statusLocked(ctx)
 }
@@ -137,7 +247,13 @@ func (n *Node) statusLocked(ctx context.Context) (Status, error) {
 	if err != nil {
 		return Status{}, errors.New("cannot read subnet preferences")
 	}
-	result := Status{State: s.BackendState, AuthURL: s.AuthURL, AcceptSubnets: p.RouteAll, Health: s.Health}
+	result := Status{
+		State:            s.BackendState,
+		AuthURL:          s.AuthURL,
+		AcceptSubnets:    p.RouteAll,
+		Health:           s.Health,
+		PreferCustomDerp: n.preferCustomDerp,
+	}
 	result.Authenticated = p.Persist != nil && p.Persist.UserProfile.ID != 0
 	if !p.WantRunning {
 		result.State = "Stopped"
@@ -145,12 +261,46 @@ func (n *Node) statusLocked(ctx context.Context) (Status, error) {
 	if result.State != "NeedsLogin" {
 		result.AuthURL = ""
 	}
+	var dm *tailcfg.DERPMap
+	if result.State == "Running" {
+		if currentDM, dmErr := n.local.CurrentDERPMap(ctx); dmErr == nil {
+			dm = currentDM
+			result.CustomDerps = customDerpRegions(dm)
+			n.applyDerpPreferenceLocked(ctx, dm)
+		}
+	}
+	if s.Self != nil && s.Self.Relay != "" {
+		result.HomeDerpCode = s.Self.Relay
+		if r := findDerpByCode(dm, s.Self.Relay); r != nil {
+			result.HomeDerpID = r.RegionID
+			result.HomeDerpName = r.RegionName
+			if result.HomeDerpName == "" {
+				result.HomeDerpName = r.RegionCode
+			}
+			result.HomeDerpCustom = r.RegionID >= 900
+		}
+	}
 	for _, ip := range s.TailscaleIPs {
 		result.IPs = append(result.IPs, ip.String())
 	}
 	for _, peer := range s.Peer {
 		if peer.Active && len(peer.TailscaleIPs) > 0 {
-			result.Connections = append(result.Connections, Connection{IP: peer.TailscaleIPs[0].String(), Mode: connectionMode(peer), TxBytes: peer.TxBytes, RxBytes: peer.RxBytes})
+			conn := Connection{
+				IP:        peer.TailscaleIPs[0].String(),
+				Mode:      connectionMode(peer),
+				RelayCode: peer.Relay,
+				TxBytes:   peer.TxBytes,
+				RxBytes:   peer.RxBytes,
+			}
+			if r := findDerpByCode(dm, peer.Relay); r != nil {
+				conn.RelayRegionID = r.RegionID
+				conn.RelayName = r.RegionName
+				if conn.RelayName == "" {
+					conn.RelayName = r.RegionCode
+				}
+				conn.RelayCustom = r.RegionID >= 900
+			}
+			result.Connections = append(result.Connections, conn)
 		}
 	}
 	return result, nil

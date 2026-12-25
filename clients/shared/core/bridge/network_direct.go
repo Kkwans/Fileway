@@ -27,6 +27,9 @@ func (*networkNode) Start(context.Context) (networkStatus, error) {
 func (*networkNode) Status(context.Context) (networkStatus, error) {
 	return networkStatus{}, errEmbeddedUnavailable
 }
+func (*networkNode) SetPreferCustomDerp(context.Context, bool) (networkStatus, error) {
+	return networkStatus{}, errEmbeddedUnavailable
+}
 func (*networkNode) Stop(context.Context) error   { return errEmbeddedUnavailable }
 func (*networkNode) Logout(context.Context) error { return errEmbeddedUnavailable }
 func (*networkNode) Close() error                 { return nil }

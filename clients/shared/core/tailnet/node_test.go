@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/tailcfg"
 )
 
 func TestConfigurationDoesNotEnrollOrDial(t *testing.T) {
@@ -64,5 +65,49 @@ func TestPeerModeDoesNotMislabelRelayAsDirect(t *testing.T) {
 		if got := connectionMode(&c.peer); got != c.want {
 			t.Fatal(got, c.want)
 		}
+	}
+}
+
+func TestCustomDerpRegionsAndPreferenceToggle(t *testing.T) {
+	node := &tailcfg.DERPNode{Name: "1", RegionID: 901, HostName: "derp.example.com"}
+	dm := &tailcfg.DERPMap{
+		Regions: map[int]*tailcfg.DERPRegion{
+			1:   {RegionID: 1, RegionCode: "nyc", RegionName: "New York City", Nodes: []*tailcfg.DERPNode{node}},
+			20:  {RegionID: 20, RegionCode: "hkg", RegionName: "Hong Kong", Nodes: []*tailcfg.DERPNode{node}},
+			905: {RegionID: 905, RegionCode: "bj", RegionName: "Beijing Self-Hosted", Nodes: []*tailcfg.DERPNode{node}},
+			901: {RegionID: 901, RegionCode: "gz", RegionName: "", Nodes: []*tailcfg.DERPNode{node}},
+			902: {RegionID: 902, RegionCode: "empty", RegionName: "No Nodes"},
+			903: {RegionID: 903, RegionCode: "avoided", RegionName: "Avoided", Avoid: true, Nodes: []*tailcfg.DERPNode{node}},
+		},
+	}
+	regions := customDerpRegions(dm)
+	if len(regions) != 2 {
+		t.Fatalf("expected 2 custom DERP regions, got %d: %+v", len(regions), regions)
+	}
+	if regions[0].ID != 901 || regions[0].Code != "gz" || regions[0].Name != "gz" || !regions[0].Custom {
+		t.Fatalf("unexpected first custom region: %+v", regions[0])
+	}
+	if regions[1].ID != 905 || regions[1].Name != "Beijing Self-Hosted" || !regions[1].Custom {
+		t.Fatalf("unexpected second custom region: %+v", regions[1])
+	}
+	if r := findDerpByCode(dm, "hkg"); r == nil || r.RegionID != 20 {
+		t.Fatalf("expected lookup for hkg, got %+v", r)
+	}
+	if r := findDerpByCode(dm, "missing"); r != nil {
+		t.Fatalf("expected nil for missing DERP code, got %+v", r)
+	}
+
+	n, err := NewNode(t.TempDir(), "nfb-test", bytes.Repeat([]byte{2}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer n.Close()
+	s, err := n.Status(context.Background())
+	if err != nil || !s.PreferCustomDerp {
+		t.Fatalf("expected preferCustomDerp default true, got %+v (err=%v)", s, err)
+	}
+	s, err = n.SetPreferCustomDerp(context.Background(), false)
+	if err != nil || s.PreferCustomDerp {
+		t.Fatalf("expected preferCustomDerp false after toggle, got %+v (err=%v)", s, err)
 	}
 }

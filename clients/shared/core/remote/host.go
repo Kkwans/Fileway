@@ -26,6 +26,7 @@ type Config struct {
 	Name     string   `json:"name"`
 	// ListenAddress is one concrete local interface address, never 0.0.0.0.
 	ListenAddress   string       `json:"listenAddress"`
+	PreferredPort   int          `json:"preferredPort,omitempty"`
 	Controllers     []Controller `json:"controllers"`
 	ApprovalPairing bool         `json:"approvalPairing"`
 	QRApproval      bool         `json:"qrApproval"`
@@ -120,7 +121,13 @@ func Start(config Config) (*Host, error) {
 		}
 		controllers[controller.ID] = knownController{controller, key}
 	}
-	listener, err := net.Listen("tcp", net.JoinHostPort(ip.String(), "0"))
+	var listener net.Listener
+	if config.PreferredPort > 0 && config.PreferredPort <= 65535 {
+		listener, _ = net.Listen("tcp", net.JoinHostPort(ip.String(), strconv.Itoa(config.PreferredPort)))
+	}
+	if listener == nil {
+		listener, err = net.Listen("tcp", net.JoinHostPort(ip.String(), "0"))
+	}
 	if err != nil {
 		return nil, errors.New("cannot start local control listener")
 	}

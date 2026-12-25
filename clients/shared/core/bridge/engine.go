@@ -54,6 +54,7 @@ type Command struct {
 	StateDir            string                  `json:"stateDir"`
 	Hostname            string                  `json:"hostname"`
 	StorageKey          string                  `json:"storageKey"`
+	PreferCustomDerp    *bool                   `json:"preferCustomDerp,omitempty"`
 	Query               string                  `json:"query"`
 	Scope               string                  `json:"scope"`
 	Search              string                  `json:"search"`
@@ -232,7 +233,26 @@ func (e *Engine) execute(c Command) (any, error) {
 		}
 		e.node = n
 		e.networkEpoch++
+		prefer := true
+		if c.PreferCustomDerp != nil {
+			prefer = *c.PreferCustomDerp
+		}
+		if _, err := n.SetPreferCustomDerp(ctx, prefer); err != nil {
+			return nil, err
+		}
 		return map[string]string{"state": "Configured"}, nil
+	case "network_set_prefer_custom_derp":
+		e.mu.Lock()
+		n := e.node
+		e.mu.Unlock()
+		if n == nil {
+			return nil, errors.New("embedded network is not configured")
+		}
+		prefer := true
+		if c.PreferCustomDerp != nil {
+			prefer = *c.PreferCustomDerp
+		}
+		return n.SetPreferCustomDerp(ctx, prefer)
 	case "network_start", "network_status", "network_logout", "network_stop":
 		e.mu.Lock()
 		n := e.node

@@ -332,3 +332,40 @@ func TestCompanionPairControlAndReconnect(t *testing.T) {
 		t.Fatal("revoked controller authenticated", status)
 	}
 }
+
+func TestStartReusesPreferredPortAndFallsBackWhenOccupied(t *testing.T) {
+	identity, err := GenerateIdentity(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := Start(Config{Identity: identity, Name: "Owned TV", ListenAddress: "127.0.0.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPort := first.Descriptor().Port
+	if wantPort <= 0 {
+		t.Fatalf("expected positive ephemeral port, got %d", wantPort)
+	}
+	// While first still occupies wantPort, starting with PreferredPort must fall back cleanly.
+	fallback, err := Start(Config{Identity: identity, Name: "Owned TV 2", ListenAddress: "127.0.0.1", PreferredPort: wantPort})
+	if err != nil {
+		t.Fatalf("expected fallback to ephemeral port when preferred port occupied, got: %v", err)
+	}
+	if fallback.Descriptor().Port == wantPort {
+		t.Fatalf("fallback unexpectedly reused occupied port %d", wantPort)
+	}
+	_ = fallback.Close()
+
+	// After closing first, PreferredPort should be reused.
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reused, err := Start(Config{Identity: identity, Name: "Owned TV", ListenAddress: "127.0.0.1", PreferredPort: wantPort})
+	if err != nil {
+		t.Fatalf("expected restart on preferred port %d, got: %v", wantPort, err)
+	}
+	defer func() { _ = reused.Close() }()
+	if got := reused.Descriptor().Port; got != wantPort {
+		t.Fatalf("expected reused port %d, got %d", wantPort, got)
+	}
+}
