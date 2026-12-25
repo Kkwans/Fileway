@@ -55,6 +55,7 @@ type Command struct {
 	Hostname            string                  `json:"hostname"`
 	StorageKey          string                  `json:"storageKey"`
 	PreferCustomDerp    *bool                   `json:"preferCustomDerp,omitempty"`
+	ForceCustomDerp     *bool                   `json:"forceCustomDerp,omitempty"`
 	Query               string                  `json:"query"`
 	Scope               string                  `json:"scope"`
 	Search              string                  `json:"search"`
@@ -237,7 +238,11 @@ func (e *Engine) execute(c Command) (any, error) {
 		if c.PreferCustomDerp != nil {
 			prefer = *c.PreferCustomDerp
 		}
-		if _, err := n.SetPreferCustomDerp(ctx, prefer); err != nil {
+		force := false
+		if c.ForceCustomDerp != nil {
+			force = *c.ForceCustomDerp
+		}
+		if _, err := n.SetDerpPolicy(ctx, prefer, force); err != nil {
 			return nil, err
 		}
 		return map[string]string{"state": "Configured"}, nil
@@ -253,6 +258,30 @@ func (e *Engine) execute(c Command) (any, error) {
 			prefer = *c.PreferCustomDerp
 		}
 		return n.SetPreferCustomDerp(ctx, prefer)
+	case "network_set_derp_policy":
+		e.mu.Lock()
+		n := e.node
+		e.mu.Unlock()
+		if n == nil {
+			return nil, errors.New("embedded network is not configured")
+		}
+		prefer := true
+		if c.PreferCustomDerp != nil {
+			prefer = *c.PreferCustomDerp
+		}
+		force := false
+		if c.ForceCustomDerp != nil {
+			force = *c.ForceCustomDerp
+		}
+		return n.SetDerpPolicy(ctx, prefer, force)
+	case "network_speed_test":
+		e.mu.Lock()
+		n := e.node
+		e.mu.Unlock()
+		if n == nil {
+			return nil, errors.New("embedded network is not configured")
+		}
+		return n.SpeedTest(ctx)
 	case "network_start", "network_status", "network_logout", "network_stop":
 		e.mu.Lock()
 		n := e.node

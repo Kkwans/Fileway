@@ -107,7 +107,15 @@ func TestCustomDerpRegionsAndPreferenceToggle(t *testing.T) {
 		t.Fatalf("expected preferCustomDerp default true, got %+v (err=%v)", s, err)
 	}
 	s, err = n.SetPreferCustomDerp(context.Background(), false)
-	if err != nil || s.PreferCustomDerp {
+	if err != nil || s.PreferCustomDerp || s.ForceCustomDerp {
 		t.Fatalf("expected preferCustomDerp false after toggle, got %+v (err=%v)", s, err)
+	}
+	s, err = n.SetDerpPolicy(context.Background(), false, true)
+	if err != nil || !s.ForceCustomDerp || !s.PreferCustomDerp {
+		t.Fatalf("expected forceCustomDerp true to imply preferCustomDerp true, got %+v (err=%v)", s, err)
+	}
+	s, err = n.SetDerpPolicy(context.Background(), true, false)
+	if err != nil || s.ForceCustomDerp || !s.PreferCustomDerp {
+		t.Fatalf("expected smart custom policy after reset, got %+v (err=%v)", s, err)
 	}
 }
