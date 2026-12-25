@@ -97,7 +97,11 @@ public sealed partial class MainPage
     private void BrowserSearch_Opened(object sender, object args)
     {
         UpdateBrowserSearch();
-        DispatcherQueue.TryEnqueue(FocusBrowserSearchInput);
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            Controls.PaneMotion.RevealFromTrigger(BrowserSearchSurface, 1f, 0f);
+            FocusBrowserSearchInput();
+        });
     }
     private void BrowserSearch_Closed(object sender, object args)
     {

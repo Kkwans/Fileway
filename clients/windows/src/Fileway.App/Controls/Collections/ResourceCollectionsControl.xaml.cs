@@ -68,9 +68,9 @@ public sealed partial class ResourceCollectionsControl : UserControl, IDisposabl
         Fileway.App.Controls.FloatingNotice.Attach(_receiptWarningBar);
         _reconcileButton.Style = SurfaceGeometry.Style("FwSecondaryButtonStyle");
         _reconcileButton.HorizontalAlignment = HorizontalAlignment.Left;
-        ToolTipService.SetToolTip(_reconcileButton, "只核实上次写入结果，不会重新提交");
+        ToolTipService.SetToolTip(_reconcileButton, "查询上次操作结果，不会重复提交");
         CollectionStatusHost.Children.Add(_reconcileButton);
-        ToolTipService.SetToolTip(OpenButton, "核对并打开选中的收藏 (Enter)");
+        ToolTipService.SetToolTip(OpenButton, "打开选中的收藏 (Enter)");
         ToolTipService.SetToolTip(EditButton, "编辑选中的收藏或标签");
         ToolTipService.SetToolTip(RemoveButton, "移除选中的收藏或标签");
         _reconcileButton.Click += async (_, _) => await ReconcileUnknownAsync();
@@ -343,7 +343,7 @@ public sealed partial class ResourceCollectionsControl : UserControl, IDisposabl
             empty.Title = !connected ? "尚未连接" : _busy ? "正在读取收藏与标签…"
                 : _initialReadFailed ? "无法读取收藏与标签" : "尚未读取收藏与标签";
             empty.Description = !connected ? "连接服务器后可在这里管理收藏与标签。"
-                : _busy ? "" : "请刷新后查看当前账号的记录。";
+                : _busy ? "" : "点击刷新查看记录。";
             EmptyAction.Visibility = Visibility.Collapsed;
             return;
         }

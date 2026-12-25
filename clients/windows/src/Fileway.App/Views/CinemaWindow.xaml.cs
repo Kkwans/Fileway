@@ -42,6 +42,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
     private bool _savingDisplay;
     private bool? _changedSource;
     private WindowBounds? _bounds;
+    private int _navigationDirection;
     private CinemaScope _scope;
     private CinemaHome? _searchHome;
     private bool SearchIsAuthorized => !_closed && CinemaSearchCopy.CanSearch(_scope, _searchHome?.Scope);
@@ -286,6 +287,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
             SetSearchAuthorization(null);
         }
         _homeNavigationButton = null;
+        _navigationDirection = 0;
         _back.Clear(); _next.Clear(); Navigation.Children.Clear(); Utilities.Children.Clear();
         _pageCache.Clear();
         ClearArtworkCache();
@@ -300,6 +302,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
         if (_closed || !CanVisit(page)) return;
         RememberVisit(_back);
         _next.Clear();
+        _navigationDirection = 1;
         _page = page;
         _ = RenderAsync(catalogFocusAnchor);
     }
@@ -323,6 +326,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
         {
             if (!CanVisit(target)) continue;
             RememberVisit(destination);
+            _navigationDirection = ReferenceEquals(source, _back) ? -1 : 1;
             _page = target;
             _ = RenderAsync();
             return;
@@ -334,6 +338,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
     private void Refresh_Click(object sender, RoutedEventArgs args)
     {
         if (_page.Row == LibraryManagementRow && _managementOperationActive) return;
+        _navigationDirection = 0;
         _ = RenderAsync(preserveCurrentWhileRefreshing: true);
     }
     private void SubmitSearch(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
@@ -448,6 +453,9 @@ public sealed partial class CinemaWindow : Window, IDisposable
             {
                 Busy.IsActive = false;
                 Busy.Visibility = Visibility.Collapsed;
+                var direction = _navigationDirection;
+                _navigationDirection = 0;
+                if (direction != 0) PaneMotion.RevealDirectional(Sections, direction);
             }
         }
     }

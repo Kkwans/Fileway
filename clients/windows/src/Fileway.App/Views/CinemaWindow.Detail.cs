@@ -296,6 +296,7 @@ public sealed partial class CinemaWindow
             button.ClearValue(Control.BackgroundProperty);
             button.ClearValue(Control.ForegroundProperty);
             button.MinWidth = 148;
+            PaneMotion.AttachTactilePress(button, 0.976f);
         }
     }
 

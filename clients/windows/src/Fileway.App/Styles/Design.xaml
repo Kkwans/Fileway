@@ -18,7 +18,7 @@
       <SolidColorBrush x:Key="FwWorkspaceCaptionBrush" Color="#FF1C2028"/>
       <SolidColorBrush x:Key="FwWorkspaceFieldBrush" Color="#FF131820"/>
       <SolidColorBrush x:Key="FwWorkspaceFieldEdgeBrush" Color="#25FFFFFF"/>
-      <SolidColorBrush x:Key="FileContentEdgeBrush" Color="#17FFFFFF"/>
+      <SolidColorBrush x:Key="FileContentEdgeBrush" Color="#14FFFFFF"/>
       <SolidColorBrush x:Key="ToggleButtonBackgroundChecked" Color="#354356" />
       <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPointerOver" Color="#40516A" />
       <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPressed" Color="#304055" />
@@ -53,7 +53,7 @@
       <SolidColorBrush x:Key="FwSurfaceBrush" Color="#FF181B21" />
       <SolidColorBrush x:Key="FwSurfaceRaisedBrush" Color="#FF22262E" />
       <SolidColorBrush x:Key="FwSurfaceHoverBrush" Color="#FF2A2E36" />
-      <SolidColorBrush x:Key="FwStrokeBrush" Color="#1FFFFFFF" />
+      <SolidColorBrush x:Key="FwStrokeBrush" Color="#17FFFFFF" />
       <SolidColorBrush x:Key="FwStrokeStrongBrush" Color="#33FFFFFF" />
       <SolidColorBrush x:Key="FwTextPrimaryBrush" Color="#FFF0F2F5" />
       <SolidColorBrush x:Key="FwMenuHoverBrush" Color="#FF2A323D"/>
@@ -143,7 +143,7 @@
       <SolidColorBrush x:Key="FwSurfaceBrush" Color="#FFFFFFFF" />
       <SolidColorBrush x:Key="FwSurfaceRaisedBrush" Color="#FFFFFFFF" />
       <SolidColorBrush x:Key="FwSurfaceHoverBrush" Color="#FFF0F2F6" />
-      <SolidColorBrush x:Key="FwStrokeBrush" Color="#14000000" />
+      <SolidColorBrush x:Key="FwStrokeBrush" Color="#12000000" />
       <SolidColorBrush x:Key="FwStrokeStrongBrush" Color="#29000000" />
       <SolidColorBrush x:Key="FwTextPrimaryBrush" Color="#FF19212D" />
       <SolidColorBrush x:Key="FwMenuHoverBrush" Color="#FFEDF1F6"/>

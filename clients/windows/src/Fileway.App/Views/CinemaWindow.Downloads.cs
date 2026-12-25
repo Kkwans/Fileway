@@ -91,8 +91,8 @@ public sealed partial class CinemaWindow
             });
             if (available.Count == 0)
             {
-                Warn(unverified > 0 ? "这些片源的文件信息未通过原画下载核对。请刷新后重试。"
-                    : "没有获得原画下载授权的片源。");
+                Warn(unverified > 0 ? "这些版本暂不支持原画下载，请刷新后重试。"
+                    : "没有可下载的原画版本。");
                 return;
             }
             Dictionary<string, CinemaCard>? episodesById = null;
@@ -161,7 +161,7 @@ public sealed partial class CinemaWindow
             panel.Children.Add(Label(season == null ? "选择要下载的原画版本。开始前还会复核授权。"
                 : $"{season.Label} · 可任选单集、多集或全选本季；每集采用服务端推荐原画版本，开始前复核授权。", muted: true, lines: 3));
             if (unverified > 0)
-                panel.Children.Add(Label($"另有 {unverified} 个片源未通过原画下载核对，未列为可选。", muted: true, lines: 2));
+                panel.Children.Add(Label($"另有 {unverified} 个版本暂不支持原画下载。", muted: true, lines: 2));
             Button? toggleAll = null;
             if (season != null)
             {
@@ -240,7 +240,7 @@ public sealed partial class CinemaWindow
             if (selection.Length == 0) return;
             if (!CanDownload || selection.Any(version => service.OriginalChoice(version) != CinemaOriginalChoice.CanSelect))
             {
-                Warn("原画下载条件已变化，请重新核对后选择。");
+                Warn("下载状态已变化，请重新选择。");
                 return;
             }
             var names = selection.Select(service.GetDownloadName).ToArray();
@@ -313,7 +313,7 @@ public sealed partial class CinemaWindow
                     // The file was published. Never describe it as missing, silently claim an
                     // indexed copy, or use a later download to replay this failed update.
                     _transferStatus = $"已保存 {completed} / {versions.Length} 项 · 下载记录未保存";
-                    _transferDetail = "原画已保存，但未能记录本机副本。请核对所选目录。为避免记录遗漏，未继续下载后续文件。";
+                    _transferDetail = "文件已保存，但下载记录未更新，请检查保存目录。后续文件已暂停下载。";
                     return;
                 }
                 _copies.Clear();
@@ -328,8 +328,8 @@ public sealed partial class CinemaWindow
         {
             if (_closed) return;
             bool outcomeUnknown = error is FilewayException { Error.Code: ErrorCode.OutcomeUnknown };
-            _transferStatus = $"{(outcomeUnknown ? "下载结果待核实" : download.IsCancellationRequested ? "已取消" : "未能完成")} · 已保存 {completed} / {versions.Length}";
-            _transferDetail = outcomeUnknown ? "已保存的文件不受影响。请核对所选目录，确认是否留下临时文件。" :
+            _transferStatus = $"{(outcomeUnknown ? "下载状态未确认" : download.IsCancellationRequested ? "已取消" : "未能完成")} · 已保存 {completed} / {versions.Length}";
+            _transferDetail = outcomeUnknown ? "已保存的文件不受影响，请检查保存目录。" :
                 download.IsCancellationRequested ? "已保存文件不受影响。" : Explain(error);
         }
         finally

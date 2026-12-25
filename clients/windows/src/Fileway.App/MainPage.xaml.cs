@@ -148,6 +148,9 @@ public sealed partial class MainPage : Page, IDisposable
         InitializeRemoteTools();
         InitializeApplicationMenus();
         InitializeSettings();
+        Controls.PaneMotion.AttachTactilePress(ConnectButton, 0.982f);
+        Controls.PaneMotion.AttachTactilePress(NewButton, 0.976f);
+        Controls.PaneMotion.AttachTactilePress(WorkspacePreviewOpen, 0.976f);
         ApplyBrowserPresentation();
         Localization.CultureChanged += ApplyLocalization;
         Loaded += (_, _) => { ApplyTheme(); UpdateThumbnailContext(); };

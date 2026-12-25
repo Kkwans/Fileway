@@ -121,13 +121,13 @@
       </ResourceDictionary.ThemeDictionaries>
      </ResourceDictionary>
     </ListView.Resources>
-    <ListViewItem AutomationProperties.Name="外观与交互" MinHeight="42" CornerRadius="8"><StackPanel Orientation="Horizontal" Spacing="12"><ui:LucideIcon IconName="gear" Width="18" Height="18"/><TextBlock Text="外观与交互"/></StackPanel></ListViewItem>
-    <ListViewItem AutomationProperties.Name="文件浏览" MinHeight="42" CornerRadius="8"><StackPanel Orientation="Horizontal" Spacing="12"><ui:LucideIcon IconName="folder" Width="18" Height="18"/><TextBlock Text="文件浏览"/></StackPanel></ListViewItem>
-    <ListViewItem AutomationProperties.Name="播放与预览" MinHeight="42" CornerRadius="8"><StackPanel Orientation="Horizontal" Spacing="12"><ui:LucideIcon IconName="play" Width="18" Height="18"/><TextBlock Text="播放与预览"/></StackPanel></ListViewItem>
-    <ListViewItem AutomationProperties.Name="传输与缓存" MinHeight="42" CornerRadius="8"><StackPanel Orientation="Horizontal" Spacing="12"><ui:LucideIcon IconName="arrow-down-up" Width="18" Height="18"/><TextBlock Text="传输与缓存"/></StackPanel></ListViewItem>
-    <ListViewItem AutomationProperties.Name="连接与安全" MinHeight="42" CornerRadius="8"><StackPanel Orientation="Horizontal" Spacing="12"><ui:LucideIcon IconName="plug" Width="18" Height="18"/><TextBlock Text="连接与安全"/></StackPanel></ListViewItem>
-    <ListViewItem AutomationProperties.Name="本地服务端" MinHeight="42" CornerRadius="8"><StackPanel Orientation="Horizontal" Spacing="12"><ui:LucideIcon IconName="server" Width="18" Height="18"/><TextBlock Text="本地服务端"/></StackPanel></ListViewItem>
-    <ListViewItem AutomationProperties.Name="关于与更新" MinHeight="42" CornerRadius="8"><StackPanel Orientation="Horizontal" Spacing="12"><ui:LucideIcon IconName="info" Width="18" Height="18"/><TextBlock Text="关于与更新"/></StackPanel></ListViewItem>
+    <ListViewItem AutomationProperties.Name="外观与交互" MinHeight="42" CornerRadius="8"><StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center"><ui:LucideIcon IconName="gear" Width="18" Height="18" VerticalAlignment="Center"/><TextBlock Text="外观与交互" VerticalAlignment="Center"/></StackPanel></ListViewItem>
+    <ListViewItem AutomationProperties.Name="文件浏览" MinHeight="42" CornerRadius="8"><StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center"><ui:LucideIcon IconName="folder" Width="18" Height="18" VerticalAlignment="Center"/><TextBlock Text="文件浏览" VerticalAlignment="Center"/></StackPanel></ListViewItem>
+    <ListViewItem AutomationProperties.Name="播放与预览" MinHeight="42" CornerRadius="8"><StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center"><ui:LucideIcon IconName="play" Width="18" Height="18" VerticalAlignment="Center"/><TextBlock Text="播放与预览" VerticalAlignment="Center"/></StackPanel></ListViewItem>
+    <ListViewItem AutomationProperties.Name="传输与缓存" MinHeight="42" CornerRadius="8"><StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center"><ui:LucideIcon IconName="arrow-down-up" Width="18" Height="18" VerticalAlignment="Center"/><TextBlock Text="传输与缓存" VerticalAlignment="Center"/></StackPanel></ListViewItem>
+    <ListViewItem AutomationProperties.Name="连接与安全" MinHeight="42" CornerRadius="8"><StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center"><ui:LucideIcon IconName="plug" Width="18" Height="18" VerticalAlignment="Center"/><TextBlock Text="连接与安全" VerticalAlignment="Center"/></StackPanel></ListViewItem>
+    <ListViewItem AutomationProperties.Name="本地服务端" MinHeight="42" CornerRadius="8"><StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center"><ui:LucideIcon IconName="server" Width="18" Height="18" VerticalAlignment="Center"/><TextBlock Text="本地服务端" VerticalAlignment="Center"/></StackPanel></ListViewItem>
+    <ListViewItem AutomationProperties.Name="关于与更新" MinHeight="42" CornerRadius="8"><StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center"><ui:LucideIcon IconName="info" Width="18" Height="18" VerticalAlignment="Center"/><TextBlock Text="关于与更新" VerticalAlignment="Center"/></StackPanel></ListViewItem>
    </ListView>
   </Grid>
   <Border x:Name="SettingsCanvas" Grid.Column="1" Background="{ThemeResource FileContentSurfaceBrush}" Padding="32,14,32,16">
@@ -294,19 +294,12 @@
                 Style="{StaticResource AccentButtonStyle}" MinHeight="36" Padding="16,6" CornerRadius="8"
                 AutomationProperties.AutomationId="OpenConnectionFromSettings" Content="打开连接页"/>
        </StackPanel>
-       <!-- Use a single unscaled, non-interactive server motif. Its appearance never implies connectivity. -->
-       <Grid Grid.Column="1" Width="112" Height="82" Margin="0,0,6,0" VerticalAlignment="Center"
-             IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
-        <Path Fill="{ThemeResource FwSelectionBrush}" Data="M6,57 L53,43 Q57,42 61,43 L106,57 Q112,60 106,63 L61,78 Q57,79 53,78 L6,63 Q0,60 6,57 Z"/>
-        <Path Stroke="{ThemeResource FwSelectionStrokeBrush}" StrokeThickness="1" Fill="{ThemeResource FileContentSurfaceBrush}"
-              Data="M14,28 Q14,24 18,23 H94 Q98,24 98,28 V56 Q98,61 93,61 H19 Q14,61 14,56 Z"/>
-        <Path Stroke="{ThemeResource FwSelectionStrokeBrush}" StrokeThickness="1" Fill="{ThemeResource FwSelectionBrush}"
-              Data="M14,25 L28,9 Q30,7 34,7 H79 Q82,7 84,9 L98,25 Z"/>
-        <Path Stroke="{ThemeResource FwSelectionStrokeBrush}" StrokeThickness="1" Data="M15,43 H97"/>
-        <Path Stroke="{ThemeResource FwPrimaryButtonBackgroundBrush}" StrokeThickness="2.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-              Data="M25,34 H46 M25,52 H46"/>
-        <Path Fill="{ThemeResource FwSelectionStrokeBrush}" Data="M78,32 H81 V36 H78 Z M85,32 H88 V36 H85 Z M78,50 H81 V54 H78 Z M85,50 H88 V54 H85 Z"/>
-       </Grid>
+       <Border Grid.Column="1" Width="56" Height="56" CornerRadius="14" VerticalAlignment="Center"
+               Background="{ThemeResource FwSelectionBrush}" BorderBrush="{ThemeResource FwSelectionStrokeBrush}" BorderThickness="1"
+               IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
+        <ui:LucideIcon IconName="server" Width="26" Height="26" HorizontalAlignment="Center" VerticalAlignment="Center"
+                       Foreground="{ThemeResource FwCurrentRailText}"/>
+       </Border>
       </Grid>
       <Button x:Name="ServerToolsButton" Visibility="Collapsed" IsEnabled="False" Click="ServerTools_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" MinHeight="50" Height="Auto" Padding="12,10" Style="{StaticResource FwNavigationButtonStyle}" AutomationProperties.Name="存储工具" >
        <Grid ColumnSpacing="14"><Grid.ColumnDefinitions><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/><ColumnDefinition Width="20"/></Grid.ColumnDefinitions>

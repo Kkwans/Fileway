@@ -379,7 +379,7 @@
    </Grid>
   </DataTemplate>
   <Style x:Key="BrowserMosaicItemStyle" TargetType="GridViewItem" BasedOn="{StaticResource FwGridViewItemStyle}">
-   <Setter Property="CornerRadius" Value="10"/>
+   <Setter Property="CornerRadius" Value="12"/>
    <Setter Property="Margin" Value="2,4"/>
    <Setter Property="Padding" Value="0"/>
    <Setter Property="Background" Value="Transparent"/>
@@ -666,7 +666,7 @@
       <TextBox x:Name="PathBox" Grid.ColumnSpan="3" Visibility="Collapsed" Height="36" MinHeight="32" Padding="12,6" Margin="-12,0,0,0" CornerRadius="9"
                VerticalAlignment="Center" KeyDown="PathBox_KeyDown" LostFocus="PathBox_LostFocus" AutomationProperties.Name="目录路径，按 Enter 导航，Esc 取消" PlaceholderText="输入目录路径" ToolTipService.ToolTip="Enter 导航，Esc 取消"/>
       <Button x:Name="EditPathButton" Grid.Column="2" HorizontalAlignment="Right" Margin="4,0,0,0"
-              Style="{StaticResource BrowserNavigationButtonStyle}" Click="EditPath_Click" GotFocus="EditPathButton_FocusChanged"
+              Style="{StaticResource BrowserNavigationButtonStyle}" CornerRadius="7" Click="EditPath_Click" GotFocus="EditPathButton_FocusChanged"
               LostFocus="EditPathButton_FocusChanged" AutomationProperties.Name="编辑路径" ToolTipService.ToolTip="编辑路径 (Ctrl+L)">
        <ui:LucideIcon x:Name="EditPathGlyph" IconName="pencil-simple" Width="15" Height="15" Opacity="0" Foreground="{ThemeResource FwTextSecondaryBrush}"/>
       </Button>
@@ -730,7 +730,7 @@
        <TextBlock x:Name="BrowserSearchHint" Margin="4,0,0,0" Style="{StaticResource FwCaptionTextStyle}" FontSize="13"
                   VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" Typography.NumeralAlignment="Tabular" TextWrapping="Wrap"/>
        <Button x:Name="SearchSubfoldersButton" Grid.Column="1" Style="{StaticResource FwTextIconButtonStyle}"
-               HorizontalAlignment="Right" MinHeight="34" Height="Auto" Padding="8,4" FontSize="13" CornerRadius="7"
+               HorizontalAlignment="Right" MinHeight="34" Height="Auto" Padding="8,4" FontSize="13" CornerRadius="8"
                Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
                Click="SearchSubfolders_Click" IsEnabled="False">
         <StackPanel Orientation="Horizontal" Spacing="7">
@@ -1099,9 +1099,9 @@
        </ResourceDictionary.ThemeDictionaries>
       </ResourceDictionary>
      </Grid.Resources>
-      <Grid Padding="16,0,0,0">
+      <Grid Padding="20,0,16,0">
        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-       <Grid MinHeight="42" Padding="0,3" Margin="0,0,0,10">
+       <Grid MinHeight="44" Padding="0,4" Margin="0,0,0,10">
        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="36"/></Grid.ColumnDefinitions>
        <TextBlock x:Name="WorkspacePreviewHeading" Text="文件预览" FontSize="16" FontWeight="Bold" Margin="0,0,0,2" Foreground="{ThemeResource FwTextPrimaryBrush}"
                   VerticalAlignment="Center" TextWrapping="Wrap"/>
@@ -1368,7 +1368,7 @@
     <Border x:Name="ConnectionGlow" Background="{ThemeResource WelcomeGlow}" IsHitTestVisible="False"/>
     <ScrollViewer x:Name="ConnectionFormScroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                   AutomationProperties.AutomationId="ConnectionFormScroller">
-     <Grid x:Name="ConnectionFormGrid" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="20,16" ColumnSpacing="28">
+     <Grid x:Name="ConnectionFormGrid" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24,16" ColumnSpacing="48">
       <Grid.ColumnDefinitions>
        <ColumnDefinition x:Name="ConnectionBrandColumn" Width="376"/>
        <ColumnDefinition x:Name="ConnectionCardColumn" Width="496"/>
@@ -1379,20 +1379,21 @@
               Source="ms-appx:///Assets/Welcome.png" Stretch="Uniform" Opacity="{ThemeResource WelcomeArtOpacity}"
               IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
        <TextBlock x:Name="ConnectionBrandTitle" Style="{StaticResource FwTitleTextStyle}" FontSize="32" FontWeight="Bold" HorizontalAlignment="Stretch" TextAlignment="Center"
-                  Foreground="{ThemeResource FwTextPrimaryBrush}" AutomationProperties.HeadingLevel="Level1"
+                  Margin="0,8,0,0" Foreground="{ThemeResource FwTextPrimaryBrush}" AutomationProperties.HeadingLevel="Level1"
                   AutomationProperties.AutomationId="ConnectionBrandTitle"/>
       </StackPanel>
       <Border x:Name="ConnectionFormCard" Grid.Column="1" Padding="44,36" VerticalAlignment="Center"
               Background="{ThemeResource WelcomeCardBrush}" BorderBrush="{ThemeResource WelcomeLineBrush}" BorderThickness="1"
-              CornerRadius="18" AutomationProperties.AutomationId="ConnectionFormCard">
+              CornerRadius="18" Translation="0,0,28" AutomationProperties.AutomationId="ConnectionFormCard">
+       <Border.Shadow><ThemeShadow/></Border.Shadow>
       <StackPanel x:Name="ConnectionFormFields" Spacing="16" HorizontalAlignment="Stretch">
        <TextBlock x:Name="ConnectionModeTitle" Text="连接服务器" Margin="0,0,0,6" FontSize="24" FontWeight="Bold"
                   Foreground="{ThemeResource FwTextPrimaryBrush}" AutomationProperties.HeadingLevel="Level2" AutomationProperties.AutomationId="ConnectionModeTitle"/>
        <Grid x:Name="SavedConnectionsPanel" ColumnSpacing="8" Visibility="Collapsed">
         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-        <ui:ChoiceBox x:Name="SavedConnectionBox" CornerRadius="7" Background="{ThemeResource WelcomeInputBrush}" BorderBrush="{ThemeResource WelcomeFieldEdgeBrush}" PlaceholderText="已保存的连接" DisplayMemberPath="Label" HorizontalAlignment="Stretch" SelectionChanged="SavedConnection_Changed" AutomationProperties.Name="已保存连接"/>
-        <Button x:Name="NewConnectionButton" CornerRadius="7" Background="{ThemeResource WelcomeSavedBrush}" BorderBrush="{ThemeResource WelcomeFieldEdgeBrush}" Grid.Column="1" Content="新建" Click="NewConnection_Click" IsEnabled="False" Style="{StaticResource FwSecondaryButtonStyle}" AutomationProperties.Name="新建连接"/>
-        <Button x:Name="ForgetSavedButton" CornerRadius="7" Background="{ThemeResource WelcomeSavedBrush}" BorderBrush="{ThemeResource WelcomeFieldEdgeBrush}" Grid.Column="2" Content="忘记" Click="ForgetSaved_Click" Style="{StaticResource FwSecondaryButtonStyle}" AutomationProperties.Name="忘记连接"/>
+        <ui:ChoiceBox x:Name="SavedConnectionBox" CornerRadius="8" Background="{ThemeResource WelcomeInputBrush}" BorderBrush="{ThemeResource WelcomeFieldEdgeBrush}" PlaceholderText="已保存的连接" DisplayMemberPath="Label" HorizontalAlignment="Stretch" SelectionChanged="SavedConnection_Changed" AutomationProperties.Name="已保存连接"/>
+        <Button x:Name="NewConnectionButton" CornerRadius="8" Background="{ThemeResource WelcomeSavedBrush}" BorderBrush="{ThemeResource WelcomeFieldEdgeBrush}" Grid.Column="1" Content="新建" Click="NewConnection_Click" IsEnabled="False" Style="{StaticResource FwSecondaryButtonStyle}" AutomationProperties.Name="新建连接"/>
+        <Button x:Name="ForgetSavedButton" CornerRadius="8" Background="{ThemeResource WelcomeSavedBrush}" BorderBrush="{ThemeResource WelcomeFieldEdgeBrush}" Grid.Column="2" Content="忘记" Click="ForgetSaved_Click" Style="{StaticResource FwSecondaryButtonStyle}" AutomationProperties.Name="忘记连接"/>
        </Grid>
        <StackPanel Spacing="6">
         <Grid ColumnSpacing="8">
@@ -1400,7 +1401,7 @@
          <TextBlock Style="{StaticResource ConnectionFieldLabelStyle}" Text="服务器地址"/>
          <TextBlock x:Name="AddressHint" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource FwDangerTextStyle}" HorizontalAlignment="Right" TextAlignment="Right" AutomationProperties.LiveSetting="Polite"/>
         </Grid>
-        <TextBox x:Name="ServerBox" Height="40" CornerRadius="7" Background="{ThemeResource WelcomeInputBrush}" BorderBrush="{ThemeResource WelcomeFieldEdgeBrush}" PlaceholderText="https://nas.example.com" TextChanged="ConnectionDraftChanged" InputScope="Url"
+        <TextBox x:Name="ServerBox" Height="40" CornerRadius="8" Background="{ThemeResource WelcomeInputBrush}" BorderBrush="{ThemeResource WelcomeFieldEdgeBrush}" PlaceholderText="https://nas.example.com" TextChanged="ConnectionDraftChanged" InputScope="Url"
                  AutomationProperties.HelpText="请填写 HTTP 或 HTTPS 服务地址，不包含账号、查询参数或片段。"
                  KeyDown="ConnectionField_KeyDown" Style="{StaticResource FwTextBoxStyle}" AutomationProperties.Name="服务器地址" AutomationProperties.AutomationId="ServerBox"/>
        </StackPanel>
@@ -1409,7 +1410,7 @@
          <TextBlock Text="连接名称" Style="{StaticResource ConnectionFieldLabelStyle}"/>
          <TextBlock Text="可选" VerticalAlignment="Center" Style="{StaticResource FwCaptionTextStyle}"/>
         </StackPanel>
-        <TextBox x:Name="ConnectionNameBox" Height="40" CornerRadius="7" Background="{ThemeResource WelcomeInputBrush}" BorderBrush="{ThemeResource WelcomeFieldEdgeBrush}" PlaceholderText="例如：家庭 NAS" TextChanged="ConnectionDraftChanged"
+        <TextBox x:Name="ConnectionNameBox" Height="40" CornerRadius="8" Background="{ThemeResource WelcomeInputBrush}" BorderBrush="{ThemeResource WelcomeFieldEdgeBrush}" PlaceholderText="例如：家庭 NAS" TextChanged="ConnectionDraftChanged"
                  KeyDown="ConnectionField_KeyDown" Style="{StaticResource FwTextBoxStyle}" AutomationProperties.Name="连接名称，可选" AutomationProperties.AutomationId="ConnectionNameBox"/>
        </StackPanel>
        <StackPanel Spacing="6">
@@ -1417,14 +1418,14 @@
          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
          <StackPanel Spacing="6">
           <TextBlock Text="连接方式" Style="{StaticResource ConnectionFieldLabelStyle}"/>
-          <ui:ChoiceBox x:Name="ConnectionNetworkBox" Height="40" CornerRadius="7" Background="{ThemeResource WelcomeInputBrush}" BorderBrush="{ThemeResource WelcomeFieldEdgeBrush}" SelectedIndex="0" HorizontalAlignment="Stretch"
+          <ui:ChoiceBox x:Name="ConnectionNetworkBox" Height="40" CornerRadius="8" Background="{ThemeResource WelcomeInputBrush}" BorderBrush="{ThemeResource WelcomeFieldEdgeBrush}" SelectedIndex="0" HorizontalAlignment="Stretch"
                         SelectionChanged="ConnectionNetwork_Changed" AutomationProperties.Name="连接方式" AutomationProperties.AutomationId="ConnectionNetworkMode">
            <ComboBoxItem Content="系统网络（直接）"/><ComboBoxItem Content="系统 Tailscale"/><ComboBoxItem Content="内嵌 Tailscale"/>
           </ui:ChoiceBox>
          </StackPanel>
          <StackPanel Grid.Column="1" Spacing="6">
           <TextBlock Style="{StaticResource ConnectionFieldLabelStyle}" Text="认证方式"/>
-          <ui:ChoiceBox x:Name="AuthenticationBox" Height="40" CornerRadius="7" Background="{ThemeResource WelcomeInputBrush}" BorderBrush="{ThemeResource WelcomeFieldEdgeBrush}" SelectedIndex="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" SelectionChanged="Authentication_Changed" AutomationProperties.Name="认证方式">
+          <ui:ChoiceBox x:Name="AuthenticationBox" Height="40" CornerRadius="8" Background="{ThemeResource WelcomeInputBrush}" BorderBrush="{ThemeResource WelcomeFieldEdgeBrush}" SelectedIndex="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" SelectionChanged="Authentication_Changed" AutomationProperties.Name="认证方式">
            <ComboBoxItem Content="账号密码"/><ComboBoxItem Content="无需认证"/>
           </ui:ChoiceBox>
          </StackPanel>
@@ -1487,7 +1488,7 @@
                 AutomationProperties.AutomationId="LoginNotice"/>
        <Grid>
         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-        <Button x:Name="ConnectButton" Content="连接并浏览" HorizontalAlignment="Stretch" Height="42" CornerRadius="8"
+        <Button x:Name="ConnectButton" Content="连接并浏览" HorizontalAlignment="Stretch" Height="42" CornerRadius="10"
                 Style="{StaticResource AccentButtonStyle}" FontWeight="SemiBold" Click="Connect_Click" IsEnabled="False" AutomationProperties.AutomationId="ConnectButton">
          <Button.Resources>
           <ResourceDictionary>

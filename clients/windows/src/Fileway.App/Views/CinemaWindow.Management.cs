@@ -767,7 +767,7 @@ public sealed partial class CinemaWindow
         if (await ManagementDialogAsync("核对关联变更", summary, "确认关联", "取消", token) != ContentDialogResult.Primary) return "";
         bool verified = await GuardManagementWriteAsync(card.Ref.Scope, ["mapping", card.Ref.LibraryId, card.Ref.ItemId],
             () => service.ConfirmSeriesAsync(preview, token), token);
-        return verified ? "关联已确认，回读的修订版本一致。" : "服务器已确认关联，暂未核实最新版本。请刷新后检查，勿重复提交。";
+        return verified ? "目录关联已生效。" : "关联已提交，请刷新查看最新状态。";
     }
 
     private static async Task<T> GuardManagementWriteAsync<T>(CinemaScope scope, string[] target, Func<Task<T>> submit, CancellationToken token)
