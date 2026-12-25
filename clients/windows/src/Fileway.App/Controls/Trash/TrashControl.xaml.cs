@@ -65,7 +65,46 @@ public sealed partial class TrashControl : UserControl, IDisposable
         if (_disposed || Visibility != Visibility.Visible || Busy || _session is null) return;
         var epoch = _epoch; _feedback = null;
         StatusToast.IsOpen = false;
+        if (_controller.HasLoadedItems)
+        {
+            var beforeItems = _controller.Items;
+            var beforeOps = _controller.UnresolvedOperations;
+            try
+            {
+                await _controller.RefreshAsync();
+            }
+            catch (Exception)
+            {
+                if (Current(epoch)) SetFeedback("操作未能完成", "请刷新并核实结果，不要重复提交。", InfoBarSeverity.Warning);
+                if (Current(epoch)) Render(synchronize: false);
+                return;
+            }
+            if (!Current(epoch)) return;
+            if (_controller.ReadError is null && _controller.OperationsError is null &&
+                AreTrashEquivalent(beforeItems, _controller.Items) &&
+                beforeOps.Count == _controller.UnresolvedOperations.Count)
+            {
+                Render(synchronize: false);
+                return;
+            }
+            Render(synchronize: true);
+            return;
+        }
         await RunAsync(() => _controller.RefreshAsync(), epoch);
+    }
+
+    private static bool AreTrashEquivalent(IReadOnlyList<TrashItem> left, IReadOnlyList<TrashItem> right)
+    {
+        if (left.Count != right.Count) return false;
+        for (int i = 0; i < left.Count; i++)
+        {
+            var a = left[i];
+            var b = right[i];
+            if (a.Reference != b.Reference || a.DisplayPath != b.DisplayPath || a.Status != b.Status ||
+                a.Size != b.Size || a.SizeState != b.SizeState)
+                return false;
+        }
+        return true;
     }
     private async Task RunAsync(Func<Task> action, long epoch)
     {

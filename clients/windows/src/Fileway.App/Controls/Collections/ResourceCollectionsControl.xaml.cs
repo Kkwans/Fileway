@@ -127,10 +127,13 @@ public sealed partial class ResourceCollectionsControl : UserControl, IDisposabl
     public async Task RefreshAsync(bool notify = false)
     {
         if (_busy || Capture() is not { } scope) return;
-        _busy = true; UpdateCommands();
+        bool silent = !notify && _snapshot is not null;
+        var before = _snapshot;
+        _busy = true;
+        if (!silent) UpdateCommands();
         try
         {
-            await ReadSnapshotAsync(scope);
+            await ReadSnapshotAsync(scope, silent);
             if (!Current(scope)) return;
             AccountState(scope.Account).RequiresRefresh = false; RestoreAccountWriteState();
             if (_unknownWrite) ShowStatus("已刷新服务器记录，上次写入仍未确认。普通刷新不会解除写入保护，请核实上次结果，勿重复提交。", InfoBarSeverity.Warning);
@@ -141,20 +144,29 @@ public sealed partial class ResourceCollectionsControl : UserControl, IDisposabl
         {
             if (!Current(scope)) return;
             _initialReadFailed = _snapshot is null;
-            ShowStatus($"刷新失败：{MainPage.ErrorMessage(exception)}", InfoBarSeverity.Error);
+            if (!silent || before is null)
+                ShowStatus($"刷新失败：{MainPage.ErrorMessage(exception)}", InfoBarSeverity.Error);
         }
-        finally { if (Current(scope)) { _busy = false; UpdateCommands(); } }
+        finally { if (Current(scope)) { _busy = false; if (!silent) UpdateCommands(); } }
     }
 
-    private async Task ReadSnapshotAsync(Scope scope)
+    private async Task ReadSnapshotAsync(Scope scope, bool silent = false)
     {
         var snapshot = await _service!.GetCollectionsAsync(scope.Account, scope.Token);
         if (!Current(scope)) return;
         if (snapshot.Account != scope.Account || snapshot.Favorites.Any(item => item.Account != scope.Account || item.Reference.Resource is { } resource && resource.Account != scope.Account) ||
             snapshot.FavoriteGroups.Any(item => item.Account != scope.Account) || snapshot.Tags.Any(item => item.Account != scope.Account || item.Resources.Any(reference => reference.Resource is { } resource && resource.Account != scope.Account)))
             throw new FilewayException(new ErrorInfo(ErrorCode.ProtocolMismatch, "收藏或标签的账号身份不匹配。"));
+        bool unchanged = silent && _snapshot is not null &&
+            _snapshot.Favorites.Count == snapshot.Favorites.Count &&
+            _snapshot.FavoriteGroups.Count == snapshot.FavoriteGroups.Count &&
+            _snapshot.Tags.Count == snapshot.Tags.Count &&
+            _snapshot.Favorites.SequenceEqual(snapshot.Favorites) &&
+            _snapshot.FavoriteGroups.SequenceEqual(snapshot.FavoriteGroups) &&
+            _snapshot.Tags.SequenceEqual(snapshot.Tags);
         _initialReadFailed = false;
         _snapshot = snapshot;
+        if (unchanged) return;
         Render();
         SnapshotChanged?.Invoke(this, snapshot);
     }

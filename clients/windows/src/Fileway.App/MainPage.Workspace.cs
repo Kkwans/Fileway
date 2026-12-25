@@ -66,6 +66,11 @@ public sealed partial class MainPage
 
         var next = trail[^1];
         var current = SnapshotFolder();
+        if (current is not null)
+        {
+            _directoryCache.RememberViewState(session, current.Folder,
+                new BrowserDirectoryCache.DirectoryViewState(current.Filter, current.Selection, current.FirstVisible, current.Preferences));
+        }
         var same = current is not null && current.Matches(session, next);
         _history.Leave(current, next);
         _trail.Clear();
@@ -80,7 +85,13 @@ public sealed partial class MainPage
     private async Task NavigateHistoryAsync(bool forward, bool keyboard = false)
     {
         if (!BrowserReady) return;
-        var target = _history.Move(SnapshotFolder(), forward);
+        var currentSnapshot = SnapshotFolder();
+        if (currentSnapshot is not null && _session is { } currentSession)
+        {
+            _directoryCache.RememberViewState(currentSession, currentSnapshot.Folder,
+                new BrowserDirectoryCache.DirectoryViewState(currentSnapshot.Filter, currentSnapshot.Selection, currentSnapshot.FirstVisible, currentSnapshot.Preferences));
+        }
+        var target = _history.Move(currentSnapshot, forward);
         if (target is null) { UpdateFolderCommands(); return; }
         _trail.Clear();
         _trail.AddRange(target.Trail);

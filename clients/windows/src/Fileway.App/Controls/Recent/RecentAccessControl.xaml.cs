@@ -51,10 +51,34 @@ public sealed partial class RecentAccessControl : UserControl, IDisposable
     public async Task RefreshAsync()
     {
         if (_disposed || Visibility != Visibility.Visible || _controller.IsLoading) return;
+        bool silent = _controller.HasLoaded;
+        var before = _controller.Items;
         var pending = _controller.RefreshAsync();
-        Render(synchronizeRows: false);
+        if (!silent) Render(synchronizeRows: false);
         await pending;
-        if (!_disposed && Visibility == Visibility.Visible) Render();
+        if (!_disposed && Visibility == Visibility.Visible)
+        {
+            if (silent && _controller.ViewError is null && ReferenceEquals(before, _controller.Items))
+                return;
+            if (silent && _controller.ViewError is null && AreRecentEquivalent(before, _controller.Items))
+                return;
+            Render(synchronizeRows: _controller.ViewError is null || _rows.Count == 0);
+        }
+    }
+
+    private static bool AreRecentEquivalent(IReadOnlyList<RecentAccessEntry> left, IReadOnlyList<RecentAccessEntry> right)
+    {
+        if (left.Count != right.Count) return false;
+        for (int i = 0; i < left.Count; i++)
+        {
+            var a = left[i];
+            var b = right[i];
+            if (a.Id != b.Id || a.Account != b.Account || a.IsDirectory != b.IsDirectory ||
+                a.AccessedAt != b.AccessedAt || a.DisplayName != b.DisplayName ||
+                a.DisplayPath != b.DisplayPath || a.Resource?.WirePath != b.Resource?.WirePath)
+                return false;
+        }
+        return true;
     }
 
     public void SuspendView()

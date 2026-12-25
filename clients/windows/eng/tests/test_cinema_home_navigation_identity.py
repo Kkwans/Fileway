@@ -42,8 +42,9 @@ class CinemaHomeNavigationIdentity(unittest.TestCase):
         self.assertLess(changed.index("Navigation.Children.Clear();"), changed.index("_ = RenderAsync();"))
         current = "CinemaSearchCopy.StateIsCurrent(requested, _scope, _closed, token.IsCancellationRequested)"
         self.assertIn(current, HOME)
-        self.assertLess(HOME.rindex(current), HOME.index("ShowNavigation(home);"))
-        self.assertLess(HOME.index("if (home.Scope != requested)"), HOME.index("ShowNavigation(home);"))
+        cold_home = HOME.split("// Until this Home response is confirmed", 1)[1].split("if (_scope.Source == CinemaSource.UGreen)", 1)[0]
+        self.assertLess(cold_home.rindex(current), cold_home.index("ShowNavigation(home);"))
+        self.assertLess(cold_home.index("if (home.Scope != requested)"), cold_home.index("ShowNavigation(home);"))
         self.assertEqual(SHELL.count("ShowNavigation(home);"), 1)
 
 

@@ -22,7 +22,7 @@ class HomeRailShortcutStateContract(unittest.TestCase):
 
     def test_shared_card_shortcut_keeps_resume_semantics_separate_from_episode_play(self):
         self.assertIn("homeRail: true", section(source("xaml"), "private async Task HomeAsync(", "if (Sections.Children.Count == 0)"))
-        green = section(source("Discovery"), "private async Task GreenSectionsAsync(", "private sealed record CatalogFacetLabels")
+        green = section(source("Discovery"), "private async Task<IReadOnlyList<CinemaPageCache.HomeLibraryShelf>> GreenSectionsAsync(", "private sealed record CatalogFacetLabels")
         self.assertEqual(green.count("homeRail: true"), 1)
         self.assertEqual(source("Discovery").count("homeRail: true"), 1)
         self.assertRegex(self.presentation, r"RailSection\([\s\S]+?bool homeRail = false\)")

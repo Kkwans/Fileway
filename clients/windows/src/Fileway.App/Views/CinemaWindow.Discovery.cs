@@ -14,12 +14,12 @@ public sealed partial class CinemaWindow
 {
     private enum SearchKind { Works, People, Collections }
 
-    private async Task GreenSectionsAsync(CinemaHome home, CancellationToken token)
+    private async Task<IReadOnlyList<CinemaPageCache.HomeLibraryShelf>> GreenSectionsAsync(CinemaHome home, CancellationToken token)
     {
         if (home.Libraries.Count == 0)
         {
             ShowHomeEmptyState(home, token);
-            return;
+            return [];
         }
         // Keep the order in the source response. Each section completes and retries independently.
         var slots = home.Libraries.Take(4).Select(library => (library, slot: new ContentControl
@@ -27,14 +27,16 @@ public sealed partial class CinemaWindow
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             Content = Label($"正在读取 {library.Name}…", muted: true),
         })).ToArray();
+        var shelves = new CinemaPageCache.HomeLibraryShelf?[slots.Length];
         foreach (var (_, slot) in slots) Sections.Children.Add(slot);
         bool showingHero = false;
-        async Task FillAsync(CinemaLibrary library, ContentControl slot)
+        async Task FillAsync(int index, CinemaLibrary library, ContentControl slot)
         {
             try
             {
                 var items = await _service.BrowseAsync(library, null, token);
                 if (token.IsCancellationRequested) return;
+                shelves[index] = new CinemaPageCache.HomeLibraryShelf(library, items.Items);
                 if (!showingHero && !RowHidden("hero") && items.Items.Any(c => c.Backdrop != null))
                 {
                     showingHero = true;
@@ -53,12 +55,13 @@ public sealed partial class CinemaWindow
                 retry.Children.Add(Command("重新读取 " + library.Name, () =>
                 {
                     slot.Content = Label("正在读取…");
-                    _ = FillAsync(library, slot);
+                    _ = FillAsync(index, library, slot);
                 }));
                 slot.Content = retry;
             }
         }
-        await Task.WhenAll(slots.Select(x => FillAsync(x.library, x.slot)));
+        await Task.WhenAll(slots.Select((x, index) => FillAsync(index, x.library, x.slot)));
+        return shelves.Where(s => s is not null).Cast<CinemaPageCache.HomeLibraryShelf>().ToArray();
     }
 
     private sealed record CatalogFacetLabels(CinemaFacet? Genre, CinemaFacet? Country);

@@ -12,13 +12,13 @@ LOAD = CATALOG.split("async Task LoadPageAsync(string? next)", 1)[1]
 
 class CinemaCatalogInitialStatus(unittest.TestCase):
     def test_works_first_page_replaces_only_global_visual(self):
-        self.assertLess(CATALOG.index("await AppendSubjectsAsync(route, token);"), CATALOG.index("if (firstPageStatus)"))
-        self.assertIn("bool firstPageStatus = next == null && OwnsInitialStatus();", LOAD)
+        self.assertLess(CATALOG.index("await AppendSubjectsAsync(route, token);"), CATALOG.index("if (firstPageStatus && !read.IsCompleted)"))
+        self.assertIn("bool firstPageStatus = next == null && cachedCatalog is null && OwnsInitialStatus();", LOAD)
         self.assertEqual(CATALOG.count("Busy.Visibility ="), 1)
         self.assertNotIn("Busy.IsActive =", CATALOG)
         self.assertLess(LOAD.index("Busy.Visibility ="), LOAD.index("await Task.WhenAny(read, delay)"))
-        self.assertIn("Busy.Visibility = Visibility.Visible;", SHELL)
-        self.assertIn("Busy.IsActive = true;", SHELL)
+        self.assertIn("Busy.Visibility = warmCache ? Visibility.Collapsed : Visibility.Visible;", SHELL)
+        self.assertIn("Busy.IsActive = !warmCache;", SHELL)
 
     def test_read_and_reveal_share_bounded_ownership(self):
         self.assertIn("const int initialStatusDelayMilliseconds = 250;", CATALOG)

@@ -33,7 +33,7 @@ class BrowserHistoryCancelBoundary(unittest.TestCase):
 
     def test_existing_listing_cancellation_retry_and_pending_visit_fences_remain(self):
         self.assertIn('_loadStateTitle = "加载已取消";', self.outer)
-        self.assertIn("finally { if (CurrentLoad()) { SetLoading(false); ApplyFilter(); } }", self.outer)
+        self.assertIn("finally { if (CurrentLoad() && !silentMode) { SetLoading(false); ApplyFilter(); } }", self.outer)
         self.assertIn("else if (loaded && !token.IsCancellationRequested)", self.outer)
         self.assertIn("return loaded && CurrentLoad();", self.outer)
         self.assertIn("private void Cancel_Click(object sender, RoutedEventArgs e) => _loadCancellation?.Cancel();",

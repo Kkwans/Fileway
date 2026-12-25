@@ -86,11 +86,13 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
         if (!_active)
         {
             RetireUi(); _active = true;
-            if (!await RunAsync(token => _controller.RefreshAsync(token))) return;
-            if (_historyMode) await RunAsync(token => _controller.RefreshOperationsAsync(token));
+            bool silent = _controller.HasLoaded;
+            if (!await RunAsync(token => _controller.RefreshAsync(token), silent: silent)) return;
+            if (_historyMode) await RunAsync(token => _controller.RefreshOperationsAsync(token), silent: _controller.HasLoadedOperations);
             return;
         }
-        await RunAsync(token => _historyMode ? _controller.RefreshOperationsAsync(token) : _controller.RefreshAsync(token));
+        bool silentMode = _historyMode ? _controller.HasLoadedOperations : _controller.HasLoaded;
+        await RunAsync(token => _historyMode ? _controller.RefreshOperationsAsync(token) : _controller.RefreshAsync(token), silent: silentMode);
     }
 
     public void SuspendView()
@@ -132,16 +134,25 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
         }
     }
 
-    private async Task<bool> RunAsync(Func<CancellationToken, Task> operation, bool synchronizeRows = true, bool synchronizeImmediately = false)
+    private async Task<bool> RunAsync(Func<CancellationToken, Task> operation, bool synchronizeRows = true, bool synchronizeImmediately = false, bool silent = false)
     {
         if (!Active || HasOpenDialog) return false;
         long epoch = _viewEpoch;
+        var beforeTasks = silent ? _controller.Items : null;
+        var beforeOps = silent ? _controller.Operations : null;
         try
         {
             var pending = operation(_viewCancellation.Token);
-            Render(synchronizeRows: synchronizeImmediately); // Controller publishes loading before its first await.
+            if (!silent) Render(synchronizeRows: synchronizeImmediately); // Controller publishes loading before its first await.
             await pending;
             if (!IsCurrent(epoch)) return false;
+            if (silent && _controller.Error is null && _controller.OperationsError is null &&
+                beforeTasks is not null && beforeOps is not null &&
+                AreTasksEquivalent(beforeTasks, _controller.Items) &&
+                AreOperationsEquivalent(beforeOps, _controller.Operations))
+            {
+                return true;
+            }
             Render(synchronizeRows);
             return true;
         }
@@ -152,10 +163,40 @@ public sealed partial class NasTasksControl : UserControl, IDisposable
             {
                 _uiMessage = NasTaskPresentationPolicy.SafeError((error as FilewayException)?.Error, "状态未能更新，请先核实操作记录。");
                 _uiSeverity = InfoBarSeverity.Warning;
+                if (silent) Render(synchronizeRows: false);
             }
             return false;
         }
-        finally { if (IsCurrent(epoch)) Render(synchronizeRows: false); }
+        finally { if (IsCurrent(epoch) && !silent) Render(synchronizeRows: false); }
+    }
+
+    private static bool AreTasksEquivalent(IReadOnlyList<ServerTask> left, IReadOnlyList<ServerTask> right)
+    {
+        if (left.Count != right.Count) return false;
+        for (int i = 0; i < left.Count; i++)
+        {
+            var a = left[i];
+            var b = right[i];
+            if (a.Reference != b.Reference || a.RawStatus != b.RawStatus ||
+                a.ProcessedItems != b.ProcessedItems || a.TotalItems != b.TotalItems ||
+                a.ProcessedBytes != b.ProcessedBytes || a.TotalBytes != b.TotalBytes ||
+                a.ArchivedAt != b.ArchivedAt)
+                return false;
+        }
+        return true;
+    }
+
+    private static bool AreOperationsEquivalent(IReadOnlyList<OperationRecord> left, IReadOnlyList<OperationRecord> right)
+    {
+        if (left.Count != right.Count) return false;
+        for (int i = 0; i < left.Count; i++)
+        {
+            if (left[i].Intent.Reference != right[i].Intent.Reference ||
+                left[i].Phase != right[i].Phase ||
+                left[i].Revision != right[i].Revision)
+                return false;
+        }
+        return true;
     }
 
     private bool IsCurrent(long epoch) => Active && epoch == _viewEpoch;

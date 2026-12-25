@@ -27,8 +27,19 @@ public sealed partial class CinemaWindow
 
     private async Task DetailAsync(CinemaCard selection, CancellationToken token)
     {
-        var detail = await _service.GetDetailAsync(selection.Ref, token);
-        token.ThrowIfCancellationRequested();
+        CinemaDetail detail;
+        bool fromCache = _pageCache.TryGetDetail(_scope, selection.Ref, out var cachedDetail);
+        if (fromCache)
+        {
+            detail = cachedDetail.Detail;
+        }
+        else
+        {
+            detail = await _service.GetDetailAsync(selection.Ref, token);
+            token.ThrowIfCancellationRequested();
+            if (detail.Card.Ref.Scope != _scope) return;
+            _pageCache.SetDetail(_scope, detail);
+        }
         var card = detail.Card;
         if (card.Ref.Scope != _scope) return;
 
@@ -77,6 +88,25 @@ public sealed partial class CinemaWindow
             Sections.Children.Add(BuildDetailSynopsis(card.Overview.Trim(), selection.Ref));
         if (!token.IsCancellationRequested && detail.Credits.Count > 0)
             BuildDetailCredits(detail.Credits, token);
+        if (fromCache && !token.IsCancellationRequested)
+            _ = RevalidateDetailSilentlyAsync(selection, cachedDetail!.Detail, token);
+    }
+
+    private async Task RevalidateDetailSilentlyAsync(CinemaCard selection, CinemaDetail previous, CancellationToken token)
+    {
+        try
+        {
+            var fresh = await _service.GetDetailAsync(selection.Ref, token);
+            if (_closed || token.IsCancellationRequested || _current?.Token != token || fresh.Card.Ref.Scope != _scope) return;
+            _pageCache.SetDetail(_scope, fresh);
+            if (CinemaPageCache.AreDetailEquivalent(previous, fresh)) return;
+            _page = _page with { Card = fresh.Card, Offset = Scroll.VerticalOffset };
+            _ = RenderAsync();
+        }
+        catch (Exception)
+        {
+            // Preserve the cached detail view on transient background failure.
+        }
     }
 
     private FrameworkElement ComposeDetailIntro(CinemaCard card, StackPanel intro, CancellationToken token)
@@ -947,7 +977,16 @@ public sealed partial class CinemaWindow
             noEpisodeArtwork = false;
             count.Text = "";
             graphic.IsEnabled = numeric.IsEnabled = false;
-            content.Children.Add(Label("正在读取本季剧集…", 14, muted: true));
+            IReadOnlyList<CinemaCard>? cachedSeason = null;
+            if (_pageCache.TryGetDetail(_scope, card.Ref, out var cachedDetailForSeason) &&
+                cachedDetailForSeason.Seasons.TryGetValue(season.Id, out var seasonHit))
+            {
+                cachedSeason = seasonHit;
+            }
+            if (cachedSeason is null)
+                content.Children.Add(Label("正在读取本季剧集…", 14, muted: true));
+            else
+                ApplySeasonEpisodes(cachedSeason);
             try
             {
                 var pageItems = new List<CinemaCard>();
@@ -961,6 +1000,27 @@ public sealed partial class CinemaWindow
                     cursor = data.NextCursor;
                 } while (cursor != null && seen.Add(cursor));
                 if (!CanPublish()) return;
+                _pageCache.SetSeasonEpisodes(_scope, card.Ref, season.Id, pageItems);
+                if (cachedSeason is not null && CinemaPageCache.AreCardsEquivalent(cachedSeason, pageItems))
+                    return;
+                ApplySeasonEpisodes(pageItems);
+            }
+            catch (OperationCanceledException) when (selectedToken.IsCancellationRequested) { }
+            catch (Exception error)
+            {
+                if (!CanPublish()) return;
+                if (cachedSeason is not null) return;
+                content.Children.Clear();
+                content.Children.Add(Label(Explain(error), 14, muted: true, lines: 3));
+                content.Children.Add(Command("重试读取本季", () => _ = ReadSeasonAsync(season)));
+            }
+
+            void ApplySeasonEpisodes(IReadOnlyList<CinemaCard> sourceItems)
+            {
+                var pageItems = sourceItems.ToList();
+                playback.Children.Clear();
+                content.Children.Clear();
+                grid.Children.Clear();
                 CinemaVersion? resume;
                 CinemaCard? match;
                 if (detail.HasSeriesDetailCheckpointField)
@@ -1002,7 +1062,6 @@ public sealed partial class CinemaWindow
                 lastWatchedEpisode = match;
                 count.Text = pageItems.Count == 0 ? "" : english ? $"{pageItems.Count} episodes" : $"共 {pageItems.Count} 集";
                 graphic.IsEnabled = numeric.IsEnabled = pageItems.Count != 0;
-                content.Children.Clear();
                 if (CanDownload && pageItems.Count > 0)
                     downloads.Content = DetailAction(english ? "Download episodes" : "下载剧集",
                         () => _ = ChooseDownloadAsync(card, season, selectedToken, pageItems), "download-simple",
@@ -1042,14 +1101,6 @@ public sealed partial class CinemaWindow
                     ShowEpisodes();
                 }
                 else content.Children.Add(Label("本季还没有剧集。", 14, muted: true));
-            }
-            catch (OperationCanceledException) when (selectedToken.IsCancellationRequested) { }
-            catch (Exception error)
-            {
-                if (!CanPublish()) return;
-                content.Children.Clear();
-                content.Children.Add(Label(Explain(error), 14, muted: true, lines: 3));
-                content.Children.Add(Command("重试读取本季", () => _ = ReadSeasonAsync(season)));
             }
 
             bool CanPublish() => !selectedToken.IsCancellationRequested && !_closed && ReferenceEquals(load, request) &&

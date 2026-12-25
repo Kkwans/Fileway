@@ -52,6 +52,7 @@ public sealed partial class MainPage : Page, IDisposable
     private readonly List<RemoteResourceRef> _trail = [];
     private readonly List<RemoteFile> _items = [];
     private readonly BrowserRows _rows = new();
+    private readonly BrowserDirectoryCache _directoryCache = new();
     private int _visibleFolderCount;
     private readonly UISettings _browserTextSettings = new();
     private readonly long _searchTextToken;
@@ -813,6 +814,7 @@ public sealed partial class MainPage : Page, IDisposable
         CollectionsPanel.SetContext(null, null, null, null);
         SidebarCollections.SetSnapshot(null); SidebarCollections.IsEnabled = false;
         UpdateThumbnailContext();
+        _directoryCache.Clear();
         _items.Clear(); _sortedItems = null; _rows.Clear(); _trail.Clear(); ClearFolderHistory(); SearchBox.Text = "";
         NavigationCommands.IsEnabled = false; LogoutButton.Visibility = DismissConnection.Visibility = Visibility.Collapsed;
         _workspaceAlias = null;
@@ -830,6 +832,7 @@ public sealed partial class MainPage : Page, IDisposable
             if (session.Permissions != previous.Permissions)
             {
                 _pendingVisit = null;
+                _directoryCache.Clear();
                 StopWorkspacePreview();
                 CloseCinema();
                 if (previous.Permissions.Download && !session.Permissions.Download)
@@ -877,6 +880,11 @@ public sealed partial class MainPage : Page, IDisposable
         if (visit is not null && !visit.Matches(session, directory)) return false;
         var refreshing = refreshFailed is not null;
         var keepSearch = refreshing && BrowserSearchPopup.IsOpen && SearchContextIsCurrent;
+        var isSameDirectory = _directory is { } currentDir && BrowserFolderHistory.SameDirectory(currentDir, directory);
+        BrowserDirectoryCache.DirectoryCacheEntry? warmCache = null;
+        var hasWarmCache = !refreshing && _directoryCache.TryGet(session, directory, out warmCache);
+        var isSilentInPlaceRefresh = refreshing && isSameDirectory && _items.Count > 0;
+        var silentMode = hasWarmCache || isSilentInPlaceRefresh;
         _pendingVisit = null;
         var visitNavigation = _navigationRevision;
         ClearFileMoveDrag();
@@ -885,19 +893,59 @@ public sealed partial class MainPage : Page, IDisposable
         var token = _loadCancellation.Token;
         var generation = ++_generation;
         if (keepSearch) _browserSearchContext = (generation, session.Id, session.Account);
-        _thumbnailController.Invalidate(dropPreviews: true);
+        if (!silentMode) _thumbnailController.Invalidate(dropPreviews: true);
         bool CurrentLoad() => !_disposed && generation == _generation && _session?.Id == session.Id && _session.Account == session.Account;
         _loadStateTitle = _loadStateDescription = null;
-        _items.Clear(); _sortedItems = null;
         var preferenceRevision = ++_preferenceRevision;
-        if (refreshing)
+        if (hasWarmCache && warmCache is not null)
+        {
+            // Render the cached directory immediately with no spinner, no blanking,
+            // and restored view state, then revalidate silently in the background.
+            _directory = directory;
+            PathBox.Text = directory.DisplayPath;
+            UpdateBreadcrumbs();
+            CloseSidebarOverlay();
+            var rememberedView = visit is not null
+                ? new BrowserDirectoryCache.DirectoryViewState(visit.Filter, visit.Selection, visit.FirstVisible, visit.Preferences)
+                : warmCache.ViewState;
+            SearchBox.Text = rememberedView?.Filter ?? "";
+            RestoreDirectoryTypeFilters(directory);
+            _browserPreferences = rememberedView?.Preferences ?? new BrowserPreferences();
+            ApplyBrowserPresentation();
+            UpdateFolderCommands();
+            _items.Clear();
+            _items.AddRange(warmCache.Items);
+            _sortedItems = null;
+            _pendingVisit = visit;
+            Notice.IsOpen = false;
+            SetLoading(false);
+            ApplyFilter(rebuild: !isSameDirectory);
+            firstPageReady?.Invoke();
+            firstPageReady = null;
+            if (visit is not null && _navigationRevision == visitNavigation && BrowserReady)
+                _ = RestoreFolderAsync(visit, Task.CompletedTask, generation, visitNavigation, returnFocus);
+            else if (rememberedView is not null && _navigationRevision == visitNavigation && BrowserReady && _trail.Count > 0)
+            {
+                var synthetic = new BrowserFolderHistory.Visit(
+                    session.Id, _trail.ToArray(), rememberedView.Filter, rememberedView.Preferences,
+                    rememberedView.Selection, Incomplete: false, rememberedView.FirstVisible);
+                _pendingVisit = synthetic;
+                _ = RestoreFolderAsync(synthetic, Task.CompletedTask, generation, visitNavigation, returnFocus);
+            }
+        }
+        else if (isSilentInPlaceRefresh || refreshing)
         {
             // Keep this window's live filters, path draft and presentation.
             // A stored preference can be older or belong to another window.
-            _rows.Clear();
+            if (!isSilentInPlaceRefresh)
+            {
+                _items.Clear(); _sortedItems = null;
+                _rows.Clear();
+            }
         }
         else
         {
+            _items.Clear(); _sortedItems = null;
             _directory = directory; PathBox.Text = directory.DisplayPath; UpdateBreadcrumbs(); CloseSidebarOverlay();
             _rows.Clear(); SearchBox.Text = visit?.Filter ?? "";
             RestoreDirectoryTypeFilters(directory);
@@ -905,15 +953,16 @@ public sealed partial class MainPage : Page, IDisposable
             ApplyBrowserPresentation();
             UpdateFolderCommands();
         }
-        _pendingVisit = visit;
-        var preferences = refreshing ? Task.CompletedTask : ReadBrowserPreferencesAsync(directory, session, generation, preferenceRevision, token);
-        SetLoading(true); Notice.IsOpen = false; EmptyState.Visibility = Visibility.Collapsed;
+        if (!hasWarmCache) _pendingVisit = visit;
+        var preferences = refreshing || hasWarmCache ? Task.CompletedTask : ReadBrowserPreferencesAsync(directory, session, generation, preferenceRevision, token);
+        if (!silentMode) { SetLoading(true); Notice.IsOpen = false; EmptyState.Visibility = Visibility.Collapsed; }
         bool loaded = false;
         try
         {
             var query = Query();
             string? cursor = null;
             var seenCursors = new HashSet<string>(StringComparer.Ordinal);
+            var incoming = silentMode ? new List<RemoteFile>(_items.Count) : null;
             // Show page one immediately, then coalesce fast pages before sorting and
             // rebuilding virtualized rows. Slow responses still make visible progress.
             long nextVisibleCount = 1;
@@ -928,10 +977,18 @@ public sealed partial class MainPage : Page, IDisposable
                     throw new FilewayException(new ErrorInfo(ErrorCode.SourceChanged, "文件列表与当前连接不一致。"));
                 if (visit is not null && !visit.Matches(session, page.Directory))
                     throw new FilewayException(new ErrorInfo(ErrorCode.SourceChanged, "目录已变化，请重新打开。"));
-                _items.AddRange(page.Items); _sortedItems = null; cursor = page.NextCursor;
+                if (incoming is not null)
+                {
+                    incoming.AddRange(page.Items);
+                }
+                else
+                {
+                    _items.AddRange(page.Items); _sortedItems = null;
+                }
+                cursor = page.NextCursor;
                 if (cursor is not null && !seenCursors.Add(cursor)) throw new FilewayException(new ErrorInfo(ErrorCode.ProtocolMismatch, "服务器返回了重复的分页标记。"));
-                if (cursor is null || firstPageReady != null || _items.Count >= nextVisibleCount ||
-                    Environment.TickCount64 - lastPublished >= 500)
+                if (incoming is null && (cursor is null || firstPageReady != null || _items.Count >= nextVisibleCount ||
+                    Environment.TickCount64 - lastPublished >= 500))
                 {
                     ApplyFilter();
                     firstPageReady?.Invoke();
@@ -940,6 +997,26 @@ public sealed partial class MainPage : Page, IDisposable
                     lastPublished = Environment.TickCount64;
                 }
             } while (cursor is not null);
+            if (incoming is not null)
+            {
+                if (BrowserDirectoryCache.AreEquivalentUnordered(_items, incoming))
+                {
+                    // Zero perceptible change when the backend matches our cached view.
+                    _directoryCache.Touch(session, directory);
+                }
+                else
+                {
+                    _directoryCache.Set(session, directory, incoming);
+                    _items.Clear();
+                    _items.AddRange(incoming);
+                    _sortedItems = null;
+                    ReconcileFilterRows();
+                }
+            }
+            else
+            {
+                _directoryCache.Set(session, directory, _items);
+            }
             loaded = true;
             if (!refreshing && CurrentLoad() && _files is INavigationStateService navigation)
             {
@@ -959,12 +1036,16 @@ public sealed partial class MainPage : Page, IDisposable
         catch (Exception exception) when (exception is OperationCanceledException ||
             token.IsCancellationRequested && exception is FilewayException { Error.Code: ErrorCode.Canceled })
         {
-            if (CurrentLoad())
+            if (CurrentLoad() && !silentMode)
             {
                 _loadStateTitle = "加载已取消";
                 _loadStateDescription = "可重新加载当前目录。已取得的项目会保留。";
                 if (refreshFailed is not null) refreshFailed(new(ErrorCode.Canceled, _loadStateDescription));
                 else if (firstPageReady is null) SetNotice(_loadStateTitle, _loadStateDescription, InfoBarSeverity.Informational);
+            }
+            else if (CurrentLoad() && refreshFailed is not null)
+            {
+                refreshFailed(new(ErrorCode.Canceled, "目录刷新已取消。"));
             }
         }
         catch (Exception exception)
@@ -972,14 +1053,22 @@ public sealed partial class MainPage : Page, IDisposable
             if (CurrentLoad())
             {
                 var error = DescribeError(exception);
-                _loadStateTitle = "无法加载目录";
-                _loadStateDescription = error.Message;
-                if (refreshFailed is not null) refreshFailed(error);
-                else if (firstPageReady is null) SetNotice(_loadStateTitle, error, InfoBarSeverity.Error);
+                if (silentMode)
+                {
+                    // Keep cached items visible without blanking or flashing an error page.
+                    if (refreshFailed is not null) refreshFailed(error);
+                }
+                else
+                {
+                    _loadStateTitle = "无法加载目录";
+                    _loadStateDescription = error.Message;
+                    if (refreshFailed is not null) refreshFailed(error);
+                    else if (firstPageReady is null) SetNotice(_loadStateTitle, error, InfoBarSeverity.Error);
+                }
             }
         }
-        finally { if (CurrentLoad()) { SetLoading(false); ApplyFilter(); } }
-        if (visit is not null && CurrentLoad() && ReferenceEquals(_pendingVisit, visit))
+        finally { if (CurrentLoad() && !silentMode) { SetLoading(false); ApplyFilter(); } }
+        if (!hasWarmCache && visit is not null && CurrentLoad() && ReferenceEquals(_pendingVisit, visit))
         {
             if (_navigationRevision != visitNavigation || !BrowserReady) _pendingVisit = null;
             else if (loaded && !token.IsCancellationRequested)
@@ -988,6 +1077,88 @@ public sealed partial class MainPage : Page, IDisposable
         return loaded && CurrentLoad();
     }
     private DirectoryQuery Query() => new(_browserPreferences.SortBy, _browserPreferences.Descending);
+    private void ReconcileFilterRows()
+    {
+        var filter = string.IsNullOrWhiteSpace(SearchBox.Text) ? "" : SearchBox.Text;
+        var sorted = GetSortedFiles();
+        var matching = filter.Length == 0 && _typeFilters.Count == 0
+            ? sorted
+            : sorted.Where(item => item.Resource.DisplayName.Contains(filter, StringComparison.CurrentCultureIgnoreCase) && MatchesTypeFilters(item)).ToArray();
+
+        _visibleFolderCount = matching.Count(item => item.IsDirectory);
+        var existingByPath = new Dictionary<string, FileRow>(_rows.Count, StringComparer.Ordinal);
+        foreach (var row in _rows)
+            existingByPath.TryAdd(row.File.Resource.WirePath, row);
+        var targetPaths = new HashSet<string>(matching.Length, StringComparer.Ordinal);
+        foreach (var file in matching)
+            targetPaths.Add(file.Resource.WirePath);
+
+        _changingView = true;
+        try
+        {
+            for (int i = _rows.Count - 1; i >= 0; i--)
+            {
+                if (!targetPaths.Contains(_rows[i].File.Resource.WirePath))
+                    _rows.RemoveAt(i);
+            }
+
+            for (int i = 0; i < matching.Length; i++)
+            {
+                var file = matching[i];
+                if (i < _rows.Count && string.Equals(_rows[i].File.Resource.WirePath, file.Resource.WirePath, StringComparison.Ordinal))
+                {
+                    if (!BrowserDirectoryCache.AreFileEquivalent(_rows[i].File, file))
+                    {
+                        var wasSelected = ActiveFiles.SelectedItems.Contains(_rows[i]);
+                        var replacement = new FileRow(file, _browserPreferences);
+                        _rows[i] = replacement;
+                        if (wasSelected) ActiveFiles.SelectedItems.Add(replacement);
+                    }
+                    continue;
+                }
+                var existingIndex = -1;
+                for (int j = i + 1; j < _rows.Count; j++)
+                {
+                    if (string.Equals(_rows[j].File.Resource.WirePath, file.Resource.WirePath, StringComparison.Ordinal))
+                    {
+                        existingIndex = j;
+                        break;
+                    }
+                }
+                if (existingIndex >= 0)
+                {
+                    var moved = _rows[existingIndex];
+                    if (!BrowserDirectoryCache.AreFileEquivalent(moved.File, file))
+                    {
+                        var wasSelected = ActiveFiles.SelectedItems.Contains(moved);
+                        moved = new FileRow(file, _browserPreferences);
+                        _rows.Move(existingIndex, i);
+                        _rows[i] = moved;
+                        if (wasSelected) ActiveFiles.SelectedItems.Add(moved);
+                    }
+                    else
+                    {
+                        _rows.Move(existingIndex, i);
+                    }
+                }
+                else
+                {
+                    _rows.Insert(i, new FileRow(file, _browserPreferences));
+                }
+            }
+        }
+        finally { _changingView = false; }
+
+        if (_browserPreferences.ViewMode == BrowserViewMode.WindowsIcons)
+        {
+            ++_unboundedRowsRevision;
+            QueueGridMetricsUpdate();
+        }
+        UpdateSelection();
+        UpdateBrowserSearch();
+        UpdateBrowserEmptyState();
+    }
+
     private void ApplyFilter(bool rebuild = false)
     {
         // Match the same literal query submitted to the server, including spaces.
@@ -1398,7 +1569,8 @@ public sealed partial class MainPage : Page, IDisposable
         if (SearchPane.Visibility == Visibility.Visible) { await SearchPane.RefreshAsync(); return; }
         if (NasTasksPane.Visibility == Visibility.Visible) { await NasTasksPane.RefreshAsync(); return; }
         if (TrashPane.Visibility == Visibility.Visible) { await TrashPane.RefreshAsync(); return; }
-        if (BrowserReady) await LoadAsync(_directory!, SnapshotFolder());
+        if (BrowserReady) await LoadAsync(_directory!, SnapshotFolder(),
+            refreshFailed: error => SetNotice("无法刷新目录", error, InfoBarSeverity.Error));
         if (!_disposed && !_connecting && _session is not null) { UpdateCollectionsContext(); await CollectionsPanel.RefreshAsync(); }
     }
     private void Cancel_Click(object sender, RoutedEventArgs e) => _loadCancellation?.Cancel();

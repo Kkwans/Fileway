@@ -28,6 +28,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
     private readonly CancellationTokenSource _lifetime = new();
     private readonly Stack<Destination> _back = [];
     private readonly Stack<Destination> _next = [];
+    private readonly CinemaPageCache _pageCache = new();
     private readonly DispatcherTimer _carousel = new() { Interval = TimeSpan.FromSeconds(10) };
     private readonly SemaphoreSlim _images = new(5);
     private readonly Microsoft.UI.Dispatching.DispatcherQueue _cinemaDispatcher;
@@ -215,6 +216,8 @@ public sealed partial class CinemaWindow : Window, IDisposable
         UiPreferences.RememberCinemaWindow(_preferencesKey, _bounds, _preferences.Maximized, _changedSource);
         _chrome.Dispose();
         _measure.Clear();
+        _pageCache.Clear();
+        ClearArtworkCache();
         GC.SuppressFinalize(this);
     }
 
@@ -284,6 +287,8 @@ public sealed partial class CinemaWindow : Window, IDisposable
         }
         _homeNavigationButton = null;
         _back.Clear(); _next.Clear(); Navigation.Children.Clear(); Utilities.Children.Clear();
+        _pageCache.Clear();
+        ClearArtworkCache();
         UpdateSearchLabel(CinemaSearchCopy.Default);
         Search.Text = "";
         _page = new();
@@ -329,7 +334,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
     private void Refresh_Click(object sender, RoutedEventArgs args)
     {
         if (_page.Row == LibraryManagementRow && _managementOperationActive) return;
-        _ = RenderAsync();
+        _ = RenderAsync(preserveCurrentWhileRefreshing: true);
     }
     private void SubmitSearch(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
     {
@@ -342,7 +347,35 @@ public sealed partial class CinemaWindow : Window, IDisposable
         else Go(new(Query: Search.Text.Trim()));
     }
 
-    private async Task RenderAsync(Button? catalogFocusAnchor = null)
+    private static string CatalogRouteKey(Destination route)
+    {
+        var filter = route.Filter;
+        return string.Join("|",
+            route.Kind.ToString(),
+            route.Library?.Id ?? "",
+            route.Row ?? "",
+            route.Query ?? "",
+            route.Person?.Id ?? "",
+            route.Collection?.Id ?? "",
+            filter?.FavoritesOnly == true ? "fav" : "",
+            filter?.StructureKind ?? "",
+            filter?.Genre ?? "",
+            filter?.Country ?? "",
+            filter?.YearFrom?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "",
+            filter?.YearTo?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "");
+    }
+
+    private bool HasWarmPageCache(Destination page)
+    {
+        if (page.Row == LibraryManagementRow || page.Row == DownloadsRow) return false;
+        if (page.Card is not null) return _pageCache.TryGetDetail(_scope, page.Card.Ref, out _);
+        if (page.RequiresSearch && !CanVisit(page)) return false;
+        if (page.Library != null || page.Query != null || page.Row != null || page.Filter != null || page.Person != null || page.Collection != null)
+            return page.Kind == SearchKind.Works && _pageCache.TryGetCatalog(_scope, CatalogRouteKey(page), out _);
+        return _pageCache.TryGetHome(_scope, out _);
+    }
+
+    private async Task RenderAsync(Button? catalogFocusAnchor = null, bool preserveCurrentWhileRefreshing = false)
     {
         if (_closed) return;
         _retireDetailSeason?.Invoke();
@@ -351,6 +384,9 @@ public sealed partial class CinemaWindow : Window, IDisposable
         _current = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         var token = _current.Token;
         var page = _page;
+        bool warmCache = HasWarmPageCache(page);
+        if (preserveCurrentWhileRefreshing && warmCache)
+            page = page with { Offset = Scroll.VerticalOffset };
         StopCarousel();
         SetSceneRoute((page with { Offset = 0 }) == new Destination(), page.Card is not null);
         Sections.Spacing = page.Card is null ? 18 : 15;
@@ -358,8 +394,8 @@ public sealed partial class CinemaWindow : Window, IDisposable
         Sections.Children.Clear();
         _playbackNotice = null;
         Notice.IsOpen = false;
-        Busy.Visibility = Visibility.Visible;
-        Busy.IsActive = true;
+        Busy.Visibility = warmCache ? Visibility.Collapsed : Visibility.Visible;
+        Busy.IsActive = !warmCache;
         UpdateHistoryCommands();
         Search.Text = page.Query ?? "";
         foreach (var item in Navigation.Children.Concat(Utilities.Children).OfType<Button>())
@@ -633,11 +669,56 @@ public sealed partial class CinemaWindow : Window, IDisposable
         else label.Foreground = selected ? HeroTitleBrush : HeroSecondaryBrush;
     }
 
+    private void RenderHomeContent(CinemaHome home, CancellationToken token)
+    {
+        var rows = home.Rows.ToList();
+        var featured = rows.FirstOrDefault(r => r.Id == "hero")?.Page.Items ?? [];
+        if (featured.Count == 0) featured = rows.SelectMany(r => r.Page.Items).Where(x => x.Backdrop != null).DistinctBy(x => x.Ref).Take(5).ToArray();
+        if (featured.Count > 0 && !RowHidden("hero")) ShowFeatured(featured, token);
+        foreach (var row in rows.Where(x => x.Id != "hero" && !RowHidden(x.Id)).OrderBy(x => RowOrder(x.Id)))
+        {
+            var data = row.Page;
+            if (data.Items.Count == 0) continue;
+            var library = _scope.Source == CinemaSource.UGreen ? home.Libraries.FirstOrDefault(l => l.Id == row.Id) : null;
+            Sections.Children.Add(RailSection(library?.Name ?? RowName(row.Id), data.Items, row.Id == "continue",
+                () => Go(library == null ? new(Row: row.Id) : new(Library: library)), token, homeRail: true));
+        }
+        if (Sections.Children.Count == 0) ShowHomeEmptyState(home, token);
+    }
+
     private async Task HomeAsync(CancellationToken token)
     {
+        var requested = _scope;
+        if (_pageCache.TryGetHome(requested, out var cachedHome))
+        {
+            // Render the cached Home immediately with zero spinner, restore scroll,
+            // and revalidate silently in the background.
+            SetSearchAuthorization(cachedHome.Home);
+            ShowNavigation(cachedHome.Home);
+            if (requested.Source == CinemaSource.UGreen)
+            {
+                if (cachedHome.GreenShelves.Count > 0)
+                {
+                    var heroCandidates = cachedHome.GreenShelves.SelectMany(s => s.Items).Where(c => c.Backdrop != null).Take(5).ToArray();
+                    if (heroCandidates.Length > 0 && !RowHidden("hero")) ShowFeatured(heroCandidates, token);
+                    foreach (var shelf in cachedHome.GreenShelves)
+                    {
+                        Sections.Children.Add(shelf.Items.Count == 0
+                            ? Label(shelf.Library.Name + " · 暂无作品", muted: true)
+                            : RailSection(shelf.Library.Name, shelf.Items, false, () => Go(new(Library: shelf.Library)), token, homeRail: true));
+                    }
+                }
+                else ShowHomeEmptyState(cachedHome.Home, token);
+            }
+            else
+            {
+                RenderHomeContent(cachedHome.Home, token);
+            }
+            _ = RevalidateHomeSilentlyAsync(requested, cachedHome, token);
+            return;
+        }
         // Until this Home response is confirmed, don't advertise its previous discovery modes.
         UpdateSearchLabel(CinemaSearchCopy.Default);
-        var requested = _scope;
         CinemaHome home;
         try
         {
@@ -660,10 +741,13 @@ public sealed partial class CinemaWindow : Window, IDisposable
         ShowNavigation(home);
         if (_scope.Source == CinemaSource.UGreen)
         {
-            await GreenSectionsAsync(home, token);
+            var shelves = await GreenSectionsAsync(home, token);
+            if (!token.IsCancellationRequested && CinemaSearchCopy.StateIsCurrent(requested, _scope, _closed, token.IsCancellationRequested))
+                _pageCache.SetHome(requested, home, shelves);
             return;
         }
         var rows = home.Rows.ToList();
+        var resolvedRows = new List<CinemaRow>(rows.Count);
         var featured = rows.FirstOrDefault(r => r.Id == "hero")?.Page.Items ?? [];
         if (featured.Count == 0) featured = rows.SelectMany(r => r.Page.Items).Where(x => x.Backdrop != null).DistinctBy(x => x.Ref).Take(5).ToArray();
         if (featured.Count > 0 && !RowHidden("hero")) ShowFeatured(featured, token);
@@ -675,6 +759,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
                 try { data = await _service.GetRowAsync(_scope, row.Id, null, token); }
                 catch (FilewayException) { if (!token.IsCancellationRequested) Sections.Children.Add(Command($"重试加载{RowName(row.Id)}", () => Go(new(Row: row.Id)))); continue; }
             }
+            resolvedRows.Add(row with { State = "loaded", Page = data });
             token.ThrowIfCancellationRequested();
             if (data.Items.Count == 0) continue;
             var library = _scope.Source == CinemaSource.UGreen ? home.Libraries.FirstOrDefault(l => l.Id == row.Id) : null;
@@ -682,6 +767,87 @@ public sealed partial class CinemaWindow : Window, IDisposable
                 () => Go(library == null ? new(Row: row.Id) : new(Library: library)), token, homeRail: true));
         }
         if (Sections.Children.Count == 0) ShowHomeEmptyState(home, token);
+        if (!token.IsCancellationRequested)
+        {
+            var heroRow = rows.FirstOrDefault(r => r.Id == "hero");
+            if (heroRow != null) resolvedRows.Insert(0, heroRow);
+            _pageCache.SetHome(requested, home with { Rows = resolvedRows });
+        }
+    }
+
+    private async Task RevalidateHomeSilentlyAsync(CinemaScope requested, CinemaPageCache.HomeSnapshot previous, CancellationToken token)
+    {
+        try
+        {
+            var fresh = await _service.GetHomeAsync(requested, token);
+            if (!CinemaSearchCopy.StateIsCurrent(requested, _scope, _closed, token.IsCancellationRequested)) return;
+            if (fresh.Scope != requested)
+            {
+                SetSearchAuthorization(null);
+                return;
+            }
+            if (requested.Source == CinemaSource.UGreen)
+            {
+                var shelves = new List<CinemaPageCache.HomeLibraryShelf>();
+                foreach (var lib in fresh.Libraries.Take(4))
+                {
+                    var items = await _service.BrowseAsync(lib, null, token);
+                    if (!CinemaSearchCopy.StateIsCurrent(requested, _scope, _closed, token.IsCancellationRequested)) return;
+                    shelves.Add(new(lib, items.Items));
+                }
+                var nextSnap = new CinemaPageCache.HomeSnapshot(fresh, shelves, DateTimeOffset.UtcNow);
+                _pageCache.SetHome(requested, fresh, shelves);
+                if (CinemaPageCache.AreHomeEquivalent(previous, nextSnap)) return;
+                if (!token.IsCancellationRequested && _current?.Token == token && (_page with { Offset = 0 }) == new Destination())
+                {
+                    _page = _page with { Offset = Scroll.VerticalOffset };
+                    _ = RenderAsync();
+                }
+                return;
+            }
+            var resolvedRows = new List<CinemaRow>(fresh.Rows.Count);
+            foreach (var row in fresh.Rows)
+            {
+                if (row.Id != "hero" && row.State == "deferred" && !RowHidden(row.Id))
+                {
+                    try
+                    {
+                        var data = await _service.GetRowAsync(requested, row.Id, null, token);
+                        resolvedRows.Add(row with { State = "loaded", Page = data });
+                    }
+                    catch (FilewayException) { resolvedRows.Add(row); }
+                }
+                else resolvedRows.Add(row);
+            }
+            if (!CinemaSearchCopy.StateIsCurrent(requested, _scope, _closed, token.IsCancellationRequested)) return;
+            var freshHome = fresh with { Rows = resolvedRows };
+            var freshSnap = new CinemaPageCache.HomeSnapshot(freshHome, [], DateTimeOffset.UtcNow);
+            _pageCache.SetHome(requested, freshHome);
+            if (CinemaPageCache.AreHomeEquivalent(previous, freshSnap)) return;
+            if (!token.IsCancellationRequested && _current?.Token == token && (_page with { Offset = 0 }) == new Destination())
+            {
+                var offset = Scroll.VerticalOffset;
+                SetSearchAuthorization(freshHome);
+                ShowNavigation(freshHome);
+                StopCarousel();
+                _measure.Clear();
+                Sections.Children.Clear();
+                RenderHomeContent(freshHome, token);
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!token.IsCancellationRequested) Scroll.ChangeView(null, offset, null, true);
+                });
+            }
+        }
+        catch (FilewayException error) when (CinemaSearchCopy.WithdrawsSearch(error))
+        {
+            if (CinemaSearchCopy.StateIsCurrent(requested, _scope, _closed, token.IsCancellationRequested))
+                SetSearchAuthorization(null);
+        }
+        catch (Exception)
+        {
+            // Keep cached Home intact on transient background failures.
+        }
     }
 
     private void ShowHomeEmptyState(CinemaHome home, CancellationToken token)

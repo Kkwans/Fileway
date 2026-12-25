@@ -38,9 +38,77 @@ public sealed partial class CinemaWindow
         _hovered = false;
     }
 
+    private const int ArtworkCacheCapacity = 120;
+    private readonly record struct ArtworkCacheKey(CinemaScope Scope, string Id, bool IsScene, bool PortraitCover);
+    private sealed class ArtworkCacheNode(ArtworkCacheKey key, DecodedArtwork artwork)
+    {
+        internal ArtworkCacheKey Key { get; } = key;
+        internal DecodedArtwork Artwork { get; set; } = artwork;
+    }
+    private readonly Dictionary<ArtworkCacheKey, LinkedListNode<ArtworkCacheNode>> _artworkCache = [];
+    private readonly LinkedList<ArtworkCacheNode> _artworkLru = new();
+
+    private void ClearArtworkCache()
+    {
+        _artworkCache.Clear();
+        _artworkLru.Clear();
+    }
+
+    private bool TryGetCachedArtwork(CinemaArtwork? artwork, bool isScene, bool portraitCover, out DecodedArtwork cached)
+    {
+        if (artwork is null || artwork.Scope != _scope)
+        {
+            cached = default!;
+            return false;
+        }
+        var key = new ArtworkCacheKey(artwork.Scope, artwork.Id, isScene, portraitCover);
+        if (_artworkCache.TryGetValue(key, out var node))
+        {
+            if (!ReferenceEquals(_artworkLru.First, node))
+            {
+                _artworkLru.Remove(node);
+                _artworkLru.AddFirst(node);
+            }
+            cached = node.Value.Artwork;
+            return true;
+        }
+        cached = default!;
+        return false;
+    }
+
+    private void StoreCachedArtwork(CinemaArtwork artwork, bool isScene, bool portraitCover, DecodedArtwork decoded)
+    {
+        if (artwork.Scope != _scope || _closed) return;
+        var key = new ArtworkCacheKey(artwork.Scope, artwork.Id, isScene, portraitCover);
+        if (_artworkCache.TryGetValue(key, out var existing))
+        {
+            existing.Value.Artwork = decoded;
+            if (!ReferenceEquals(_artworkLru.First, existing))
+            {
+                _artworkLru.Remove(existing);
+                _artworkLru.AddFirst(existing);
+            }
+            return;
+        }
+        while (_artworkCache.Count >= ArtworkCacheCapacity && _artworkLru.Last is { } oldest)
+        {
+            _artworkLru.RemoveLast();
+            _artworkCache.Remove(oldest.Value.Key);
+        }
+        var node = _artworkLru.AddFirst(new ArtworkCacheNode(key, decoded));
+        _artworkCache.Add(key, node);
+    }
+
     private void LoadVisibleArtwork(Image target, CinemaArtwork? artwork, CancellationToken token, Action? onApplied = null)
     {
         if (artwork is null) return;
+        if (TryGetCachedArtwork(artwork, isScene: false, portraitCover: false, out var cached))
+        {
+            target.Source = cached.Image;
+            onApplied?.Invoke();
+            MarkReady(target, "CinemaArtworkReady");
+            return;
+        }
         // A horizontal rail can contain hundreds of episodes. Loaded fires on every
         // element, including the entire off-screen strip. Request visible cells only.
         target.EffectiveViewportChanged += OnViewportChanged;
@@ -94,10 +162,13 @@ public sealed partial class CinemaWindow
         bool portraitCover = false)
     {
         if (artwork == null || artwork.Scope != _scope || (target == Backdrop || portraitCover) && _access.HighContrast) return null;
+        bool isScene = target == Backdrop;
+        if (TryGetCachedArtwork(artwork, isScene, portraitCover, out var cached)) return cached;
         await _images.WaitAsync(token);
         try
         {
             token.ThrowIfCancellationRequested();
+            if (TryGetCachedArtwork(artwork, isScene, portraitCover, out cached)) return cached;
             using var stream = await _service.OpenArtworkAsync(artwork, token);
             token.ThrowIfCancellationRequested();
             using var memory = new InMemoryRandomAccessStream();
@@ -114,7 +185,12 @@ public sealed partial class CinemaWindow
             int targetWidth = (int)Math.Ceiling(width * (target.XamlRoot?.RasterizationScale ?? 1));
             if (target == Backdrop || portraitCover)
             {
-                try { return await DecodeSceneAsync(memory, targetWidth, portraitCover, token); }
+                try
+                {
+                    var decoded = await DecodeSceneAsync(memory, targetWidth, portraitCover, token);
+                    StoreCachedArtwork(artwork, isScene, portraitCover, decoded);
+                    return decoded;
+                }
                 catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or ArgumentException)
                 {
                     // A codec can display a valid still without exposing its pixels.
@@ -123,7 +199,9 @@ public sealed partial class CinemaWindow
                     memory.Seek(0);
                     var still = new BitmapImage { DecodePixelWidth = portraitCover ? 480 : 1920 };
                     await still.SetSourceAsync(memory).AsTask(token);
-                    return new(still, Contrast: 1);
+                    var fallback = new DecodedArtwork(still, Contrast: 1);
+                    StoreCachedArtwork(artwork, isScene, portraitCover, fallback);
+                    return fallback;
                 }
             }
             // Viewport notifications may precede the first layout pass. A 160px decode
@@ -134,7 +212,9 @@ public sealed partial class CinemaWindow
             };
             await source.SetSourceAsync(memory).AsTask(token);
             token.ThrowIfCancellationRequested();
-            return new(source);
+            var result = new DecodedArtwork(source);
+            StoreCachedArtwork(artwork, isScene, portraitCover, result);
+            return result;
         }
         finally { _images.Release(); }
     }
@@ -338,6 +418,17 @@ public sealed partial class CinemaWindow
 
     private async Task SetDetailBackdropAsync(CinemaCard card, CancellationToken token, Image? portrait = null)
     {
+        var targetArt = portrait is null ? card.Backdrop : card.Poster;
+        if (!_access.HighContrast && TryGetCachedArtwork(targetArt, isScene: portrait is null, portraitCover: portrait is not null, out var cached))
+        {
+            if (portrait is null) ApplyBackdrop(cached);
+            else
+            {
+                portrait.Source = cached.Image;
+                ApplyDetailPalette(cached.Sample);
+            }
+            return;
+        }
         _slideRequest?.Cancel();
         using var load = CancellationTokenSource.CreateLinkedTokenSource(token);
         _slideRequest = load;
@@ -929,10 +1020,27 @@ public sealed partial class CinemaWindow
         {
             if (loading || token.IsCancellationRequested || !CanVisit(route)) return;
             loading = true;
+            var cacheKey = CatalogRouteKey(route);
+            CinemaPageCache.CatalogSnapshot? cachedCatalog = null;
+            if (next == null && _pageCache.TryGetCatalog(scope, cacheKey, out var hit))
+            {
+                cachedCatalog = hit;
+                var cachedCards = hit.Items.Select(card => Tile(card, false, token, catalog: true,
+                    continueGallery: route.Row == "continue")).ToArray();
+                foreach (var card in cachedCards) grid.Children.Add(card);
+                Arrange(ContentWidth);
+                loaded = grid.Children.Count;
+                cursor = hit.NextCursor;
+                grid.Visibility = loaded > 0 ? Visibility.Visible : Visibility.Collapsed;
+                header.Count.Visibility = grid.Visibility;
+                header.Count.Text = $"已加载 {loaded} 部";
+                state.Visibility = Visibility.Collapsed;
+                more.Visibility = cursor != null ? Visibility.Visible : Visibility.Collapsed;
+            }
             // This synchronous first-page path replaces only the centered visual,
             // not RenderAsync's window-wide Busy.IsActive or cleanup.
-            bool firstPageStatus = next == null && OwnsInitialStatus();
-            if (firstPageStatus) Busy.Visibility = Visibility.Collapsed;
+            bool firstPageStatus = next == null && cachedCatalog is null && OwnsInitialStatus();
+            if (firstPageStatus || cachedCatalog is not null) Busy.Visibility = Visibility.Collapsed;
             if (next != null)
             {
                 more.Content = "正在加载…";
@@ -957,6 +1065,18 @@ public sealed partial class CinemaWindow
                 }
                 var page = await read;
                 token.ThrowIfCancellationRequested();
+                if (next == null)
+                {
+                    _pageCache.SetCatalog(scope, cacheKey, page.Items, page.NextCursor);
+                    if (cachedCatalog is not null)
+                    {
+                        if (CinemaPageCache.AreCardsEquivalent(cachedCatalog.Items, page.Items) &&
+                            string.Equals(cachedCatalog.NextCursor, page.NextCursor, StringComparison.Ordinal))
+                            return;
+                        grid.Children.Clear();
+                        loaded = 0;
+                    }
+                }
                 var cards = page.Items.Select(card => Tile(card, false, token, catalog: true,
                     continueGallery: route.Row == "continue")).ToArray();
                 foreach (var card in cards) grid.Children.Add(card);

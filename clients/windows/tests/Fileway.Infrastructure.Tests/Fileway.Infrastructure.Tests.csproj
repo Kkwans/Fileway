@@ -18,6 +18,8 @@
     <Compile Include="..\..\src\Fileway.App\NasTaskListController.cs" Link="Presentation\NasTaskListController.cs" />
     <Compile Include="..\..\src\Fileway.App\NasTaskPresentationPolicy.cs" Link="Presentation\NasTaskPresentationPolicy.cs" />
     <Compile Include="..\..\src\Fileway.App\BrowserFolderHistory.cs" Link="Presentation\BrowserFolderHistory.cs" />
+    <Compile Include="..\..\src\Fileway.App\BrowserDirectoryCache.cs" Link="Presentation\BrowserDirectoryCache.cs" />
+    <Compile Include="..\..\src\Fileway.App\Views\CinemaPageCache.cs" Link="Cinema\CinemaPageCache.cs" />
     <Compile Include="..\..\src\Fileway.App\BrowserDetailsReader.cs" Link="Presentation\BrowserDetailsReader.cs" />
     <Compile Include="..\..\src\Fileway.App\TrashListController.cs" Link="Trash\TrashListController.cs" />
     <Compile Include="..\..\src\Fileway.App\Controls\StorageTools\DuplicateCleanupReadback.cs" Link="Storage\DuplicateCleanupReadback.cs" />

@@ -21,15 +21,16 @@ class CinemaHomeEmptyStateContract(unittest.TestCase):
         self.source = source("CinemaWindow.xaml.cs")
         self.home = method(self.source, "private async Task HomeAsync(")
         self.message = method(self.source, "private void ShowHomeEmptyState(")
-        self.green = method(source("CinemaWindow.Discovery.cs"), "private async Task GreenSectionsAsync(")
+        self.green = method(source("CinemaWindow.Discovery.cs"), "private async Task<IReadOnlyList<CinemaPageCache.HomeLibraryShelf>> GreenSectionsAsync(")
 
     def test_existing_content_or_failed_row_is_not_an_empty_home(self):
         self.assertIn("ShowFeatured(featured, token)", self.home)
         self.assertIn("Sections.Children.Add(RailSection(", self.home)
         self.assertIn("Sections.Children.Add(Command(", self.home)
-        self.assertTrue(self.home.endswith(
-            "if (Sections.Children.Count == 0) ShowHomeEmptyState(home, token);\n    }"))
-        self.assertRegex(self.green, r"if \(home\.Libraries\.Count == 0\)\s*\{\s*ShowHomeEmptyState\(home, token\);\s*return;")
+        self.assertIn(
+            "if (Sections.Children.Count == 0) ShowHomeEmptyState(home, token);",
+            self.home)
+        self.assertRegex(self.green, r"if \(home\.Libraries\.Count == 0\)\s*\{\s*ShowHomeEmptyState\(home, token\);\s*return \[\];")
         self.assertNotIn("ShowHomeEmptyState", method(self.source, "private async Task RenderAsync("))
 
     def test_only_existing_management_authorization_enables_internal_navigation(self):

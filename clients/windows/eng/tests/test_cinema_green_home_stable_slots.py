@@ -9,7 +9,7 @@ VIEWS = Path(__file__).resolve().parents[2] / "src" / "Fileway.App" / "Views"
 class GreenHomeStableSlots(unittest.TestCase):
     def test_hero_uses_one_direct_prepend_so_library_controls_stay_attached(self):
         discovery = (VIEWS / "CinemaWindow.Discovery.cs").read_text(encoding="utf-8-sig")
-        body = discovery.split("private async Task GreenSectionsAsync", 1)[1].split("private sealed record", 1)[0]
+        body = discovery.split("private async Task<IReadOnlyList<CinemaPageCache.HomeLibraryShelf>> GreenSectionsAsync", 1)[1].split("private sealed record", 1)[0]
         self.assertEqual(body.count("Sections.Children."), 1)
         self.assertIn("foreach (var (_, slot) in slots) Sections.Children.Add(slot);", body)
         self.assertEqual(body.count("ShowFeatured("), 1)

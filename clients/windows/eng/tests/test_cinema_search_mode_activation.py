@@ -34,7 +34,7 @@ class CinemaSearchModeActivation(unittest.TestCase):
 
     def test_explicit_refresh_retains_its_own_command_without_adding_history(self):
         refresh = SHELL.split("private void Refresh_Click(", 1)[1].split("private void SubmitSearch(", 1)[0]
-        self.assertIn("_ = RenderAsync();", refresh)
+        self.assertIn("_ = RenderAsync(preserveCurrentWhileRefreshing: true);", refresh)
         self.assertNotIn("Go(", refresh)
         self.assertNotIn("RememberVisit", refresh)
 
