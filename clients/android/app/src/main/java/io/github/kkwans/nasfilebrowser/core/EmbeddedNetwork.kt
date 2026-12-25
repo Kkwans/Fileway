@@ -119,6 +119,35 @@ data class NetworkState(
             }
         }
     }
+    /** Returns a human-readable relay label if active traffic for [targetHost] (or dominant peer) is relayed. */
+    fun activeRelayChannelLabel(targetHost: String? = null): String? {
+        if (!connected) return null
+        val ac = activeConnections ?: return null
+        val host = targetHost?.trim().orEmpty()
+        val peer = if (host.isNotEmpty()) {
+            ac.peers.firstOrNull { it.ip == host }
+        } else {
+            ac.peers.maxByOrNull { it.rxBytes + it.txBytes }
+        }
+        if (peer != null) {
+            return when (peer.mode) {
+                "direct" -> null
+                "peer-relay" -> "Peer Relay 中继"
+                "derp" -> {
+                    val kind = if (peer.relayCustom) "自建 DERP" else "官方 DERP"
+                    val region = peer.relayName.ifBlank { peer.relayCode }
+                    if (region.isNotBlank()) "$kind · $region" else kind
+                }
+                else -> null
+            }
+        }
+        if (ac.direct == 0 && (ac.derp > 0 || ac.peerRelay > 0)) {
+            return if (ac.peerRelay > 0 && ac.derp == 0) "Peer Relay 中继"
+            else if (homeDerpCustom) "自建 DERP"
+            else "官方 DERP"
+        }
+        return null
+    }
 }
 
 data class ActivePeerSummary(
@@ -192,6 +221,10 @@ class EmbeddedNetwork(context: Context) {
     private val mutex = Mutex()
     fun preferCustomDerp(): Boolean = prefs.getBoolean("prefer_custom_derp", true)
     fun forceCustomDerp(): Boolean = prefs.getBoolean("force_custom_derp", false)
+    fun p2pOnlyForHeavyTraffic(): Boolean = prefs.getBoolean("p2p_only_heavy_traffic", false)
+    fun setP2pOnlyForHeavyTraffic(enabled: Boolean) {
+        prefs.edit().putBoolean("p2p_only_heavy_traffic", enabled).apply()
+    }
     fun hasSavedAccount(): Boolean {
         if (prefs.getBoolean("has_saved_account", false)) return true
         val stateFile = File(application.noBackupFilesDir, "tailnet/node.state")
@@ -274,6 +307,10 @@ class EmbeddedNetwork(context: Context) {
         )
     }
     suspend fun stop() { NativeTransport.call(JSONObject().put("op", "network_stop")) }
+    suspend fun retryDirect(): NetworkState {
+        ensureConfigured()
+        return parse(NativeTransport.call(JSONObject().put("op", "network_retry_direct")) as JSONObject)
+    }
     suspend fun logout() {
         prefs.edit().putBoolean("has_saved_account", false).apply()
         NativeTransport.call(JSONObject().put("op", "network_logout"))

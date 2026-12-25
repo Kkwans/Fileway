@@ -12,6 +12,8 @@ import io.github.kkwans.nasfilebrowser.core.NativeTransport
 import io.github.kkwans.nasfilebrowser.core.EmbeddedNetwork
 import io.github.kkwans.nasfilebrowser.core.NetworkState
 import io.github.kkwans.nasfilebrowser.core.TailscaleSpeedTestResult
+import io.github.kkwans.nasfilebrowser.core.TailscaleTrafficSnapshot
+import io.github.kkwans.nasfilebrowser.core.TailscaleTrafficStore
 import io.github.kkwans.nasfilebrowser.player.NativePlayer
 import io.github.kkwans.nasfilebrowser.player.PicturePipelineSetupException
 import io.github.kkwans.nasfilebrowser.player.CatalogWatchReporter
@@ -69,6 +71,20 @@ data class TailscaleSpeedTestUiState(
     val running: Boolean = false,
     val result: TailscaleSpeedTestResult? = null,
     val error: String? = null,
+)
+
+data class TailscaleRetryDirectUiState(
+    val running: Boolean = false,
+    val feedback: String? = null,
+    val isError: Boolean = false,
+)
+
+data class PendingDerpGuardAction(
+    val actionLabel: String,
+    val channelLabel: String,
+    val retrying: Boolean = false,
+    val retryHint: String? = null,
+    val onProceed: () -> Unit,
 )
 
 typealias FileLayout = io.github.kkwans.nasfilebrowser.data.FileLayout
@@ -206,10 +222,19 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     val profiles = store.profiles.catch { mutable.value = mutable.value.copy(error = "无法读取服务器档案，请重试") }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     private val embeddedNetwork = EmbeddedNetwork(application)
+    private val trafficStore = TailscaleTrafficStore(application)
     private val networkMutable = MutableStateFlow(NetworkState())
     val networkState = networkMutable.asStateFlow()
     private val tailscaleTrafficMutable = MutableStateFlow<List<TailscaleTrafficSample>>(emptyList())
     val tailscaleTraffic = tailscaleTrafficMutable.asStateFlow()
+    private val tailscaleTrafficStatsMutable = MutableStateFlow(trafficStore.snapshot)
+    val tailscaleTrafficStats = tailscaleTrafficStatsMutable.asStateFlow()
+    private val p2pOnlyForHeavyTrafficMutable = MutableStateFlow(embeddedNetwork.p2pOnlyForHeavyTraffic())
+    val p2pOnlyForHeavyTraffic = p2pOnlyForHeavyTrafficMutable.asStateFlow()
+    private val tailscaleRetryDirectMutable = MutableStateFlow(TailscaleRetryDirectUiState())
+    val tailscaleRetryDirect = tailscaleRetryDirectMutable.asStateFlow()
+    private val pendingDerpGuardMutable = MutableStateFlow<PendingDerpGuardAction?>(null)
+    val pendingDerpGuard = pendingDerpGuardMutable.asStateFlow()
     private val tailscaleSpeedTestMutable = MutableStateFlow(TailscaleSpeedTestUiState())
     val tailscaleSpeedTest = tailscaleSpeedTestMutable.asStateFlow()
     private var networkJob: Job? = null
@@ -1176,14 +1201,19 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     internal fun openCatalogVideo(repository: MediaLibraryRepository, selected: MediaCatalogVariant,
         fromStart: Boolean = false, checkpoint: MediaCatalogContinue? = null, workTitle: String? = null,
         existingQueue: MediaQueue? = null) =
-        openCatalogVideo(repository, selected, fromStart, checkpoint, workTitle, existingQueue, decoderRestore = null)
+        openCatalogVideo(repository, selected, fromStart, checkpoint, workTitle, existingQueue, decoderRestore = null, bypassDerpGuard = false)
 
     private fun openCatalogVideo(repository: MediaLibraryRepository, selected: MediaCatalogVariant,
         fromStart: Boolean, checkpoint: MediaCatalogContinue?, workTitle: String?,
-        existingQueue: MediaQueue?, decoderRestore: DecoderReopen?) {
+        existingQueue: MediaQueue?, decoderRestore: DecoderReopen?, bypassDerpGuard: Boolean = false) {
         val bound = context ?: return
         if (catalogRepository?.first !== bound || catalogRepository?.second !== repository ||
             selected.ref.scope != repository.scope) return
+        if (decoderRestore == null && !bypassDerpGuard) {
+            if (!guardHeavyTailscaleTransfer("播放视频") {
+                openCatalogVideo(repository, selected, fromStart, checkpoint, workTitle, existingQueue, decoderRestore = null, bypassDerpGuard = true)
+            }) return
+        }
         operation?.cancel()
         val request = ++mediaRequest
         pendingMediaOpen = null
@@ -1322,9 +1352,14 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
-    internal fun openUGreenVideo(repository: MediaLibraryRepository, video: UGreenVideo, file: UGreenFile, resumeMs: Long) {
+    internal fun openUGreenVideo(repository: MediaLibraryRepository, video: UGreenVideo, file: UGreenFile, resumeMs: Long, bypassDerpGuard: Boolean = false) {
         val bound = context ?: return
         if (catalogRepository?.first !== bound || catalogRepository?.second !== repository) return
+        if (!bypassDerpGuard) {
+            if (!guardHeavyTailscaleTransfer("播放视频") {
+                openUGreenVideo(repository, video, file, resumeMs, bypassDerpGuard = true)
+            }) return
+        }
         operation?.cancel()
         val request = ++mediaRequest
         pendingMediaOpen = null
@@ -1467,6 +1502,9 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     }
     fun download(file: ResourceRef) {
         val bound = context ?: return
+        if (!guardHeavyTailscaleTransfer("下载文件") {
+            if (context === bound) downloads.enqueue(bound, file) { context === bound && generation == bound.generation }
+        }) return
         downloads.enqueue(bound, file) { context === bound && generation == bound.generation }
     }
     fun beginUploadSelection(): Boolean {
@@ -1485,7 +1523,11 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     }
     fun downloadFiles(files: List<ResourceRef>, onCreated: (ResourceRef) -> Unit = {}) {
         val bound = context ?: return
-        downloads.enqueueAll(bound, files.toList(), { context === bound && generation == bound.generation }, onCreated)
+        val snapshot = files.toList()
+        if (!guardHeavyTailscaleTransfer("批量下载") {
+            if (context === bound) downloads.enqueueAll(bound, snapshot, { context === bound && generation == bound.generation }, onCreated)
+        }) return
+        downloads.enqueueAll(bound, snapshot, { context === bound && generation == bound.generation }, onCreated)
     }
     fun startFileTransfer(files: List<ResourceRef>, action: FileTransferAction, sourceScope: String) {
         val current = mutable.value
@@ -1524,6 +1566,9 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     }
     fun downloadMedia(requests: List<io.github.kkwans.nasfilebrowser.download.MediaDownloadRequest>) {
         val bound = context ?: return
+        if (!guardHeavyTailscaleTransfer("下载媒体") {
+            if (context === bound) downloads.enqueueMedia(bound, requests) { context === bound && generation == bound.generation }
+        }) return
         downloads.enqueueMedia(bound, requests) { context === bound && generation == bound.generation }
     }
     private fun openFrom(file: ResourceRef, candidates: List<ResourceRef>, source: MediaQueueSource) {
@@ -2079,7 +2124,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         superseded?.cancel()
         job.start()
     }
-    private fun openQueued(file: ResourceRef, queue: MediaQueue?, autoplay: Boolean = true, decoderRestore: DecoderReopen? = null) {
+    private fun openQueued(file: ResourceRef, queue: MediaQueue?, autoplay: Boolean = true, decoderRestore: DecoderReopen? = null, bypassDerpGuard: Boolean = false) {
         if (file.downloadId.isNotEmpty()) { openLocal(file, queue, autoplay, decoderRestore); return }
         if (isBrowsableArchive(file)) {
             val bound = context ?: return
@@ -2093,6 +2138,12 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             navigateToDirectory(file.path, file.wirePath)
         } else if (file.mediaKind() in setOf(MediaKind.VIDEO, MediaKind.AUDIO)) {
             val bound = context ?: return
+            if (decoderRestore == null && !bypassDerpGuard) {
+                val actionLabel = if (file.mediaKind() == MediaKind.AUDIO) "播放音频" else "播放视频"
+                if (!guardHeavyTailscaleTransfer(actionLabel) {
+                    openQueued(file, queue, autoplay, decoderRestore = null, bypassDerpGuard = true)
+                }) return
+            }
             search.cancel()
             operation?.cancel(); val expected = generation; val request = ++mediaRequest
             // Preserve the entry context when a queued selection supersedes an
@@ -3547,6 +3598,17 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     }
     fun setDerpPolicy(preferCustom: Boolean, forceCustom: Boolean) {
         val effectivePrefer = preferCustom || forceCustom
+        if (forceCustom && p2pOnlyForHeavyTrafficMutable.value) {
+            embeddedNetwork.setP2pOnlyForHeavyTraffic(false)
+            p2pOnlyForHeavyTrafficMutable.value = false
+            tailscaleRetryDirectMutable.value = TailscaleRetryDirectUiState(
+                running = false,
+                feedback = "已切为强制自建，已暂停仅 P2P 保护",
+                isError = false,
+            )
+        } else if (!forceCustom && tailscaleRetryDirectMutable.value.feedback?.contains("强制自建") == true) {
+            tailscaleRetryDirectMutable.value = TailscaleRetryDirectUiState()
+        }
         networkMutable.value = networkMutable.value.copy(
             preferCustomDerp = effectivePrefer,
             forceCustomDerp = forceCustom,
@@ -3561,6 +3623,105 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+    }
+    fun setP2pOnlyForHeavyTraffic(enabled: Boolean) {
+        embeddedNetwork.setP2pOnlyForHeavyTraffic(enabled)
+        p2pOnlyForHeavyTrafficMutable.value = enabled
+        if (enabled && networkMutable.value.forceCustomDerp) {
+            setDerpPolicy(preferCustom = true, forceCustom = false)
+            tailscaleRetryDirectMutable.value = TailscaleRetryDirectUiState(
+                running = false,
+                feedback = "已切回智能优选以启用仅 P2P 保护",
+                isError = false,
+            )
+        }
+    }
+    fun retryTailscaleDirect() {
+        if (tailscaleRetryDirectMutable.value.running) return
+        if (networkMutable.value.forceCustomDerp) {
+            tailscaleRetryDirectMutable.value = TailscaleRetryDirectUiState(
+                running = false,
+                feedback = "当前处于「强制自建」模式，请先切回「智能优选」",
+                isError = true,
+            )
+            return
+        }
+        tailscaleRetryDirectMutable.value = TailscaleRetryDirectUiState(running = true)
+        viewModelScope.launch {
+            try {
+                val updated = embeddedNetwork.retryDirect()
+                networkMutable.value = updated
+                recordTrafficSample(updated)
+                val relay = updated.activeRelayChannelLabel()
+                tailscaleRetryDirectMutable.value = if (relay == null) {
+                    TailscaleRetryDirectUiState(running = false, feedback = "已切换为 P2P 直连", isError = false)
+                } else {
+                    TailscaleRetryDirectUiState(running = false, feedback = "当前网络受限，仍走 $relay", isError = false)
+                }
+            } catch (error: Exception) {
+                if (error !is CancellationException) {
+                    tailscaleRetryDirectMutable.value = TailscaleRetryDirectUiState(
+                        running = false,
+                        feedback = "重试打洞失败，请稍后再试",
+                        isError = true,
+                    )
+                }
+            }
+        }
+    }
+    fun clearTailscaleTrafficStats() {
+        tailscaleTrafficStatsMutable.value = trafficStore.clearAll()
+    }
+    fun dismissDerpGuard() {
+        pendingDerpGuardMutable.value = null
+    }
+    fun proceedDerpGuard() {
+        val pending = pendingDerpGuardMutable.value ?: return
+        pendingDerpGuardMutable.value = null
+        pending.onProceed()
+    }
+    fun retryDirectForDerpGuard() {
+        val pending = pendingDerpGuardMutable.value ?: return
+        if (pending.retrying) return
+        pendingDerpGuardMutable.value = pending.copy(retrying = true, retryHint = null)
+        viewModelScope.launch {
+            try {
+                val updated = embeddedNetwork.retryDirect()
+                networkMutable.value = updated
+                recordTrafficSample(updated)
+                val relay = updated.activeRelayChannelLabel()
+                val current = pendingDerpGuardMutable.value ?: return@launch
+                if (relay == null) {
+                    pendingDerpGuardMutable.value = null
+                    current.onProceed()
+                } else {
+                    pendingDerpGuardMutable.value = current.copy(
+                        channelLabel = relay,
+                        retrying = false,
+                        retryHint = "当前网络仍通过 $relay，可继续或取消",
+                    )
+                }
+            } catch (error: Exception) {
+                if (error !is CancellationException) {
+                    val current = pendingDerpGuardMutable.value ?: return@launch
+                    pendingDerpGuardMutable.value = current.copy(
+                        retrying = false,
+                        retryHint = "重试 P2P 失败，请稍后再试",
+                    )
+                }
+            }
+        }
+    }
+    private fun guardHeavyTailscaleTransfer(actionLabel: String, proceed: () -> Unit): Boolean {
+        if (!p2pOnlyForHeavyTrafficMutable.value) return true
+        if (activeTransportNetwork != ConnectionMode.TAILNET) return true
+        val relay = networkMutable.value.activeRelayChannelLabel() ?: return true
+        pendingDerpGuardMutable.value = PendingDerpGuardAction(
+            actionLabel = actionLabel,
+            channelLabel = relay,
+            onProceed = proceed,
+        )
+        return false
     }
     fun runTailscaleSpeedTest() {
         if (tailscaleSpeedTestMutable.value.running) return
@@ -3580,6 +3741,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         }
     }
     private fun recordTrafficSample(status: NetworkState) {
+        tailscaleTrafficStatsMutable.value = trafficStore.onStatus(status)
         if (!status.connected) {
             if (tailscaleTrafficMutable.value.isNotEmpty()) tailscaleTrafficMutable.value = emptyList()
             return
@@ -3631,7 +3793,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                 networkMutable.value = latest
                 recordTrafficSample(latest)
                 while (foreground) {
-                    delay(if (networkMutable.value.connected) 2500 else 1500)
+                    delay(if (networkMutable.value.connected) 1500 else 1500)
                     val next = embeddedNetwork.status()
                     networkMutable.value = next
                     recordTrafficSample(next)
@@ -3832,6 +3994,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         pictureForeground.value = active
         syncLibraryObservers()
         if (!active) {
+            trafficStore.flush()
             sessionSyncJob?.cancel(); sessionSyncJob = null; sessionSyncBound = null
             if (!wasForeground) { networkPollJob?.cancel(); search.cancel(); return }
             context?.let { bound ->
@@ -3869,6 +4032,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         }
         registeredNetworkCallback = null
         cleanup.launch { catalogRepositoryLock.withLock { catalogJournal?.close(); catalogJournal = null } }
+        trafficStore.flush()
         operation?.cancel(); networkJob?.cancel(); networkPollJob?.cancel(); sessionSyncJob?.cancel(); sessionRecoveryJob?.cancel(); sessionFlushJob?.cancel(); closeSession(); cache.close(); player.checkpoint = null; player.release(); super.onCleared()
     }
 }

@@ -34,10 +34,14 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.app.ClientModel
+import io.github.kkwans.nasfilebrowser.app.TailscaleRetryDirectUiState
 import io.github.kkwans.nasfilebrowser.app.TailscaleSpeedTestUiState
 import io.github.kkwans.nasfilebrowser.app.TailscaleTrafficSample
 import io.github.kkwans.nasfilebrowser.core.NetworkState
 import io.github.kkwans.nasfilebrowser.core.TailscaleRoutingMode
+import io.github.kkwans.nasfilebrowser.core.TailscaleTrafficChannel
+import io.github.kkwans.nasfilebrowser.core.TailscaleTrafficPeriod
+import io.github.kkwans.nasfilebrowser.core.TailscaleTrafficSnapshot
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
 import java.util.Locale
 import kotlin.math.max
@@ -51,6 +55,9 @@ import kotlin.math.max
 @Composable internal fun NetworkSection(model: ClientModel, network: NetworkState) {
     val context = LocalContext.current
     val traffic by model.tailscaleTraffic.collectAsStateWithLifecycle()
+    val trafficStats by model.tailscaleTrafficStats.collectAsStateWithLifecycle()
+    val p2pOnly by model.p2pOnlyForHeavyTraffic.collectAsStateWithLifecycle()
+    val retryDirect by model.tailscaleRetryDirect.collectAsStateWithLifecycle()
     val speedTest by model.tailscaleSpeedTest.collectAsStateWithLifecycle()
     var message by remember(network.authUrl) { mutableStateOf<String?>(null) }
     var confirmLogout by remember { mutableStateOf(false) }
@@ -92,6 +99,12 @@ import kotlin.math.max
             }
         },
         trafficSamples = traffic,
+        trafficStats = trafficStats,
+        onClearTrafficStats = model::clearTailscaleTrafficStats,
+        p2pOnlyForHeavyTraffic = p2pOnly,
+        onP2pOnlyChange = model::setP2pOnlyForHeavyTraffic,
+        retryDirectState = retryDirect,
+        onRetryDirect = model::retryTailscaleDirect,
         speedTestState = speedTest,
         onRunSpeedTest = model::runTailscaleSpeedTest,
         onCopyIp = { ip ->
@@ -123,11 +136,18 @@ import kotlin.math.max
     onPreferCustomDerpChange: ((Boolean) -> Unit)? = null,
     onRoutingModeChange: ((TailscaleRoutingMode) -> Unit)? = null,
     trafficSamples: List<TailscaleTrafficSample> = emptyList(),
+    trafficStats: TailscaleTrafficSnapshot = TailscaleTrafficSnapshot(),
+    onClearTrafficStats: (() -> Unit)? = null,
+    p2pOnlyForHeavyTraffic: Boolean = false,
+    onP2pOnlyChange: ((Boolean) -> Unit)? = null,
+    retryDirectState: TailscaleRetryDirectUiState = TailscaleRetryDirectUiState(),
+    onRetryDirect: (() -> Unit)? = null,
     speedTestState: TailscaleSpeedTestUiState = TailscaleSpeedTestUiState(),
     onRunSpeedTest: (() -> Unit)? = null,
     onCopyIp: ((String) -> Unit)? = null,
 ) {
     var details by remember { mutableStateOf(false) }
+    var confirmClearTraffic by remember { mutableStateOf(false) }
     val active = network.state in listOf("Starting", "NeedsLogin", "NeedsMachineAuth", "Running")
     val canStart = !network.connected && network.authUrl.isEmpty() && network.state !in listOf("Starting", "NeedsMachineAuth")
     val hasDetails = network.connected || network.ips.isNotEmpty() || network.health.isNotEmpty() || network.acceptSubnets
@@ -229,11 +249,29 @@ import kotlin.math.max
         if (routingCallback != null) {
             HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.45f))
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "连接路由",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                    color = colors.onSurface,
-                )
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "连接路由",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                        color = colors.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (network.connected && !network.forceCustomDerp && onRetryDirect != null) {
+                        FilewayTextButton(
+                            onClick = onRetryDirect,
+                            enabled = !retryDirectState.running,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        ) {
+                            if (retryDirectState.running) {
+                                CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.8.dp)
+                                Spacer(Modifier.width(5.dp))
+                                Text("打洞中…", style = MaterialTheme.typography.labelMedium)
+                            } else {
+                                Text("重试 P2P", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
                 val modes = remember {
                     listOf(
                         TailscaleRoutingMode.SMART_CUSTOM to "智能优选",
@@ -294,13 +332,58 @@ import kotlin.math.max
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                retryDirectState.feedback?.let { feedback ->
+                    Text(
+                        text = feedback,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (retryDirectState.isError) colors.error else colors.primary,
+                    )
+                }
+                if (onP2pOnlyChange != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(role = Role.Switch) { onP2pOnlyChange(!p2pOnlyForHeavyTraffic) }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                text = "仅 P2P 允许播片/下载",
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                color = colors.onSurface,
+                            )
+                            Text(
+                                text = "中继时拦截视频播放与下载，避免消耗中转流量",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Switch(
+                            checked = p2pOnlyForHeavyTraffic,
+                            onCheckedChange = onP2pOnlyChange,
+                        )
+                    }
+                }
             }
         }
 
-        // 3. Live Traffic Monitor (inspired by TAK)
+        // 3. Live Traffic Monitor & Per-channel Stats
         if (network.connected) {
             HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.45f))
             TailscaleTrafficCard(network, trafficSamples)
+        }
+        if (network.connected || trafficStats.total.totalBytes > 0L) {
+            if (!network.connected) {
+                HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.45f))
+            }
+            TailscaleTrafficBreakdownSection(
+                stats = trafficStats,
+                onRequestClear = if (onClearTrafficStats != null) ({ confirmClearTraffic = true }) else null,
+            )
         }
 
         // 4. One-tap Speed Test (peer RTT + custom DERP latency)
@@ -374,6 +457,171 @@ import kotlin.math.max
                     }
                 }
             }
+        }
+    }
+    if (confirmClearTraffic && onClearTrafficStats != null) {
+        FilewayAlertDialog(
+            onDismissRequest = { confirmClearTraffic = false },
+            title = { Text("清零全部流量统计？") },
+            text = { Text("将清零本次、今日、本月与累计的分渠道上传下载统计。") },
+            confirmButton = {
+                FilewayTextButton({
+                    confirmClearTraffic = false
+                    onClearTrafficStats()
+                }) { Text("清零", color = colors.error) }
+            },
+            dismissButton = {
+                FilewayOutlinedButton({ confirmClearTraffic = false }) { Text("取消") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun TailscaleTrafficBreakdownSection(
+    stats: TailscaleTrafficSnapshot,
+    onRequestClear: (() -> Unit)?,
+) {
+    val colors = MaterialTheme.colorScheme
+    var period by remember { mutableStateOf(TailscaleTrafficPeriod.TODAY) }
+    val periods = remember {
+        listOf(
+            TailscaleTrafficPeriod.SESSION to "本次",
+            TailscaleTrafficPeriod.TODAY to "今日",
+            TailscaleTrafficPeriod.MONTH to "本月",
+            TailscaleTrafficPeriod.TOTAL to "累计",
+        )
+    }
+    val breakdown = stats.forPeriod(period)
+    val directColor = FilewayTheme.status.success
+    val customColor = colors.primary
+    val officialColor = FilewayTheme.status.warning
+    val relayColor = Color(0xFF0EA5E9)
+
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "分渠道统计",
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                color = colors.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            if (onRequestClear != null && stats.total.totalBytes > 0L) {
+                FilewayTextButton(
+                    onClick = onRequestClear,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    Text("清零", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(9.dp))
+                .background(colors.surfaceContainerHighest.copy(alpha = 0.55f))
+                .padding(2.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            periods.forEach { (item, label) ->
+                val selected = period == item
+                Box(
+                    modifier = Modifier.weight(1f)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(if (selected) colors.surface else Color.Transparent)
+                        .clickable(role = Role.Tab) { period = item }
+                        .padding(vertical = 5.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        ),
+                        color = if (selected) colors.primary else colors.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        val rows = buildList {
+            add(Triple(TailscaleTrafficChannel.DIRECT, "P2P 直连", directColor))
+            add(Triple(TailscaleTrafficChannel.CUSTOM_DERP, "自建 DERP", customColor))
+            add(Triple(TailscaleTrafficChannel.OFFICIAL_DERP, "官方 DERP", officialColor))
+            if (breakdown.peerRelay.totalBytes > 0L) {
+                add(Triple(TailscaleTrafficChannel.PEER_RELAY, "节点中继", relayColor))
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            rows.forEach { (channel, label, tint) ->
+                val totals = breakdown.forChannel(channel)
+                val share = breakdown.shareOf(channel)
+                val pct = (share * 100f).toInt()
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(tint))
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurface,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = "↓ ${readableSize(totals.rxBytes)}  ↑ ${readableSize(totals.txBytes)}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = if (breakdown.totalBytes > 0L) "$pct%" else "—",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Medium,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = colors.onSurfaceVariant,
+                            modifier = Modifier.widthIn(min = 28.dp),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier.fillMaxWidth()
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(colors.surfaceContainerHighest.copy(alpha = 0.65f)),
+                    ) {
+                        if (share > 0f) {
+                            Box(
+                                modifier = Modifier.fillMaxWidth(share)
+                                    .fillMaxHeight()
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(tint),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "本周期合计",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = "↓ ${readableSize(breakdown.totalRxBytes)} · ↑ ${readableSize(breakdown.totalTxBytes)}",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = colors.onSurface,
+            )
         }
     }
 }

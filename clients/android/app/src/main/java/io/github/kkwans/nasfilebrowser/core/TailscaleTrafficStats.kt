@@ -1,0 +1,307 @@
+package io.github.kkwans.nasfilebrowser.core
+
+import android.content.Context
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+enum class TailscaleTrafficChannel {
+    DIRECT,
+    CUSTOM_DERP,
+    OFFICIAL_DERP,
+    PEER_RELAY,
+}
+
+enum class TailscaleTrafficPeriod {
+    SESSION,
+    TODAY,
+    MONTH,
+    TOTAL,
+}
+
+data class ChannelTrafficTotals(
+    val rxBytes: Long = 0L,
+    val txBytes: Long = 0L,
+) {
+    val totalBytes: Long get() = rxBytes + txBytes
+
+    operator fun plus(other: ChannelTrafficTotals): ChannelTrafficTotals = ChannelTrafficTotals(
+        rxBytes = rxBytes + other.rxBytes,
+        txBytes = txBytes + other.txBytes,
+    )
+}
+
+data class PeriodTrafficBreakdown(
+    val direct: ChannelTrafficTotals = ChannelTrafficTotals(),
+    val customDerp: ChannelTrafficTotals = ChannelTrafficTotals(),
+    val officialDerp: ChannelTrafficTotals = ChannelTrafficTotals(),
+    val peerRelay: ChannelTrafficTotals = ChannelTrafficTotals(),
+) {
+    val totalRxBytes: Long get() = direct.rxBytes + customDerp.rxBytes + officialDerp.rxBytes + peerRelay.rxBytes
+    val totalTxBytes: Long get() = direct.txBytes + customDerp.txBytes + officialDerp.txBytes + peerRelay.txBytes
+    val totalBytes: Long get() = totalRxBytes + totalTxBytes
+
+    fun forChannel(channel: TailscaleTrafficChannel): ChannelTrafficTotals = when (channel) {
+        TailscaleTrafficChannel.DIRECT -> direct
+        TailscaleTrafficChannel.CUSTOM_DERP -> customDerp
+        TailscaleTrafficChannel.OFFICIAL_DERP -> officialDerp
+        TailscaleTrafficChannel.PEER_RELAY -> peerRelay
+    }
+
+    fun shareOf(channel: TailscaleTrafficChannel): Float {
+        val total = totalBytes
+        if (total <= 0L) return 0f
+        return (forChannel(channel).totalBytes.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+    }
+
+    fun add(channel: TailscaleTrafficChannel, rxDelta: Long, txDelta: Long): PeriodTrafficBreakdown {
+        val safeRx = rxDelta.coerceAtLeast(0L)
+        val safeTx = txDelta.coerceAtLeast(0L)
+        if (safeRx == 0L && safeTx == 0L) return this
+        val delta = ChannelTrafficTotals(safeRx, safeTx)
+        return when (channel) {
+            TailscaleTrafficChannel.DIRECT -> copy(direct = direct + delta)
+            TailscaleTrafficChannel.CUSTOM_DERP -> copy(customDerp = customDerp + delta)
+            TailscaleTrafficChannel.OFFICIAL_DERP -> copy(officialDerp = officialDerp + delta)
+            TailscaleTrafficChannel.PEER_RELAY -> copy(peerRelay = peerRelay + delta)
+        }
+    }
+}
+
+data class TailscaleTrafficSnapshot(
+    val session: PeriodTrafficBreakdown = PeriodTrafficBreakdown(),
+    val today: PeriodTrafficBreakdown = PeriodTrafficBreakdown(),
+    val month: PeriodTrafficBreakdown = PeriodTrafficBreakdown(),
+    val total: PeriodTrafficBreakdown = PeriodTrafficBreakdown(),
+    val dayKey: String = "",
+    val monthKey: String = "",
+    val updatedAtMs: Long = 0L,
+) {
+    fun forPeriod(period: TailscaleTrafficPeriod): PeriodTrafficBreakdown = when (period) {
+        TailscaleTrafficPeriod.SESSION -> session
+        TailscaleTrafficPeriod.TODAY -> today
+        TailscaleTrafficPeriod.MONTH -> month
+        TailscaleTrafficPeriod.TOTAL -> total
+    }
+}
+
+internal fun classifyTrafficChannel(peer: ActivePeerSummary, homeDerpCustom: Boolean): TailscaleTrafficChannel =
+    when (peer.mode) {
+        "direct" -> TailscaleTrafficChannel.DIRECT
+        "peer-relay" -> TailscaleTrafficChannel.PEER_RELAY
+        "derp" -> if (peer.relayCustom) TailscaleTrafficChannel.CUSTOM_DERP else TailscaleTrafficChannel.OFFICIAL_DERP
+        else -> if (homeDerpCustom) TailscaleTrafficChannel.CUSTOM_DERP else TailscaleTrafficChannel.OFFICIAL_DERP
+    }
+
+private fun defaultDayKey(nowMs: Long = System.currentTimeMillis()): String =
+    SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date(nowMs))
+
+private fun defaultMonthKey(nowMs: Long = System.currentTimeMillis()): String =
+    SimpleDateFormat("yyyy-MM", Locale.ROOT).format(Date(nowMs))
+
+/**
+ * Pure per-channel Rx/Tx traffic accumulator keyed by peer IP.
+ * Tracks delta bytes across polls, resets daily/monthly buckets on rollover,
+ * and handles counter resets gracefully without producing negative deltas.
+ */
+class TailscaleTrafficAccumulator(
+    initial: TailscaleTrafficSnapshot = TailscaleTrafficSnapshot(),
+    private val dayKeyProvider: () -> String = { defaultDayKey() },
+    private val monthKeyProvider: () -> String = { defaultMonthKey() },
+    private val nowMsProvider: () -> Long = { System.currentTimeMillis() },
+) {
+    private val lastPeerCounters = HashMap<String, Pair<Long, Long>>()
+    private var wasConnected = false
+    private var current: TailscaleTrafficSnapshot = rollBuckets(initial, dayKeyProvider(), monthKeyProvider())
+
+    val snapshot: TailscaleTrafficSnapshot get() = current
+
+    fun onStatus(status: NetworkState): TailscaleTrafficSnapshot {
+        val now = nowMsProvider()
+        val day = dayKeyProvider()
+        val month = monthKeyProvider()
+        var next = rollBuckets(current, day, month)
+
+        if (!status.connected) {
+            lastPeerCounters.clear()
+            wasConnected = false
+            current = next
+            return current
+        }
+
+        if (!wasConnected) {
+            next = next.copy(session = PeriodTrafficBreakdown())
+            wasConnected = true
+        }
+
+        var session = next.session
+        var today = next.today
+        var monthBucket = next.month
+        var total = next.total
+        var changed = false
+
+        val peers = status.activeConnections?.peers.orEmpty()
+        for (peer in peers) {
+            val rx = peer.rxBytes.coerceAtLeast(0L)
+            val tx = peer.txBytes.coerceAtLeast(0L)
+            val prev = lastPeerCounters[peer.ip]
+            val deltaRx = if (prev == null || rx < prev.first) rx else rx - prev.first
+            val deltaTx = if (prev == null || tx < prev.second) tx else tx - prev.second
+            lastPeerCounters[peer.ip] = rx to tx
+            if (deltaRx > 0L || deltaTx > 0L) {
+                val channel = classifyTrafficChannel(peer, status.homeDerpCustom)
+                session = session.add(channel, deltaRx, deltaTx)
+                today = today.add(channel, deltaRx, deltaTx)
+                monthBucket = monthBucket.add(channel, deltaRx, deltaTx)
+                total = total.add(channel, deltaRx, deltaTx)
+                changed = true
+            }
+        }
+
+        current = if (changed) {
+            next.copy(
+                session = session,
+                today = today,
+                month = monthBucket,
+                total = total,
+                updatedAtMs = now,
+            )
+        } else {
+            next
+        }
+        return current
+    }
+
+    /** Clears all displayed periods while keeping lastPeerCounters intact to avoid recounting active bytes. */
+    fun clearAll(): TailscaleTrafficSnapshot {
+        current = TailscaleTrafficSnapshot(
+            dayKey = dayKeyProvider(),
+            monthKey = monthKeyProvider(),
+            updatedAtMs = nowMsProvider(),
+        )
+        return current
+    }
+
+    private fun rollBuckets(
+        base: TailscaleTrafficSnapshot,
+        day: String,
+        month: String,
+    ): TailscaleTrafficSnapshot {
+        val resetMonth = base.monthKey.isNotEmpty() && base.monthKey != month
+        val resetDay = resetMonth || (base.dayKey.isNotEmpty() && base.dayKey != day)
+        return if (!resetDay && !resetMonth && base.dayKey == day && base.monthKey == month) {
+            base
+        } else {
+            base.copy(
+                today = if (resetDay) PeriodTrafficBreakdown() else base.today,
+                month = if (resetMonth) PeriodTrafficBreakdown() else base.month,
+                dayKey = day,
+                monthKey = month,
+            )
+        }
+    }
+}
+
+internal fun encodePersistedTrafficJson(snapshot: TailscaleTrafficSnapshot): String {
+    fun encodeChannel(c: ChannelTrafficTotals) = JSONObject()
+        .put("rx", c.rxBytes)
+        .put("tx", c.txBytes)
+
+    fun encodePeriod(p: PeriodTrafficBreakdown) = JSONObject()
+        .put("direct", encodeChannel(p.direct))
+        .put("customDerp", encodeChannel(p.customDerp))
+        .put("officialDerp", encodeChannel(p.officialDerp))
+        .put("peerRelay", encodeChannel(p.peerRelay))
+
+    return JSONObject()
+        .put("v", 1)
+        .put("dayKey", snapshot.dayKey)
+        .put("monthKey", snapshot.monthKey)
+        .put("updatedAtMs", snapshot.updatedAtMs)
+        .put("today", encodePeriod(snapshot.today))
+        .put("month", encodePeriod(snapshot.month))
+        .put("total", encodePeriod(snapshot.total))
+        .toString()
+}
+
+internal fun decodePersistedTrafficJson(raw: String?): TailscaleTrafficSnapshot {
+    if (raw.isNullOrBlank()) return TailscaleTrafficSnapshot()
+    return try {
+        val root = JSONObject(raw)
+        fun decodeChannel(obj: JSONObject?): ChannelTrafficTotals =
+            if (obj == null) ChannelTrafficTotals()
+            else ChannelTrafficTotals(
+                rxBytes = obj.optLong("rx", 0L).coerceAtLeast(0L),
+                txBytes = obj.optLong("tx", 0L).coerceAtLeast(0L),
+            )
+
+        fun decodePeriod(obj: JSONObject?): PeriodTrafficBreakdown =
+            if (obj == null) PeriodTrafficBreakdown()
+            else PeriodTrafficBreakdown(
+                direct = decodeChannel(obj.optJSONObject("direct")),
+                customDerp = decodeChannel(obj.optJSONObject("customDerp")),
+                officialDerp = decodeChannel(obj.optJSONObject("officialDerp")),
+                peerRelay = decodeChannel(obj.optJSONObject("peerRelay")),
+            )
+
+        TailscaleTrafficSnapshot(
+            today = decodePeriod(root.optJSONObject("today")),
+            month = decodePeriod(root.optJSONObject("month")),
+            total = decodePeriod(root.optJSONObject("total")),
+            dayKey = root.optString("dayKey", ""),
+            monthKey = root.optString("monthKey", ""),
+            updatedAtMs = root.optLong("updatedAtMs", 0L).coerceAtLeast(0L),
+        )
+    } catch (_: Exception) {
+        TailscaleTrafficSnapshot()
+    }
+}
+
+class TailscaleTrafficStore(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val accumulator = TailscaleTrafficAccumulator(
+        initial = decodePersistedTrafficJson(prefs.getString(KEY_SNAPSHOT, null)),
+    )
+    private var lastPersistedAtMs = 0L
+    private var dirty = false
+
+    val snapshot: TailscaleTrafficSnapshot get() = accumulator.snapshot
+
+    fun onStatus(status: NetworkState): TailscaleTrafficSnapshot {
+        val prevUpdated = accumulator.snapshot.updatedAtMs
+        val prevDay = accumulator.snapshot.dayKey
+        val next = accumulator.onStatus(status)
+        if (next.updatedAtMs != prevUpdated || next.dayKey != prevDay) {
+            dirty = true
+            val now = System.currentTimeMillis()
+            if (now - lastPersistedAtMs >= PERSIST_INTERVAL_MS || next.dayKey != prevDay) {
+                persist(next, now)
+            }
+        }
+        return next
+    }
+
+    fun flush() {
+        if (!dirty) return
+        persist(accumulator.snapshot, System.currentTimeMillis())
+    }
+
+    fun clearAll(): TailscaleTrafficSnapshot {
+        val cleared = accumulator.clearAll()
+        persist(cleared, System.currentTimeMillis())
+        return cleared
+    }
+
+    private fun persist(snapshot: TailscaleTrafficSnapshot, nowMs: Long) {
+        prefs.edit().putString(KEY_SNAPSHOT, encodePersistedTrafficJson(snapshot)).apply()
+        lastPersistedAtMs = nowMs
+        dirty = false
+    }
+
+    companion object {
+        private const val PREFS_NAME = "embedded-network-traffic-v1"
+        private const val KEY_SNAPSHOT = "snapshot"
+        private const val PERSIST_INTERVAL_MS = 5_000L
+    }
+}

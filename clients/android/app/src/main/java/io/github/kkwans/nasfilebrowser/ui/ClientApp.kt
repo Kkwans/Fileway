@@ -528,6 +528,44 @@ import java.util.Locale
             }
         }
     }
+    val derpGuard by model.pendingDerpGuard.collectAsStateWithLifecycle()
+    derpGuard?.let { guard ->
+        FilewayAlertDialog(
+            onDismissRequest = model::dismissDerpGuard,
+            title = { Text("当前正通过中继传输") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("当前连接为「${guard.channelLabel}」，已开启“仅 P2P 允许播片/下载”，继续${guard.actionLabel}将消耗中继流量。")
+                    guard.retryHint?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilewayTextButton(
+                        onClick = model::retryDirectForDerpGuard,
+                        enabled = !guard.retrying,
+                    ) {
+                        if (guard.retrying) {
+                            CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(6.dp))
+                            Text("重试中")
+                        } else {
+                            Text("重试 P2P")
+                        }
+                    }
+                    FilewayButton(
+                        onClick = model::proceedDerpGuard,
+                        enabled = !guard.retrying,
+                    ) { Text("本次继续") }
+                }
+            },
+            dismissButton = {
+                FilewayOutlinedButton(onClick = model::dismissDerpGuard) { Text("取消") }
+            },
+        )
+    }
     }
     }
 }
