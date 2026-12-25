@@ -2,7 +2,9 @@ package io.github.kkwans.fileway.tv
 
 import android.os.SystemClock
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -96,17 +98,21 @@ internal fun tvLoadingHighlight(phase: Float, index: Int): Float {
 
 /** A separate draw layer keeps the three changing marks out of the static skeleton. */
 @Composable
-private fun TvLoadingPulse(color: Color, phase: FloatState) {
-    Spacer(Modifier.size(56.dp, 5.dp)
+private fun TvLoadingPulse(color: Color, phase: FloatState, compact: Boolean = false) {
+    val w = if (compact) 26.dp else 44.dp
+    val h = if (compact) 5.dp else 5.dp
+    Spacer(Modifier.size(w, h)
         .graphicsLayer().drawBehind {
             val t = phase.floatValue
-            val unit = size.width / 56f
-            val radius = CornerRadius(size.height / 2f)
+            val dot = size.height
+            val step = (size.width - dot) / 2f
+            val radius = CornerRadius(dot / 2f)
             repeat(3) { i ->
                 val light = tvLoadingHighlight(t, i)
-                val height = size.height * (.55f + .45f * light)
-                drawRoundRect(color, Offset(i * 20f * unit, (size.height - height) / 2f),
-                    Size(16f * unit, height), radius, alpha = .28f + .72f * light)
+                val sizeNow = dot * (.62f + .38f * light)
+                val x = i * step + (dot - sizeNow) / 2f
+                val y = (size.height - sizeNow) / 2f
+                drawRoundRect(color, Offset(x, y), Size(sizeNow, sizeNow), radius, alpha = .28f + .72f * light)
             }
         })
 }
@@ -150,26 +156,20 @@ private fun TvLoadingLabel(
 ) {
     val palette = if (dark) TvRibbonColors.dark else TvRibbonColors.light
     val reduced = LocalTvMotion.current.reduced
-    // Wrap in toolbars. Standalone slots can supply their own width without stretching the text.
-    Box(modifier.semantics { liveRegion = LiveRegionMode.Polite }, contentAlignment = Alignment.Center) {
-        Box(contentAlignment = Alignment.Center) {
-            val space = if (inline) Modifier.padding(horizontal = 20.dp) else Modifier.padding(bottom = 8.dp)
-            Text(message, space, style = tvTextStyle(17, 24), color = palette.text, maxLines = 1,
-                textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
-            if (!reduced && inline) {
-                // A shelf heading has one line of height. Mirror the two marks around the text.
-                Spacer(Modifier.matchParentSize().graphicsLayer().drawBehind {
-                    val light = tvSweepPosition(1f - abs(phase.floatValue * 2f - 1f))
-                    val radius = (2.5f + 2f * light).dp.toPx()
-                    val inset = 6.dp.toPx()
-                    val alpha = .35f + .65f * light
-                    drawCircle(palette.accent, radius, Offset(inset, center.y), alpha)
-                    drawCircle(palette.accent, radius, Offset(size.width - inset, center.y), alpha)
-                })
-            } else if (!reduced) {
-                Box(Modifier.align(Alignment.BottomCenter)) { TvLoadingPulse(palette.accent, phase) }
-            }
-        }
+    Row(
+        modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (inline) 7.dp else 9.dp),
+    ) {
+        if (!reduced) TvLoadingPulse(palette.accent, phase, compact = true)
+        Text(
+            message,
+            style = tvTextStyle(if (inline) 13f else 13.5f, if (inline) 18f else 19f),
+            color = palette.text.copy(alpha = if (inline) .82f else .90f),
+            maxLines = 1,
+            textAlign = TextAlign.Start,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -248,7 +248,7 @@ internal fun TvLoadingSkeleton(layout: TvSkeleton, modifier: Modifier = Modifier
                     (if (home.showPlot) 4f + 24f * scale else 0f) - 16f * scale, 182.5f, 11.5f)
                 actions(0f, actionsTop.value + 3f, 138, 118, 42)
                 block(0f, heading.value + 1f * scale, 248f, 26f, 13f, true)
-                block(764f, heading.value + 1f * scale, 100f, 26f, 13f, true)
+                block((safe.contentWidth.value - 100f).coerceAtLeast(260f), heading.value + 1f * scale, 100f, 26f, 13f, true)
                 val width = home.posterWidth * home.columns + CinemaHomeLayout.posterGap * (home.columns - 1)
                 cards(0f, homePosters.value, width.value, home.columns, CinemaHomeLayout.posterGap.value, 2f / 3f)
             }
@@ -267,10 +267,11 @@ internal fun TvLoadingSkeleton(layout: TvSkeleton, modifier: Modifier = Modifier
                 actions(0f, 208f, 152, 102, 76, 94, 76)
                 block(0f, 270f, 78f, 16f)
                 block(788f, 271f, 76f, 14f)
-                block(0f, 296f, 864f, 64f, 10f, true)
-                block(0f, 378f, 78f, 16f)
-                block(788f, 379f, 76f, 14f)
-                cards(0f, 404f, 864f, 7, 15f, 3f / 4f, caption = true, subtitle = true)
+                block(0f, 298f, 830f, 13f)
+                block(0f, 322f, 670f, 13f)
+                block(0f, 356f, 78f, 16f)
+                block(788f, 357f, 76f, 14f)
+                cards(0f, 382f, 864f, 7, 15f, 3f / 4f, caption = true, subtitle = true)
             }
             TvSkeleton.EPISODES -> {
                 block(0f, 389f, 260f, 32.5f)
@@ -337,18 +338,36 @@ internal fun TvLoadingSkeleton(layout: TvSkeleton, modifier: Modifier = Modifier
         }
     }) {
         key(layout) {
-            if (delayedBusy(true)) {
-                var visible by remember { mutableStateOf(false) }
-                val phase = rememberTvLoadingPhase(visible, 1500)
-                if (!LocalTvMotion.current.reduced) title?.let { TvTitleLight(it, phase, measuredTop) }
-                // This Box already excludes chrome (or is the search result viewport).
-                // A small static scrim keeps the caption legible across card and row seams.
-                val canvas = if (dark) TvRibbonColors.background else TvRibbonColors.lightBackground
-                TvLoadingLabel(message, Modifier.align(Alignment.Center)
+            var visible by remember { mutableStateOf(false) }
+            val reduced = LocalTvMotion.current.reduced
+            val shimmerPhase = rememberTvLoadingPhase(visible && !reduced, 1800)
+            Spacer(
+                Modifier.matchParentSize()
                     .onVisibilityChanged { visible = it }
-                    .background(canvas.copy(alpha = .82f), RoundedCornerShape(12.dp))
-                    // Balance the 8dp reserved below the text so the line itself stays centred.
-                    .padding(start = 18.dp, top = 14.dp, end = 18.dp, bottom = 6.dp), dark, phase)
+                    .then(
+                        if (!reduced) Modifier.graphicsLayer {
+                            translationX = (2f * shimmerPhase.floatValue - 1f) * size.width
+                        }.drawWithCache {
+                            val tint = if (dark) Color(0xFFDDF7EE) else Color(0xFF174548)
+                            val clear = tint.copy(alpha = 0f)
+                            val brush = Brush.horizontalGradient(listOf(clear, tint.copy(alpha = .065f), clear))
+                            onDrawBehind { drawRect(brush) }
+                        } else Modifier,
+                    ),
+            )
+            if (delayedBusy(true)) {
+                val pillBg = if (dark) Color(0xA6081215) else Color(0xCCF2F7F6)
+                val pillEdge = if (dark) Color.White.copy(alpha = .12f) else Color(0xFF13383B).copy(alpha = .14f)
+                TvLoadingLabel(
+                    message,
+                    Modifier.align(Alignment.TopEnd)
+                        .padding(top = 6.dp)
+                        .background(pillBg, CircleShape)
+                        .border(.75.dp, pillEdge, CircleShape)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    dark,
+                    shimmerPhase,
+                )
             }
         }
     }

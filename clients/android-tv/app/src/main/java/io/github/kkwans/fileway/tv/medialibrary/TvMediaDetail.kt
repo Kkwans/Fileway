@@ -23,6 +23,8 @@ import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -46,6 +48,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -384,19 +390,53 @@ fun TvMediaDetail(
                 }
             }
             if (overview != null) item("overview", contentType = "overview") {
-                var overviewFocused by remember { mutableStateOf(false) }
+                val overviewInteraction = remember { MutableInteractionSource() }
+                val overviewFocused by overviewInteraction.collectIsFocusedAsState()
+                val overviewHovered by overviewInteraction.collectIsHoveredAsState()
+                val overviewShape = RoundedCornerShape(10.dp)
                 Column(Modifier.padding(top = 12.dp)) {
                     MediaSectionTitle("剧情简介", "完整简介", { info = "剧情简介" })
-                    val cardShape = RoundedCornerShape(10.dp)
-                    MediaSurface({ info = "剧情简介" },
-                        Modifier.fillMaxWidth().padding(horizontal = safe.horizontal, vertical = 4.dp)
-                            .onFocusChanged { overviewFocused = it.isFocused }
-                            .then(if (!overviewFocused) Modifier.border(.75.dp, Color.White.copy(alpha = .10f), cardShape) else Modifier)
+                    Box(
+                        Modifier.fillMaxWidth()
+                            .padding(horizontal = (safe.horizontal - 12.dp).coerceAtLeast(0.dp), vertical = 2.dp)
+                            .clip(overviewShape)
+                            .background(
+                                when {
+                                    overviewFocused -> Color.White.copy(alpha = .09f)
+                                    overviewHovered -> Color.White.copy(alpha = .05f)
+                                    else -> Color.Transparent
+                                },
+                            )
+                            .drawBehind {
+                                if (overviewFocused) {
+                                    val barW = 3.dp.toPx()
+                                    val insetV = 8.dp.toPx()
+                                    drawRoundRect(
+                                        color = colors.accent,
+                                        topLeft = Offset(0f, insetV),
+                                        size = Size(barW, (size.height - insetV * 2).coerceAtLeast(barW)),
+                                        cornerRadius = CornerRadius(barW / 2f),
+                                    )
+                                }
+                            }
+                            .hoverable(overviewInteraction)
+                            .clickable(
+                                interactionSource = overviewInteraction,
+                                indication = null,
+                                role = androidx.compose.ui.semantics.Role.Button,
+                                onClick = { info = "剧情简介" },
+                            )
+                            .focusable(interactionSource = overviewInteraction)
                             .semantics { contentDescription = "展开剧情简介，$overview" },
-                        container = Color(0x7A0E1B1E)) {
-                        Text(overview, Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            style = tvTextStyle(15f, 23f), color = colors.text.copy(alpha = .92f),
-                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    ) {
+                        Text(
+                            overview,
+                            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            style = tvTextStyle(15.5f, 24f),
+                            color = if (overviewFocused) colors.text else colors.text.copy(alpha = .88f),
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }

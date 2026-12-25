@@ -130,7 +130,7 @@ private fun rememberPauseDisplayData(
         val people = detail?.detail?.credits?.items.orEmpty().filter { it.name.isNotBlank() }
         val director = people.firstOrNull { it.kind == "director" }
         val featured = (listOfNotNull(director) + people.filter { it.kind == "actor" } + people)
-            .distinctBy { it.personId.ifBlank { it.id }.ifBlank { it.name } }.take(5)
+            .distinctBy { it.personId.ifBlank { it.id }.ifBlank { it.name } }.take(8)
         val poster = catalog.art.forArtwork(card?.artwork)
         TvPauseDisplayData(
             title = title,
@@ -278,30 +278,34 @@ internal fun TvPlayerPauseOverlay(
 
     if (mode == TvPauseInfoMode.COMPACT) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val maxBlockWidth = minOf(620.dp * scale, maxWidth * .68f - layout.playerHorizontal).coerceAtLeast(1.dp)
+            val largeScreen = maxWidth >= 1100.dp && maxHeight >= 620.dp
+            val maxBlockWidth = ((maxWidth - layout.playerHorizontal * 2) * if (largeScreen) .68f else .74f).coerceAtLeast(320.dp)
+            val posterW = if (largeScreen) 66.dp else 54.dp
+            val posterH = if (largeScreen) 99.dp else 81.dp
+            val overviewLines = if (maxHeight >= 660.dp) 3 else 2
             Row(
                 Modifier.align(Alignment.BottomStart)
-                    .padding(start = layout.playerHorizontal, bottom = bottomReserve + 14.dp)
+                    .padding(start = layout.playerHorizontal, bottom = bottomReserve + if (largeScreen) 18.dp else 14.dp)
                     .widthIn(max = maxBlockWidth),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (largeScreen) 16.dp else 14.dp),
                 verticalAlignment = Alignment.Bottom,
             ) {
                 if (data.poster != null) {
-                    val posterShape = RoundedCornerShape(8.dp)
+                    val posterShape = RoundedCornerShape(if (largeScreen) 9.dp else 8.dp)
                     Box(
-                        Modifier.size(54.dp, 81.dp).clip(posterShape)
+                        Modifier.size(posterW, posterH).clip(posterShape)
                             .border(.75.dp, Color.White.copy(alpha = .20f), posterShape),
                     ) {
                         MediaArtwork(data.poster, imageLoader, Modifier.fillMaxSize(), decorative = true)
                     }
                 }
-                Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(if (largeScreen) 6.dp else 5.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(data.title, Modifier.weight(1f, fill = false),
-                            style = tvTextStyle(22, 28, FontWeight.SemiBold),
+                            style = if (largeScreen) tvTextStyle(26, 33, FontWeight.SemiBold) else tvTextStyle(22, 28, FontWeight.SemiBold),
                             color = TvPlayerDesign.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (!data.chapter.isNullOrBlank()) {
-                            Text(data.chapter, style = tvTextStyle(13.5f, 18f, FontWeight.Medium),
+                            Text(data.chapter, style = tvTextStyle(if (largeScreen) 15f else 13.5f, if (largeScreen) 20f else 18f, FontWeight.Medium),
                                 color = TvPlayerDesign.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
@@ -311,15 +315,15 @@ internal fun TvPlayerPauseOverlay(
                             data.ratings.firstOrNull()?.let { TvMediaRatingTag(it, compact = true) }
                             if (data.metadata.isNotBlank()) {
                                 Text(data.metadata, Modifier.weight(1f, fill = false),
-                                    style = tvTextStyle(13.5f, 18f), color = Color(0xDCE8EFEF),
+                                    style = tvTextStyle(if (largeScreen) 14.5f else 13.5f, if (largeScreen) 20f else 18f), color = Color(0xDCE8EFEF),
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            data.techTags.take(2).forEach { PauseTechPill(it) }
+                            data.techTags.take(if (largeScreen) 3 else 2).forEach { PauseTechPill(it) }
                         }
                     }
                     if (!data.overview.isNullOrBlank()) {
-                        Text(data.overview, style = tvTextStyle(14.5f, 21f),
-                            color = Color(0xD9EBF2F2), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(data.overview, style = tvTextStyle(if (largeScreen) 15.5f else 14.5f, if (largeScreen) 23f else 21f),
+                            color = Color(0xD9EBF2F2), maxLines = overviewLines, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -327,106 +331,115 @@ internal fun TvPlayerPauseOverlay(
         return
     }
 
-    // FULL: Asymmetric editorial cinema showcase
+    // FULL: Asymmetric editorial cinema showcase scaled dynamically for large TVs & projectors.
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val top = layout.playerVertical + if (maxHeight >= 480.dp) 52.dp else 44.dp
-        val bottom = bottomReserve + 18.dp
+        val largeScreen = maxWidth >= 1100.dp && maxHeight >= 620.dp
+        val top = layout.playerVertical + if (largeScreen) 60.dp else if (maxHeight >= 480.dp) 52.dp else 44.dp
+        val bottom = bottomReserve + if (largeScreen) 24.dp else 18.dp
         val available = (maxHeight - top - bottom).coerceAtLeast(0.dp)
         if (available < 40.dp * scale) return@BoxWithConstraints
-        val width = minOf(680.dp * scale, maxWidth * .68f - layout.playerHorizontal).coerceAtLeast(1.dp)
+        val contentWidth = ((maxWidth - layout.playerHorizontal * 2) * if (largeScreen) .74f else .78f).coerceAtLeast(320.dp)
         val hasCast = data.credits.isNotEmpty() && available >= 240.dp * scale
-        val heroHeight = if (data.poster != null) 111.dp else 94.dp
-        val castHeight = if (hasCast) 82.dp * scale else 0.dp
-        val ruleHeight = 15.dp
-        val plotBudget = (available - heroHeight - castHeight - ruleHeight - 28.dp).coerceAtLeast(0.dp)
-        val lineHeight = 24.5.dp * scale
-        val plotLines = (plotBudget / lineHeight).toInt().coerceIn(0, 5)
+        val posterW = if (largeScreen) 92.dp else 70.dp
+        val posterH = if (largeScreen) 138.dp else 105.dp
+        val sectionGap = if (largeScreen) 18.dp else 12.dp
+        val heroHeight = if (data.poster != null) posterH else if (largeScreen) 114.dp else 90.dp
+        val portraitW = if (largeScreen) 46.dp else 38.dp
+        val portraitH = if (largeScreen) 62.dp else 50.dp
+        val castHeight = if (hasCast) (portraitH + 26.dp * scale) else 0.dp
+        val ruleHeight = 1.dp
+        val extraGaps = sectionGap * (if (hasCast) 3 else 1)
+        val plotBudget = (available - heroHeight - castHeight - ruleHeight - extraGaps).coerceAtLeast(0.dp)
+        val plotFontSp = if (largeScreen) 16.5f else 15f
+        val plotLineSp = if (largeScreen) 26f else 23f
+        val lineHeight = plotLineSp.dp * scale
+        val plotLines = (plotBudget / lineHeight).toInt().coerceIn(0, if (largeScreen) 9 else 5)
+        val castGap = if (largeScreen) 18.dp else 14.dp
+        val minCreditWidth = (if (largeScreen) 168.dp else 152.dp) * scale
         val visibleCredits = if (hasCast) {
-            val maxItems = when {
-                width >= 600.dp * scale -> 5
-                width >= 460.dp * scale -> 4
-                else -> 3
-            }
+            val maxItems = ((contentWidth + castGap) / (minCreditWidth + castGap)).toInt().coerceIn(2, 6)
             data.credits.take(maxItems)
         } else emptyList()
         val measurer = rememberTextMeasurer()
-        val plotCount = remember(data.overview, width, plotLines, density, measurer) {
+        val plotStyle = tvTextStyle(plotFontSp, plotLineSp)
+        val plotCount = remember(data.overview, contentWidth, plotLines, plotStyle, density, measurer) {
             if (plotLines <= 0 || data.overview.isNullOrBlank()) 0
             else minOf(plotLines, measurer.measure(
                 data.overview,
-                style = tvTextStyle(15.5f, 24.5f),
+                style = plotStyle,
                 maxLines = plotLines,
-                constraints = Constraints(maxWidth = with(density) { width.roundToPx().coerceAtLeast(1) }),
+                constraints = Constraints(maxWidth = with(density) { contentWidth.roundToPx().coerceAtLeast(1) }),
             ).lineCount)
         }
 
         Box(Modifier.fillMaxSize().padding(start = layout.playerHorizontal, top = top, bottom = bottom)) {
             Column(
-                Modifier.align(Alignment.CenterStart).width(width),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                Modifier.align(Alignment.CenterStart).width(contentWidth),
+                verticalArrangement = Arrangement.spacedBy(sectionGap),
             ) {
                 Row(
                     Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (largeScreen) 20.dp else 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (data.poster != null) {
-                        val posterShape = RoundedCornerShape(10.dp)
+                        val posterShape = RoundedCornerShape(if (largeScreen) 11.dp else 10.dp)
                         Box(
-                            Modifier.size(74.dp, 111.dp).clip(posterShape)
+                            Modifier.size(posterW, posterH).clip(posterShape)
                                 .border(.75.dp, Color.White.copy(alpha = .20f), posterShape),
                         ) {
                             MediaArtwork(data.poster, imageLoader, Modifier.fillMaxSize(), decorative = true)
                         }
                     }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (largeScreen) 8.dp else 6.dp)) {
                         if (!data.chapter.isNullOrBlank() || data.offline) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 if (!data.chapter.isNullOrBlank()) {
-                                    Text(data.chapter, style = tvTextStyle(14, 19, FontWeight.Medium),
+                                    Text(data.chapter, style = tvTextStyle(if (largeScreen) 15 else 14, if (largeScreen) 20 else 19, FontWeight.Medium),
                                         color = TvPlayerDesign.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 if (data.offline) PauseTechPill("本地已离线", accent = true)
                             }
                         }
-                        Text(data.title, style = tvTextStyle(30, 38, FontWeight.SemiBold),
+                        Text(data.title,
+                            style = if (largeScreen) tvTextStyle(34, 42, FontWeight.SemiBold) else tvTextStyle(28, 36, FontWeight.SemiBold),
                             color = TvPlayerDesign.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (data.metadata.isNotBlank()) {
-                            Text(data.metadata, style = tvTextStyle(14.5f, 20f),
+                            Text(data.metadata, style = tvTextStyle(if (largeScreen) 15.5f else 14f, if (largeScreen) 22f else 20f),
                                 color = Color(0xDCE8EFEF), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         if (data.ratings.isNotEmpty() || data.techTags.isNotEmpty()) {
                             FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
                                 itemVerticalAlignment = Alignment.CenterVertically,
                             ) {
-                                data.ratings.take(3).forEach { TvMediaRatingTag(it, compact = true) }
-                                data.techTags.take(3).forEach { PauseTechPill(it) }
+                                data.ratings.take(3).forEach { TvMediaRatingTag(it, compact = !largeScreen) }
+                                data.techTags.take(if (largeScreen) 4 else 3).forEach { PauseTechPill(it) }
                             }
                         }
                     }
                 }
                 if (plotCount > 0 || visibleCredits.isNotEmpty()) {
-                    Box(Modifier.fillMaxWidth(.88f).height(.75.dp).background(
+                    Box(Modifier.fillMaxWidth(.90f).height(.75.dp).background(
                         Brush.horizontalGradient(listOf(Color.White.copy(alpha = .20f), Color.Transparent)),
                     ))
                 }
                 if (plotCount > 0 && !data.overview.isNullOrBlank()) {
-                    Text(data.overview, style = tvTextStyle(15.5f, 24.5f),
+                    Text(data.overview, style = plotStyle,
                         color = Color(0xEBEFF5F5), maxLines = plotCount, overflow = TextOverflow.Ellipsis)
                 }
                 if (visibleCredits.isNotEmpty()) {
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("演职人员", style = tvTextStyle(12.5f, 16f, FontWeight.Medium),
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (largeScreen) 10.dp else 8.dp)) {
+                        Text("演职人员", style = tvTextStyle(if (largeScreen) 13.5f else 12.5f, if (largeScreen) 18f else 16f, FontWeight.Medium),
                             color = Color.White.copy(alpha = .58f))
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(castGap)) {
                             visibleCredits.forEach { person ->
                                 val artwork = remember(person) { creditArtwork(person) }
                                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    horizontalArrangement = Arrangement.spacedBy(if (largeScreen) 10.dp else 8.dp)) {
                                     Box(
-                                        Modifier.size(40.dp, 54.dp).clip(RoundedCornerShape(7.dp))
+                                        Modifier.size(portraitW, portraitH).clip(RoundedCornerShape(8.dp))
                                             .background(Color(0x66162428)),
                                         contentAlignment = Alignment.Center,
                                     ) {
@@ -436,14 +449,14 @@ internal fun TvPlayerPauseOverlay(
                                                 imageAlignment = BiasAlignment(0f, -0.45f))
                                         } else {
                                             Icon(painterResource(Art.drawable.fileway_ic_person), null,
-                                                Modifier.size(20.dp), tint = TvPlayerDesign.secondary)
+                                                Modifier.size(if (largeScreen) 22.dp else 18.dp), tint = TvPlayerDesign.secondary)
                                         }
                                     }
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Text(person.name, style = tvTextStyle(13.5f, 18f, FontWeight.Medium),
+                                        Text(person.name, style = tvTextStyle(if (largeScreen) 14.5f else 13.5f, if (largeScreen) 20f else 18f, FontWeight.Medium),
                                             color = TvPlayerDesign.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         val role = tvCreditRole(person)
-                                        if (role.isNotBlank()) Text(role, style = tvTextStyle(11.5f, 15.5f),
+                                        if (role.isNotBlank()) Text(role, style = tvTextStyle(if (largeScreen) 12.5f else 11.5f, if (largeScreen) 17f else 15.5f),
                                             color = TvPlayerDesign.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
@@ -501,7 +514,8 @@ internal fun TvPlayerFilePauseSummary(
     val parentPath = file.path.substringBeforeLast('/').takeIf { it.isNotBlank() && !state.downloadSource }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val width = minOf(640.dp * scale, maxWidth * .68f - layout.playerHorizontal).coerceAtLeast(1.dp)
+        val largeScreen = maxWidth >= 1100.dp && maxHeight >= 620.dp
+        val width = ((maxWidth - layout.playerHorizontal * 2) * if (largeScreen) .74f else .78f).coerceAtLeast(320.dp)
         if (mode == TvPauseInfoMode.COMPACT) {
             Column(
                 Modifier.align(Alignment.BottomStart)

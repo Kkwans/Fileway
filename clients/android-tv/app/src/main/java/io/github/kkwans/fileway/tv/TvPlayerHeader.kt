@@ -11,12 +11,17 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.*
 import io.github.kkwans.fileway.design.R as Art
@@ -122,6 +127,25 @@ private fun tvBeijingTime(): String {
     return time
 }
 
+internal fun tvPlaybackProgressAnnotated(text: String, baseColor: Color, baseSizeSp: Float): AnnotatedString {
+    val sep = " / "
+    val split = text.indexOf(sep)
+    if (split <= 0) return AnnotatedString(text)
+    val current = text.substring(0, split)
+    val total = text.substring(split + sep.length)
+    return buildAnnotatedString {
+        withStyle(SpanStyle(color = baseColor.copy(alpha = .96f), fontWeight = FontWeight.Medium)) {
+            append(current)
+        }
+        withStyle(SpanStyle(color = baseColor.copy(alpha = .36f), fontWeight = FontWeight.Normal, fontSize = (baseSizeSp * .88f).sp)) {
+            append(sep)
+        }
+        withStyle(SpanStyle(color = baseColor.copy(alpha = .58f), fontWeight = FontWeight.Normal, fontSize = (baseSizeSp * .90f).sp)) {
+            append(total)
+        }
+    }
+}
+
 @Composable
 internal fun TvPlayerReadout(
     left: Boolean, clock: TvReadoutMode, speed: TvReadoutMode, size: Int, controls: Boolean,
@@ -137,11 +161,27 @@ internal fun TvPlayerReadout(
     if (timeText == null && !showSpeed) return
     val density = LocalDensity.current
     val shadow = remember(density) {
-        with(density) { Shadow(Color(0xD9000000), Offset(0f, 1.dp.toPx()), 3.dp.toPx()) }
+        with(density) { Shadow(Color(0xBF000000), Offset(0f, .75.dp.toPx()), 1.5.dp.toPx()) }
     }
-    val style = tvTextStyle(size, size + 6, FontWeight.Medium).copy(shadow = shadow, fontFeatureSettings = "tnum")
+    val style = tvTextStyle(size, size + 6, FontWeight.Medium).copy(
+        shadow = shadow,
+        fontFeatureSettings = "tnum",
+        letterSpacing = 0.25.sp,
+    )
+    @Composable fun TimeValue(text: String) {
+        if (timeKind == TvTimeReadoutKind.PLAYBACK_PROGRESS && text.contains(" / ")) {
+            Text(
+                tvPlaybackProgressAnnotated(text, TvPlayerDesign.text, size.toFloat()),
+                style = style,
+                maxLines = 1,
+                softWrap = false,
+            )
+        } else {
+            Text(text, style = style, color = TvPlayerDesign.text, maxLines = 1, softWrap = false)
+        }
+    }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        if (timeText != null && left) Text(timeText, style = style, color = TvPlayerDesign.text, maxLines = 1)
+        if (timeText != null && left) TimeValue(timeText)
         if (showSpeed) {
             val rate = directSpeed?.collectAsStateWithLifecycle()?.value ?: bytesPerSecond
             Text(remember(rate) { tvSpeed(rate) },
@@ -150,7 +190,7 @@ internal fun TvPlayerReadout(
                 ) else Modifier), textAlign = if (left) TextAlign.Start else TextAlign.End,
                 color = TvPlayerDesign.text, maxLines = 1, softWrap = false, style = style)
         }
-        if (timeText != null && !left) Text(timeText, style = style, color = TvPlayerDesign.text, maxLines = 1)
+        if (timeText != null && !left) TimeValue(timeText)
     }
 }
 
