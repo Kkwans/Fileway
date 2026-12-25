@@ -551,7 +551,7 @@
    </Style>
    </ResourceDictionary>
   </Grid.Resources>
-  <Grid x:Name="Scene" VerticalAlignment="Top" Height="420" IsHitTestVisible="False">
+  <Grid x:Name="Scene" VerticalAlignment="Top" Height="420" IsHitTestVisible="False" SizeChanged="SceneResized">
    <!-- End the artwork before the final opaque gradient band. If the photographs
         share an antialiased clip edge with the scrim, a physical-pixel seam can show. -->
    <Grid Margin="0,0,0,9">
@@ -637,10 +637,11 @@
     <Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
      <GradientStop Color="#000B1017" Offset="0"/>
      <GradientStop Color="#000B1017" Offset="0.44"/>
-     <GradientStop Color="#480B1017" Offset="0.62"/>
-     <GradientStop Color="#AB0B1017" Offset="0.75"/>
-     <GradientStop Color="#F80B1017" Offset="0.925"/>
-     <GradientStop Color="#FF0B1017" Offset="0.971"/>
+     <GradientStop Color="#190B1017" Offset="0.55"/>
+     <GradientStop Color="#520B1017" Offset="0.62"/>
+     <GradientStop Color="#AC0B1017" Offset="0.70"/>
+     <GradientStop Color="#EE0B1017" Offset="0.78"/>
+     <GradientStop Color="#FF0B1017" Offset="0.87"/>
      <GradientStop Color="#FF0B1017" Offset="1"/>
     </LinearGradientBrush></Rectangle.Fill>
    </Rectangle>
@@ -684,6 +685,9 @@
      <GradientStop Color="#FF0B1017" Offset="1"/>
     </LinearGradientBrush></Rectangle.Fill>
    </Rectangle>
+   <!-- Fade the finished scene into the same brush as the window. The opaque
+        lower edge of every shelf must stay opaque at all scroll offsets. -->
+   <Rectangle x:Name="SceneFade" Opacity="0"/>
   </Grid>
   <Grid>
    <Grid.ColumnDefinitions><ColumnDefinition x:Name="Rail" Width="208"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>

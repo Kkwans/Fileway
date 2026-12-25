@@ -25,9 +25,10 @@ class CinemaEpisodeDownloadName(unittest.TestCase):
         self.assertIn("if (CanDownload)", self.season)
         expected = (
             'string downloadLabel = english ? "Download episode" : "下载本集";',
+            'var heading = EpisodeDownloadActionName($"{card.Title} · {season.Label}", target, english);',
             "playback.Children.Add(DetailAction(downloadLabel,",
-            '() => _ = ChooseDownloadAsync(target, null, selectedToken), "download-simple",',
-            "fullName: EpisodeDownloadActionName(downloadLabel, target, english)));",
+            '() => _ = ChooseDownloadAsync(target, null, selectedToken, episodeHeading: heading), "download-simple",',
+            'fullName: downloadLabel + " · " + heading));',
         )
         for line in expected:
             self.assertIn(line, self.season, msg=f"Missing source contract: {line}")
@@ -56,7 +57,8 @@ class CinemaEpisodeDownloadName(unittest.TestCase):
         self.assertIn('return $"{label} · {ordinal} · {title}";', lines)
 
     def test_season_primary_and_untargeted_actions_are_unchanged(self):
-        self.assertIn('downloads.Content = DetailAction(english ? "Download season" : "按季下载", () => _ = ChooseDownloadAsync(card, season, selectedToken), "download-simple");', self.season)
+        self.assertIn('downloads.Content = DetailAction(english ? "Download episodes" : "下载剧集",', self.season)
+        self.assertIn('() => _ = ChooseDownloadAsync(card, season, selectedToken, pageItems), "download-simple",', self.season)
         self.assertIn('var primary = DetailAction(primaryLabel,', self.season)
         self.assertIn('"play", playbackPrimary: true, fullName: primaryName', self.season)
         self.assertIn('playback.Children.Add(DetailAction(english ? "Choose source" : "选择片源",', self.season)

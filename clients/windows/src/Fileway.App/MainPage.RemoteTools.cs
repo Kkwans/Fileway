@@ -266,7 +266,7 @@ public sealed partial class MainPage
                 else TrashPane.FocusSearch();
                 return;
             }
-            if (IsSidebarModal || !CanShowRemoteTools) return;
+            if (IsSidebarModal || IsWorkspacePreviewOverlay || !CanShowRemoteTools) return;
             if (_currentPane == MainPane.Browser)
             {
                 args.Handled = true;

@@ -89,13 +89,26 @@ public sealed partial class MainPage
     private sealed record PreviewSelection(FileRow Row, Guid SessionId, long Navigation, long Generation,
         IThumbnailContentService? Service, bool CanDownload, OpenWithCategory? Category);
 
-    private const double WorkspacePreviewMinWidth = 860;
+    private const double PreviewWidthMinimum = 300;
+    private const double PreviewWidthMaximum = 420;
+    private double _workspacePreviewWidth = 360;
+    // A drawer is a one-time request for this directory. A dock preference
+    // alone must never cover the list when the window gets smaller.
+    private (Guid Session, long Navigation, long Generation)? _workspacePreviewOverlay;
+    private bool IsWorkspacePreviewOverlay => _workspacePreviewOverlay is not null;
+
+    // Reserve the extra room used by the scaled name, size and modified columns.
+    private double WorkspacePreviewMinWidth => 860 + 240 * Math.Max(0, _browserTextSettings.TextScaleFactor - 1);
     private const double WorkspacePreviewMinHeight = 360;
 
-    private static bool CanFitWorkspacePreview(double width, double height) =>
+    private bool CanFitWorkspacePreview(double width, double height) =>
         width >= WorkspacePreviewMinWidth && height >= WorkspacePreviewMinHeight;
 
-    private bool WorkspacePreviewFits => CanFitWorkspacePreview(BrowserBody.ActualWidth, BrowserBody.ActualHeight);
+    // A sidebar about to dock can leave the previous, wider body measured for
+    // one pass. Don't consume a narrow-window drawer until the dock actually fits.
+    private bool WorkspacePreviewFits => CanFitWorkspacePreview(
+        Math.Min(BrowserBody.ActualWidth, Shell.ActualWidth - SidebarColumn.Width.Value - Workspace.Padding.Left - Workspace.Padding.Right),
+        BrowserBody.ActualHeight);
 
     private void StopWorkspacePreview()
     {
@@ -156,29 +169,28 @@ public sealed partial class MainPage
         if (_disposed || WorkspacePreviewPanel is null || WorkspacePreviewToggle is null) return;
         var ready = BrowserReady && _currentPane == MainPane.Browser;
         var fits = WorkspacePreviewFits;
-        var visible = ready && fits && _workspacePreviewRequested;
+        if (!ready || fits || LoadingRing.IsActive || _session is not { } session ||
+            _workspacePreviewOverlay != (session.Id, _navigationRevision, _generation))
+            _workspacePreviewOverlay = null;
+        var overlay = IsWorkspacePreviewOverlay;
+        var visible = ready && (fits && _workspacePreviewRequested || overlay);
         var wasVisible = WorkspacePreviewPanel.Visibility == Visibility.Visible;
-        if (wasVisible != visible) UpdateFileCommandLabels();
-        // Read focus before collapsing the toolbar button; WinUI may move it
-        // immediately when visibility changes.
         var focus = XamlRoot is { } root ? FocusManager.GetFocusedElement(root) as DependencyObject : null;
-        if (!visible && ready && focus is not null &&
-            (IsWithinPreviewControl(focus, WorkspacePreviewPanel) || !fits && IsWithinPreviewControl(focus, WorkspacePreviewToggle)))
-            RestoreWorkspaceFileFocus();
-        // Narrow windows keep the original toolbar and full file list.
-        WorkspaceViewDivider.Visibility = WorkspacePreviewToggle.Visibility =
-            BrowserBody.ActualWidth >= WorkspacePreviewMinWidth ? Visibility.Visible : Visibility.Collapsed;
         WorkspacePreviewToggle.IsChecked = visible;
-        WorkspacePreviewToggle.IsEnabled = ready && fits;
+        WorkspacePreviewToggle.IsEnabled = ready && (fits || !LoadingRing.IsActive);
+        if (!visible && ready && focus is not null && IsWithinPreviewControl(focus, WorkspacePreviewPanel))
+            RestoreWorkspacePreviewFocus();
         var title = BrowserText("详细信息");
-        AutomationProperties.SetName(WorkspacePreviewToggle, title);
-        var tip = !fits ? BrowserText("请扩大窗口以使用预览") : visible ? BrowserText("关闭预览") : title;
+        var tip = visible ? BrowserText("关闭预览") : title;
+        AutomationProperties.SetName(WorkspacePreviewToggle, tip);
         ToolTipService.SetToolTip(WorkspacePreviewToggle, tip);
-        var width = visible ? WorkspaceDetailsWidth(BrowserBody.ActualWidth) : 0;
-        if (WorkspacePreviewColumn.Width.Value != width) WorkspacePreviewColumn.Width = new GridLength(width);
+        WorkspacePreviewDismiss.Visibility = overlay ? Visibility.Visible : Visibility.Collapsed;
+        WorkspacePreviewPanel.TabFocusNavigation = overlay ? KeyboardNavigationMode.Cycle : KeyboardNavigationMode.Local;
+        SizeWorkspacePreview(visible);
         if (!visible)
         {
             WorkspacePreviewPanel.Visibility = Visibility.Collapsed;
+            WorkspacePreviewResizeGuide.Opacity = 0;
             StopWorkspacePreview();
             UpdateFileDetailsContext();
             // Once preview really closes, let a pending dock use the released
@@ -203,7 +215,11 @@ public sealed partial class MainPage
         AutomationProperties.SetName(WorkspacePreviewPanel, title);
         var close = BrowserText("关闭预览");
         AutomationProperties.SetName(WorkspacePreviewClose, close);
+        AutomationProperties.SetName(WorkspacePreviewDismiss, close);
         ToolTipService.SetToolTip(WorkspacePreviewClose, close);
+        var resize = _browserEnglish ? "Resize details, drag or use Left and Right" : "拖动调整详情栏宽度，或使用左右方向键";
+        AutomationProperties.SetName(WorkspacePreviewResize, resize);
+        ToolTipService.SetToolTip(WorkspacePreviewResize, resize);
         UpdateFileDetailsContext();
         var target = _detailsReader.Target;
         var multiple = ActiveFiles.SelectedItems.Count > 1;
@@ -320,7 +336,7 @@ public sealed partial class MainPage
 
     private void LayoutWorkspacePreviewDetails(double textScale, bool folder)
     {
-        var stacked = textScale > 1.25 || (textScale > 1.1 && WorkspacePreviewColumn.Width.Value < 300);
+        var stacked = textScale > 1.25 || (textScale > 1.1 && WorkspacePreviewPanel.Width < 330);
         // A folder is a centered identity. A document or missing thumbnail has
         // a small leading icon, while a real photograph gets the full width.
         var inline = !folder && WorkspacePreviewImage.Source is null;
@@ -347,7 +363,7 @@ public sealed partial class MainPage
 
         // The browser already decoded these pixels. Fit both axes to the
         // resulting aspect ratio, including panoramas and vertical photos.
-        var available = Math.Max(1, WorkspacePreviewColumn.Width.Value - 17);
+        var available = Math.Max(1, WorkspacePreviewPanel.Width - 17);
         if (WorkspacePreviewImage.Source is BitmapSource { PixelWidth: > 0, PixelHeight: > 0 } bitmap)
         {
             var fit = Math.Min(available / bitmap.PixelWidth, available * .86 / bitmap.PixelHeight);
@@ -394,8 +410,52 @@ public sealed partial class MainPage
         return false;
     }
 
-    private void RestoreWorkspaceFileFocus()
+    private void SizeWorkspacePreview(bool visible)
     {
+        var width = visible ? WorkspaceDetailsWidth(BrowserBody.ActualWidth) : 0;
+        var reserved = IsWorkspacePreviewOverlay ? 0 : width;
+        if (WorkspacePreviewColumn.Width.Value != reserved) WorkspacePreviewColumn.Width = new GridLength(reserved);
+        if (visible && WorkspacePreviewPanel.Width != width) WorkspacePreviewPanel.Width = width;
+    }
+
+    private void ResizeWorkspacePreview(double width)
+    {
+        if (!BrowserReady || WorkspacePreviewPanel.Visibility != Visibility.Visible) return;
+        width = Math.Clamp(width, PreviewWidthMinimum, PreviewWidthMaximum);
+        if (width == _workspacePreviewWidth) return;
+        _workspacePreviewWidth = width;
+        SizeWorkspacePreview(visible: true);
+        var scale = Math.Max(1, _browserTextSettings.TextScaleFactor);
+        if (_detailsReader.Target is { } target) LayoutWorkspacePreviewDetails(scale, target.IsDirectory);
+        if (!IsWorkspacePreviewOverlay) UpdateFileCaption(Shell.ActualWidth, SidebarColumn.Width.Value, scale);
+    }
+
+    private void WorkspacePreviewResize_DragDelta(object sender, DragDeltaEventArgs args) =>
+        ResizeWorkspacePreview(_workspacePreviewWidth - args.HorizontalChange);
+
+    private void WorkspacePreviewResize_KeyDown(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Handled || args.Key is not (VirtualKey.Left or VirtualKey.Right or VirtualKey.Home or VirtualKey.End)) return;
+        args.Handled = true;
+        ResizeWorkspacePreview(args.Key switch
+        {
+            VirtualKey.Home => PreviewWidthMinimum,
+            VirtualKey.End => PreviewWidthMaximum,
+            VirtualKey.Left => _workspacePreviewWidth + 8,
+            _ => _workspacePreviewWidth - 8,
+        });
+    }
+
+    private void WorkspacePreviewResize_PointerEntered(object sender, PointerRoutedEventArgs args) =>
+        WorkspacePreviewResizeGuide.Opacity = 1;
+
+    private void WorkspacePreviewResize_PointerExited(object sender, PointerRoutedEventArgs args) =>
+        WorkspacePreviewResizeGuide.Opacity = 0;
+
+    private void RestoreWorkspacePreviewFocus()
+    {
+        if (WorkspacePreviewToggle.IsEnabled && WorkspacePreviewToggle.Focus(FocusState.Keyboard)) return;
+        if (LoadingRing.IsActive && RefreshFolderButton.Focus(FocusState.Keyboard)) return;
         var files = ActiveFiles;
         if (files.SelectedItem is { } item && files.ContainerFromItem(item) is SelectorItem row &&
             row.Focus(FocusState.Keyboard)) return;
@@ -404,29 +464,60 @@ public sealed partial class MainPage
 
     private void WorkspacePreviewToggle_Click(object sender, RoutedEventArgs e)
     {
+        if (!BrowserReady || IsSidebarModal || _session is not { } session) return;
         _workspacePreviewRequested = WorkspacePreviewToggle.IsChecked == true;
+        _workspacePreviewOverlay = _workspacePreviewRequested && !WorkspacePreviewFits
+            ? (session.Id, _navigationRevision, _generation) : null;
         UpdateWorkspacePreview();
+        if (!IsWorkspacePreviewOverlay) return;
+        var state = WorkspacePreviewToggle.FocusState == FocusState.Pointer ? FocusState.Pointer : FocusState.Keyboard;
+        if (WorkspacePreviewClose.Focus(state)) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!_disposed && IsWorkspacePreviewOverlay && WorkspacePreviewToggle.FocusState != FocusState.Unfocused)
+                WorkspacePreviewClose.Focus(state);
+        });
     }
 
     private void WorkspacePreviewClose_Click(object sender, RoutedEventArgs e) => CloseWorkspacePreview();
+
+    private void PreviewOutside_PointerPressed(object sender, PointerRoutedEventArgs args)
+    {
+        if (_disposed || !IsWorkspacePreviewOverlay || args.OriginalSource is not DependencyObject source ||
+            IsWithinPreviewControl(source, WorkspacePreviewPanel) || IsWithinPreviewControl(source, WorkspacePreviewDismiss) ||
+            IsWithinPreviewControl(source, WorkspacePreviewToggle)) return;
+        // The toolbar, caption and sidebar retain the focus of the clicked command.
+        _workspacePreviewOverlay = null;
+        _workspacePreviewRequested = false;
+        UpdateWorkspacePreview();
+    }
+
+    private void FilesArea_PreviewKeyDown(object sender, KeyRoutedEventArgs args)
+    {
+        if (!IsWorkspacePreviewOverlay || args.Handled) return;
+        // A delayed realization of the previously focused row must not send
+        // Enter, Space, Select All, Delete or Rename to the covered list.
+        if (args.Key == VirtualKey.Escape) WorkspacePreview_KeyDown(sender, args);
+        else
+        {
+            args.Handled = true;
+            WorkspacePreviewClose.Focus(FocusState.Programmatic);
+        }
+    }
+
     private void WorkspacePreview_KeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (e.Key != VirtualKey.Escape) return;
+        if (e.Handled || e.Key != VirtualKey.Escape || SidebarHasTransientSurface()) return;
         e.Handled = true;
         CloseWorkspacePreview();
     }
 
     private void CloseWorkspacePreview()
     {
-        var wasOverlay = _sidebarOverlay;
+        _workspacePreviewOverlay = null;
         _workspacePreviewRequested = false;
         UpdateWorkspacePreview();
-        // Keep any file-list focus restoration performed by the preview update.
-        // A newly docked sidebar can make the still-measured toggle disappear on the next layout.
-        var toggleWillCollapse = wasOverlay && !_sidebarOverlay &&
-            ProjectedDockedContentWidth(Shell.ActualWidth) < WorkspacePreviewMinWidth;
-        if (!toggleWillCollapse && WorkspacePreviewToggle is { Visibility: Visibility.Visible, IsEnabled: true })
-            WorkspacePreviewToggle.Focus(FocusState.Keyboard);
+        if (BrowserReady && WorkspacePreviewToggle.FocusState == FocusState.Unfocused) RestoreWorkspacePreviewFocus();
     }
 
     private enum WorkspacePreviewOpenState { None, Available, Unsupported, DownloadRestricted }

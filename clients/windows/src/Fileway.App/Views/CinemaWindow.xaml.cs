@@ -42,8 +42,8 @@ public sealed partial class CinemaWindow : Window, IDisposable
     private bool? _changedSource;
     private WindowBounds? _bounds;
     private CinemaScope _scope;
-    private CinemaScope? _searchAuthorizedScope;
-    private bool SearchIsAuthorized => !_closed && CinemaSearchCopy.CanSearch(_scope, _searchAuthorizedScope);
+    private CinemaHome? _searchHome;
+    private bool SearchIsAuthorized => !_closed && CinemaSearchCopy.CanSearch(_scope, _searchHome?.Scope);
     private CancellationTokenSource? _current;
     private Destination _page = new();
     private bool _ready, _closed, _starting, _hovered;
@@ -252,9 +252,23 @@ public sealed partial class CinemaWindow : Window, IDisposable
     }
 
     private double ContentWidth => Math.Max(320, Root.ActualWidth - Rail.Width.Value - 48);
+    private double _restoringSceneOffset;
+    private double SceneOffset => _restoringSceneOffset > 0 ? _restoringSceneOffset : Scroll.VerticalOffset;
+
     private void ScrollChanged(object sender, ScrollViewerViewChangedEventArgs args)
     {
-        Scene.Opacity = Math.Clamp(1 - Scroll.VerticalOffset / Math.Max(1, Scene.Height * .8), 0, 1);
+        // A new scroll while the page is loading supersedes the saved position.
+        if (Scroll.VerticalOffset > 0) _restoringSceneOffset = 0;
+        UpdateSceneFade();
+    }
+
+    private void SceneResized(object sender, SizeChangedEventArgs args) => UpdateSceneFade();
+
+    private void UpdateSceneFade()
+    {
+        if (!_ready || _closed) return;
+        SceneFade.Opacity = Math.Clamp(SceneOffset / Math.Max(1, Scene.Height * .8), 0, 1);
+        if (_detailScene) UpdateDetailShelf();
     }
 
     private void SourceChanged(object sender, SelectionChangedEventArgs args)
@@ -266,7 +280,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
         if (_scope != nextScope)
         {
             _scope = nextScope;
-            SetSearchAuthorization(false);
+            SetSearchAuthorization(null);
         }
         _homeNavigationButton = null;
         _back.Clear(); _next.Clear(); Navigation.Children.Clear(); Utilities.Children.Clear();
@@ -342,7 +356,6 @@ public sealed partial class CinemaWindow : Window, IDisposable
         Sections.Spacing = page.Card is null ? 18 : 15;
         _measure.Clear();
         Sections.Children.Clear();
-        Scene.Opacity = 1;
         _playbackNotice = null;
         Notice.IsOpen = false;
         Busy.Visibility = Visibility.Visible;
@@ -352,6 +365,11 @@ public sealed partial class CinemaWindow : Window, IDisposable
         foreach (var item in Navigation.Children.Concat(Utilities.Children).OfType<Button>())
             SelectNavigation(item, page);
         Scroll.ChangeView(null, 0, null, true);
+        // Artwork can arrive before the season list has restored the scroll extent.
+        // Keep the saved fade until the real scroll position is available.
+        bool restoreScene = (_homeScene || _detailScene) && page.Offset > 0;
+        _restoringSceneOffset = restoreScene ? page.Offset : 0;
+        UpdateSceneFade();
         try
         {
             if (page.Row == LibraryManagementRow) await ShowLibraryManagementAsync(token);
@@ -364,14 +382,22 @@ public sealed partial class CinemaWindow : Window, IDisposable
             }
             else await HomeAsync(token);
             if (token.IsCancellationRequested) return;
-            if (page.Offset > 0) DispatcherQueue.TryEnqueue(() =>
+            if (page.Offset > 0 && !DispatcherQueue.TryEnqueue(() =>
             {
-                if (!token.IsCancellationRequested) Scroll.ChangeView(null, page.Offset, null, true);
-            });
+                if (token.IsCancellationRequested || restoreScene && _restoringSceneOffset <= 0) return;
+                _restoringSceneOffset = 0;
+                if (!Scroll.ChangeView(null, page.Offset, null, true)) UpdateSceneFade();
+            }))
+            {
+                _restoringSceneOffset = 0;
+                UpdateSceneFade();
+            }
         }
         catch (Exception error)
         {
             if (token.IsCancellationRequested) return;
+            _restoringSceneOffset = 0;
+            UpdateSceneFade();
             StopCarousel();
             _measure.Clear();
             ApplyBackdrop(null);
@@ -417,7 +443,7 @@ public sealed partial class CinemaWindow : Window, IDisposable
         {
             if (ReferenceEquals(route, _page) && CinemaSearchCopy.StateIsCurrent(requested, _scope, _closed, token.IsCancellationRequested))
             {
-                SetSearchAuthorization(false);
+                SetSearchAuthorization(null);
                 UpdateSearchLabel(CinemaSearchCopy.Default);
             }
             throw;
@@ -472,9 +498,9 @@ public sealed partial class CinemaWindow : Window, IDisposable
         return button;
     }
 
-    private void SetSearchAuthorization(bool allowed)
+    private void SetSearchAuthorization(CinemaHome? home)
     {
-        _searchAuthorizedScope = allowed ? _scope : null;
+        _searchHome = home is { CanSearch: true } && home.Scope == _scope ? home : null;
         Search.IsEnabled = CinemaSearchSubmit.IsEnabled = SearchIsAuthorized;
         if (!SearchIsAuthorized)
         {
@@ -621,16 +647,16 @@ public sealed partial class CinemaWindow : Window, IDisposable
         {
             // A delayed failure from an old scope cannot revoke the current authorization.
             if (CinemaSearchCopy.StateIsCurrent(requested, _scope, _closed, token.IsCancellationRequested))
-                SetSearchAuthorization(false);
+                SetSearchAuthorization(null);
             throw;
         }
         if (!CinemaSearchCopy.StateIsCurrent(requested, _scope, _closed, token.IsCancellationRequested)) return;
         if (home.Scope != requested)
         {
-            SetSearchAuthorization(false);
+            SetSearchAuthorization(null);
             throw new FilewayException(new(ErrorCode.SourceChanged, "媒体来源已变化。"));
         }
-        SetSearchAuthorization(home.CanSearch);
+        SetSearchAuthorization(home);
         ShowNavigation(home);
         if (_scope.Source == CinemaSource.UGreen)
         {

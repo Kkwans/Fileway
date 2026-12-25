@@ -7,6 +7,7 @@ import xml.etree.ElementTree as ET
 VIEWS = Path(__file__).resolve().parents[2] / "src/Fileway.App/Views"
 SCENE = (VIEWS / "CinemaWindow.Presentation.cs").read_text(encoding="utf-8-sig")
 PIXELS = (VIEWS / "CinemaWindow.Artwork.cs").read_text(encoding="utf-8-sig")
+PALETTE = (VIEWS / "CinemaWindow.DetailPalette.cs").read_text(encoding="utf-8-sig")
 HERO = (VIEWS / "CinemaWindow.Hero.cs").read_text(encoding="utf-8-sig")
 DETAIL = (VIEWS / "CinemaWindow.Detail.cs").read_text(encoding="utf-8-sig")
 SHELL = (VIEWS / "CinemaWindow.xaml.cs").read_text(encoding="utf-8-sig")
@@ -63,6 +64,40 @@ class CinemaSceneContract(unittest.TestCase):
         self.assertLess(PIXELS.index("await decoder.GetPixelDataAsync("), PIXELS.rindex("token.ThrowIfCancellationRequested();"))
         self.assertIn("if (detail) ApplyDetailPalette(frame?.Sample);", SCENE)
         self.assertIn("ApplyDetailPalette(null);", SCENE)
+
+    def test_detail_palette_uses_the_existing_sample_and_protects_neutral_art(self):
+        self.assertNotIn("_service", PALETTE)
+        self.assertNotIn("BitmapDecoder", PALETTE)
+        self.assertIn("Color.FromArgb(255, gray, gray, gray)", PALETTE)
+        self.assertIn("hue.Coverage > area *", PALETTE)
+        self.assertIn("DetailCanvas(hero, .36)", PALETTE)
+        self.assertIn("tone.HasValue ? DetailCanvas(hero, .64) : reading", PALETTE)
+        self.assertIn("contrast ? _ui.UIElementColor(UIElementType.Window) : canvas", PALETTE)
+        self.assertIn("MotionEnabled ? new Storyboard() : null", PALETTE)
+
+    def test_scroll_fades_the_finished_scene_without_exposing_the_photo_edge(self):
+        scene = named(XAML, "Scene")
+        self.assertIs(list(scene)[-1], named(scene, "SceneFade"))
+        self.assertEqual(scene.get("SizeChanged"), "SceneResized")
+        self.assertNotIn("Scene.Opacity", SHELL)
+        self.assertIn("SceneFade.Opacity = Math.Clamp(SceneOffset", SHELL)
+        self.assertIn("Root.Background = SceneFade.Fill = brush;", PALETTE)
+        self.assertIn("if (_detailScene) UpdateDetailShelf();", SHELL)
+        self.assertIn("Scene.Height * DetailShelfStart", DETAIL)
+        update = PALETTE.split("private void UpdateDetailShelf()", 1)[1].split("private void ApplyDetailPalette", 1)[0]
+        self.assertIn("SceneOffset / Math.Max(1, Scene.Height)", update)
+        self.assertIn("shelf.StartPoint", update)
+        self.assertIn("shelf.EndPoint", update)
+        self.assertNotIn("new LinearGradientBrush", update)
+
+    def test_detail_shelf_settles_before_body_text(self):
+        shelf = named(XAML, "DetailShelfShade")
+        stops = [(float(stop.get("Offset")), int(stop.get("Color")[1:3], 16))
+                 for stop in shelf.iter() if stop.tag.endswith("}GradientStop")]
+        self.assertTrue(all(x < y and a <= b for (x, a), (y, b) in zip(stops, stops[1:])))
+        self.assertIn((.44, 0), stops)
+        self.assertTrue(any(x <= .78 and a >= 235 for x, a in stops))
+        self.assertTrue(any(x <= .87 and a == 255 for x, a in stops))
 
     def test_animated_bright_frames_keep_reading_and_focus_protection(self):
         for route in ("Home", "Detail"):

@@ -45,7 +45,7 @@ internal static class BatchTransferPolicy
         return null;
     }
 
-    internal static LocalUploadPlan InspectFiles(IEnumerable<string> paths, CancellationToken token)
+    internal static LocalUploadPlan InspectFiles(IEnumerable<string> paths, CancellationToken token, IProgress<int>? progress = null)
     {
         var plan = new LocalUploadPlan();
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -53,8 +53,10 @@ internal static class BatchTransferPolicy
         {
             token.ThrowIfCancellationRequested();
             string name = Path.GetFileName(path);
-            if (names.Contains(name)) { plan.Duplicate(path); continue; }
-            if (plan.Inspect(path, name)) names.Add(name);
+            if (names.Contains(name)) plan.Duplicate(path);
+            else if (plan.Inspect(path, name)) names.Add(name);
+            int inspected = plan.Files.Count + plan.Excluded.Count;
+            if (inspected % 64 == 0) progress?.Report(inspected);
         }
         return plan;
     }
@@ -112,7 +114,7 @@ internal static class BatchTransferPolicy
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
                 plan.UnreadableDirectories++;
-                plan.Excluded.Add((relative.Length == 0 ? root : relative) + "：无法完整读取目录");
+                plan.Excluded.Add((relative.Length == 0 ? root : relative) + "：无法完整读取目录，剩余文件数未知");
             }
         }
         return plan;
@@ -156,7 +158,7 @@ internal sealed class LocalUploadPlan
 }
 
 /// <summary>Every confirmed entry ends in one bucket. A missing history record is never proof of rejection.</summary>
-internal sealed class BatchAdmission(IEnumerable<string> entries)
+internal sealed class BatchAdmission(IEnumerable<string> entries, int directoryCount = 0)
 {
     private readonly string[] _entries = entries.ToArray();
     private int _position;
@@ -165,7 +167,9 @@ internal sealed class BatchAdmission(IEnumerable<string> entries)
     internal List<string> Unknown { get; } = [];
     internal int Remaining => _entries.Length - _position;
     internal bool Complete => Accepted == _entries.Length;
-    internal string Summary => $"已提交 {Accepted} · 失败 {Rejected.Count} · 待核实 {Unknown.Count} · 未提交 {Remaining}";
+    internal string Summary => (directoryCount == 0 ? "" : $"已确认 {Math.Min(Accepted, directoryCount)} 个目录 · ") +
+        $"已提交 {Math.Max(0, Accepted - directoryCount)} 个文件 · 失败 {Rejected.Count} 项 · 待核实 {Unknown.Count} 项 · 未提交 {Remaining} 项";
+    internal string SummaryWithExclusions(int count) => count == 0 ? Summary : $"{Summary} · 预检未包含 {count} 项";
     internal IEnumerable<string> Unstarted => _entries.Skip(_position);
     internal void Accept() { _position++; Accepted++; }
     internal void Fail(Exception error, string message)

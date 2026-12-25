@@ -63,7 +63,10 @@ class CinemaHeroMeasuredScene(unittest.TestCase):
 
     def test_scroll_uses_actual_scene_and_art_still_has_shared_viewport(self):
         shell = (APP / "CinemaWindow.xaml.cs").read_text(encoding="utf-8-sig")
-        self.assertIn("Scroll.VerticalOffset / Math.Max(1, Scene.Height * .8)", shell)
+        self.assertIn("SceneOffset / Math.Max(1, Scene.Height * .8)", shell)
+        self.assertIn("_restoringSceneOffset > 0 ? _restoringSceneOffset : Scroll.VerticalOffset", shell)
+        self.assertIn("if (Scroll.VerticalOffset > 0) _restoringSceneOffset = 0;", shell)
+        self.assertIn("if (token.IsCancellationRequested || restoreScene && _restoringSceneOffset <= 0) return;", shell)
         self.assertIn("BackdropClip.Rect = new Windows.Foundation.Rect(0, 0, width, height)", PRESENTATION)
         xaml = (APP / "CinemaWindow.xaml").read_text(encoding="utf-8-sig")
         self.assertIn('<Grid Margin="0,0,0,9">', xaml)

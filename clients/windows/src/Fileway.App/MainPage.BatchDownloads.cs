@@ -49,7 +49,7 @@ public sealed partial class MainPage
                     if (!Current()) return;
                     foreach (var entry in enumeration.Files) treeEntries.Add((root, entry));
                     foreach (var failed in enumeration.FailedDirectories)
-                        failures.Add(root.DisplayName + (failed == "/" ? "" : "\\" + failed.Replace('/', '\\')) + "：无法完整列出");
+                        failures.Add(root.DisplayName + (failed == "/" ? "" : "\\" + failed.Replace('/', '\\')) + "：无法完整列出，剩余文件数未知");
                     if (enumeration.Truncated) incomplete.Add(root.DisplayName + "：未完整展开，剩余数量未知");
                     else if (enumeration.Files.Count == 0 && enumeration.FailedDirectories.Count == 0)
                         failures.Add(root.DisplayName + "：没有可下载文件，空目录不会创建");
@@ -57,7 +57,7 @@ public sealed partial class MainPage
                 catch (Exception error)
                 {
                     if (BatchPreflightFatal(error)) throw;
-                    failures.Add(root.DisplayName + "：" + ErrorMessage(error));
+                    failures.Add(root.DisplayName + "：未能展开，文件数未知。" + ErrorMessage(error));
                 }
                 if (BatchTransferPolicy.BlocksBatch(files.Length + treeEntries.Count, MaximumBatchItems, incomplete.Count != 0))
                 {
@@ -187,14 +187,15 @@ public sealed partial class MainPage
             feedback.AdmissionFinished = true;
             if (!IsCurrentDownloadContext(context))
             {
-                if (!_disposed) SetNotice("下载会话已变化", report.Summary, InfoBarSeverity.Warning);
+                if (!_disposed) SetNotice("下载会话已变化", report.SummaryWithExclusions(failures.Count), InfoBarSeverity.Warning);
             }
             else if (!report.Complete)
-                await ShowBatchReportAsync("已停止提交下载", report, upload: false);
+                await ShowBatchReportAsync("已停止提交下载", report, failures, upload: false);
             else
             {
-                var title = feedback.HasAttention ? "批量下载有待处理项" : failures.Count == 0
-                    ? $"已添加 {report.Accepted} 项下载" : $"已添加 {report.Accepted} 项下载，未包含 {failures.Count} 项";
+                var title = $"已添加 {report.Accepted} 项下载";
+                if (failures.Count != 0) title += $"，预检未包含 {failures.Count} 项";
+                if (feedback.HasAttention) title += "，有待处理项";
                 _pendingBatchDownloadNotices.Enqueue((context, title, !feedback.HasAttention && failures.Count == 0
                     ? InfoBarSeverity.Success : InfoBarSeverity.Warning));
             }

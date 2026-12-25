@@ -388,7 +388,26 @@ public sealed partial class CinemaWindow
         }
         if (route.Library != null) return _service.BrowseAsync(route.Library, cursor, token);
         return route.Row is { } row ? _service.GetRowAsync(_scope, row, cursor, token) :
-            _service.SearchAsync(_scope, route.Query!, cursor, token);
+            SearchWorksAsync(route.Query!, cursor, token);
+    }
+
+    private async Task<CinemaPage<CinemaCard>> SearchWorksAsync(string query, string? cursor, CancellationToken token)
+    {
+        if (_searchHome is not { } home || !SearchIsAuthorized)
+            throw new FilewayException(new(ErrorCode.PermissionDenied, "请返回首页核对搜索权限。"));
+        var page = await _service.SearchAsync(home.Scope, query, cursor, token);
+        token.ThrowIfCancellationRequested();
+        if (home.Scope.Source != CinemaSource.UGreen) return page;
+
+        // Search spans all libraries on this connection. Never present a result
+        // under an old connection or outside the visible library list.
+        if (!ReferenceEquals(home, _searchHome) || home.Libraries.Count == 0 ||
+            page.Items.Any(card => card.Ref.Scope != home.Scope ||
+                card.Ref.ConnectionRevision != home.Libraries[0].ConnectionRevision))
+            throw new FilewayException(new(ErrorCode.SourceChanged, "绿联媒体库已变化，请返回首页刷新。"));
+        var visible = page.Items.Where(card => home.Libraries.Any(library => library.Scope == home.Scope &&
+            library.Id == card.Ref.LibraryId && library.ConnectionRevision == card.Ref.ConnectionRevision)).ToArray();
+        return new(visible, page.NextCursor);
     }
 
     private Button SubjectResult(string name, string? roles, FrameworkElement icon, Action open)

@@ -332,6 +332,8 @@ public sealed partial class MainPage : Page, IDisposable
         Localization.CultureChanged -= ApplyLocalization;
         SearchBox.UnregisterPropertyChangedCallback(AutoSuggestBox.TextProperty, _searchTextToken);
         _browserTextSettings.TextScaleFactorChanged -= BrowserTextScaleChanged;
+        RemoveHandler(PointerPressedEvent, new PointerEventHandler(PreviewOutside_PointerPressed));
+        _applicationTitleBar?.RemoveHandler(PointerPressedEvent, new PointerEventHandler(PreviewOutside_PointerPressed));
         _remoteClipboard.Clear();
         StopWorkspacePreview();
         _detailsReader.Dispose();
@@ -1433,7 +1435,7 @@ public sealed partial class MainPage : Page, IDisposable
     {
         // Restore operations suspend commands, but must still update the
         // visual marks for both visible and virtualized list rows.
-        if (ReferenceEquals(sender, FileList))
+        if (ReferenceEquals(sender, ActiveFiles))
         {
             foreach (var removed in e.RemovedItems)
                 if (removed is FileRow previous) previous.SetListMark(false);
@@ -1538,6 +1540,7 @@ public sealed partial class MainPage : Page, IDisposable
             FileGrid.ItemContainerStyle = (Style)Resources[mode switch
             {
                 BrowserViewMode.Mosaic => "BrowserMosaicItemStyle",
+                BrowserViewMode.CompactList => "BrowserCompactListItemStyle",
                 BrowserViewMode.WindowsIcons => "BrowserUnboundedGridItemStyle",
                 _ => "BrowserGridItemStyle",
             }];
@@ -1602,8 +1605,9 @@ public sealed partial class MainPage : Page, IDisposable
         var textScale = Math.Max(1, _browserTextSettings.TextScaleFactor);
         if (mode == BrowserViewMode.CompactList)
         {
-            var columns = available >= 650 + (textScale - 1) * 160 ? 2 : 1;
+            var columns = available >= 650 + (textScale - 1) * 400 ? 2 : 1;
             panel.ItemWidth = Math.Max(1, available / columns);
+            ((BrowserDetailsLayout)Resources["BrowserCompactColumns"]).Update(panel.ItemWidth, textScale);
         }
         else
         {
@@ -1616,7 +1620,7 @@ public sealed partial class MainPage : Page, IDisposable
         // Grow the text region with accessibility scaling while keeping the chosen icon size.
         var (height, textHeight) = mode switch
         {
-            BrowserViewMode.CompactList => (64d, 36d),
+            BrowserViewMode.CompactList => (36d, 22d),
             BrowserViewMode.Mosaic => (178d, 48d),
             _ => (visual + 80, 40d),
         };
@@ -1771,7 +1775,8 @@ public sealed partial class MainPage : Page, IDisposable
         var scaleDelta = textScale - 1;
         // Leave a deliberate gap between creation/transfer and display controls;
         // both groups begin on the workspace axis when they must use two rows.
-        var wrap = width > 0 && width < (_browserEnglish ? 548 + scaleDelta * 232 : 532 + scaleDelta * 225);
+        // The 36 DIP preview toggle and its separator remain reachable in a drawer layout.
+        var wrap = width > 0 && width < (_browserEnglish ? 596 + scaleDelta * 232 : 580 + scaleDelta * 225);
         Grid.SetRow(BrowserCommands, wrap ? 1 : 0);
         Grid.SetColumn(BrowserCommands, wrap ? 0 : 1);
         Grid.SetColumnSpan(BrowserCommands, wrap ? 2 : 1);
@@ -1795,8 +1800,11 @@ public sealed partial class MainPage : Page, IDisposable
         ViewOptionsButton.Padding = shortcuts && standardView ? new Thickness(0, 0, 8, 0) : new Thickness(8, 0, 8, 0);
         ViewOptionsButton.ContentTemplate = shortcuts && standardView
             ? (DataTemplate)Resources["BrowserLayoutChevron"] : null;
-        SortBox.ContentTemplate = showSymbols ? (DataTemplate)Resources["BrowserSortLabel"] : null;
-        TypeFilterBox.ContentTemplate = showSymbols ? (DataTemplate)Resources["BrowserFilterLabel"] : null;
+        var iconOnly = width < (_browserEnglish ? 390 + scaleDelta * 340 : 360 + scaleDelta * 270);
+        SortBox.ContentTemplate = iconOnly ? (DataTemplate)Resources["BrowserSortIcon"] :
+            showSymbols ? (DataTemplate)Resources["BrowserSortLabel"] : null;
+        TypeFilterBox.ContentTemplate = iconOnly ? (DataTemplate)Resources["BrowserFilterIcon"] :
+            showSymbols ? (DataTemplate)Resources["BrowserFilterLabel"] : null;
 
         // Only display actions the current selection can use. The same menu
         // items remain reachable through More, including in narrow windows.
@@ -1898,6 +1906,7 @@ public sealed class FileRow(RemoteFile file, BrowserPreferences? preferences = n
         }
     }
     public string Size => File.IsDirectory ? "—" : FormatSize(File.Size);
+    public string CompactSummary => File.IsDirectory ? Kind : Size;
     public string MosaicMetadata => File.IsDirectory ? Modified : $"{Size} · {Modified}";
     public Visibility VideoBadgeVisibility => IsVideo ? Visibility.Visible : Visibility.Collapsed;
     public Visibility ListMarkVisibility { get; private set; } = Visibility.Collapsed;

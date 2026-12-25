@@ -5,6 +5,7 @@ import unittest
 
 VIEWS = Path(__file__).resolve().parents[2] / "src/Fileway.App/Views"
 DETAIL = (VIEWS / "CinemaWindow.Detail.cs").read_text(encoding="utf-8-sig")
+SYNOPSIS = (VIEWS / "CinemaWindow.DetailSynopsis.cs").read_text(encoding="utf-8-sig")
 INTRO = DETAIL.split("private StackPanel BuildDetailIntro(", 1)[1].split("private Button DetailAction(", 1)[0]
 GENRES = DETAIL.split("private void AddGenreReader(", 1)[1].split("private async Task ReadDetailTextAsync(", 1)[0]
 READER = DETAIL.split("private async Task ReadDetailTextAsync(", 1)[1].split("private async Task BuildSeasonSectionAsync(", 1)[0]
@@ -53,29 +54,51 @@ class CinemaDetailGenreOverflow(unittest.TestCase):
         self.assertIn("ReferenceEquals(button.XamlRoot, root)", GENRES)
         self.assertIn("ReferenceEquals(Root.XamlRoot, root)", GENRES)
 
-    def test_separate_selectable_synopsis_expands_only_after_measured_overflow(self):
+    def test_full_width_synopsis_follows_the_artwork_and_precedes_credits(self):
         flow = DETAIL.split("private async Task DetailAsync(", 1)[1].split("private FrameworkElement ComposeDetailIntro(", 1)[0]
         before, synopsis = INTRO.split("private StackPanel BuildDetailSynopsis(", 1)
         self.assertNotIn("card.Overview", before)
         self.assertIn("!string.IsNullOrWhiteSpace(card.Overview)", flow)
         self.assertLess(flow.index("await BuildSeasonSectionAsync"), flow.index("Sections.Children.Add(BuildDetailSynopsis"))
         self.assertLess(flow.index("Sections.Children.Add(BuildDetailSynopsis"), flow.index("BuildDetailCredits("))
-        self.assertIn("const int previewLines = 3;", synopsis)
-        self.assertIn("Label(overview, 15, lines: previewLines)", synopsis)
-        self.assertIn("expanded = false;", synopsis)
-        self.assertIn("Visibility = Visibility.Collapsed", synopsis)
-        self.assertIn("expanded || synopsis.IsTextTrimmed", synopsis)
-        self.assertIn("synopsis.IsTextTrimmedChanged +=", synopsis)
-        self.assertIn("synopsis.SizeChanged +=", synopsis)
-        self.assertIn("header.Children.Add(toggle);", synopsis)
-        self.assertIn('AutomationProperties.SetAutomationId(toggle, "CinemaToggleSynopsis")', synopsis)
-        self.assertIn('AutomationProperties.SetName(toggle, expanded', synopsis)
-        self.assertIn("SetExpanded(!expanded);", synopsis)
-        self.assertIn("synopsis.MaxLines = expanded ? 0 : previewLines;", synopsis)
-        self.assertIn("synopsis.TextTrimming = expanded ? TextTrimming.None : TextTrimming.CharacterEllipsis;", synopsis)
-        self.assertIn("synopsis.IsTextSelectionEnabled = true;", synopsis)
-        self.assertIn('AutomationProperties.SetAutomationId(synopsis, "CinemaDetailSynopsis")', synopsis)
+        self.assertIn("intro.MinHeight = hasBackdrop && !_access.HighContrast", before)
+        self.assertIn("Scene.Height * DetailShelfStart", before)
+        self.assertIn("section.Children.Add(heading);", synopsis)
+        self.assertIn("section.Children.Add(synopsis);", synopsis)
+        for restriction in ("MaxWidth", "HorizontalAlignment.Left", "new Button", "new Grid"):
+            self.assertNotIn(restriction, synopsis)
+        self.assertIn("synopsis.UpdateTypography(_ui.TextScaleFactor, _access.HighContrast)", synopsis)
         self.assertNotIn("AddSynopsisReader(", DETAIL)
+
+    def test_synopsis_measures_without_a_link_before_fitting_the_inline_action(self):
+        self.assertIn("const int PreviewLines = 3;", SYNOPSIS)
+        self.assertIn("MeasurePreview(availableSize.Width)", SYNOPSIS)
+        measure = SYNOPSIS.split("private string? MeasurePreview(", 1)[1]
+        order = [measure.index(step) for step in (
+            "probe.MaxLines = PreviewLines;", "probe.MaxLines = PreviewLines + 1;",
+            "if (probe.DesiredSize.Height <= height) return null;",
+            "probe.Inlines.Add(new Hyperlink", "StringInfo.ParseCombiningCharacters",
+            "candidate.Text =", " + Ellipsis;",
+        )]
+        self.assertEqual(order, sorted(order))
+        self.assertGreater(measure.rindex("probe.Measure(limit);"), order[-1])
+        self.assertIn("probe.FontFamily = _paragraph.FontFamily;", measure)
+        self.assertIn("probe.FontSize = _paragraph.FontSize;", measure)
+        self.assertIn("probe.LineHeight = _paragraph.LineHeight;", measure)
+        self.assertNotIn("IsTextTrimmedChanged", SYNOPSIS)
+
+    def test_synopsis_text_remains_selectable_and_the_native_link_keeps_its_identity(self):
+        self.assertIn("IsTextSelectionEnabled = true", SYNOPSIS)
+        self.assertIn('AutomationProperties.SetAutomationId(_paragraph, "CinemaDetailSynopsis")', SYNOPSIS)
+        self.assertIn('AutomationProperties.SetAutomationId(_toggle, "CinemaToggleSynopsis")', SYNOPSIS)
+        self.assertIn("readonly Hyperlink _toggle", SYNOPSIS)
+        self.assertIn("AutomationProperties.SetName(_toggle, _expanded", SYNOPSIS)
+        self.assertIn("_expanded = !_expanded;", SYNOPSIS)
+        self.assertIn("_paragraph.Inlines.Add(_body);", SYNOPSIS)
+        self.assertIn("if (!hasLink) _paragraph.Inlines.Add(_toggle);", SYNOPSIS)
+        self.assertIn("_paragraph.Focus(FocusState.Keyboard)", SYNOPSIS)
+        self.assertIn("_paragraph.Inlines.Remove(_toggle);", SYNOPSIS)
+        self.assertNotIn(".Inlines.Clear()", SYNOPSIS)
 
 
 if __name__ == "__main__":

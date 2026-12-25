@@ -105,7 +105,7 @@ public sealed partial class MainPage
     }
 
     private bool CanUseFolderShortcut() =>
-        BrowserReady && XamlRoot is { } root && !BrowserSearchPopup.IsOpen &&
+        BrowserReady && !IsWorkspacePreviewOverlay && XamlRoot is { } root && !BrowserSearchPopup.IsOpen &&
         PathBox.Visibility != Visibility.Visible && !IsTextInput(FocusManager.GetFocusedElement(root) as DependencyObject) &&
         !VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Any(p => p.IsOpen && p.Child is not ToolTip);
 

@@ -40,7 +40,7 @@ public sealed partial class FilewayClientServices
             }
         }
         return new(scope, visible.Count != 0 ? "ready" : RowsOf(libraries, "items").Any() ? "restricted" : "no_libraries",
-            visible, [], true, false);
+            visible, [], visible.Count != 0, false);
     }
 
     private async Task<CinemaPage<CinemaCard>> GreenCatalogAsync(CinemaScope scope, string? library, string? query,

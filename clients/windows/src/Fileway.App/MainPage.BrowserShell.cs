@@ -58,6 +58,7 @@ public sealed partial class MainPage
 
     private void AddNavigationAccelerators(UIElement owner)
     {
+        owner.AddHandler(PointerPressedEvent, new PointerEventHandler(PreviewOutside_PointerPressed), true);
         AddSearchAccelerator(owner);
         AddClipboardAccelerators(owner);
         // These are application shortcuts, not a tooltip for the complete page or caption.
@@ -65,7 +66,7 @@ public sealed partial class MainPage
         var paneAccelerator = new KeyboardAccelerator { Key = VirtualKey.B, Modifiers = VirtualKeyModifiers.Control };
         paneAccelerator.Invoked += (_, args) =>
         {
-            if (_disposed || IsStartupFailure) return;
+            if (_disposed || IsStartupFailure || IsWorkspacePreviewOverlay) return;
             args.Handled = true;
             Pane_Click(this, new RoutedEventArgs());
         };
@@ -80,7 +81,7 @@ public sealed partial class MainPage
             var accelerator = new KeyboardAccelerator { Key = key, Modifiers = modifiers };
             accelerator.Invoked += (_, args) =>
             {
-                if (args.Handled || _session is null || _connecting || _disposed || IsStartupFailure || IsSidebarModal) return;
+                if (args.Handled || _session is null || _connecting || _disposed || IsStartupFailure || IsSidebarModal || IsWorkspacePreviewOverlay) return;
                 if (modifiers == VirtualKeyModifiers.Menu && !CanUseFolderShortcut()) return;
                 args.Handled = true;
                 action();
@@ -191,7 +192,7 @@ public sealed partial class MainPage
     private double SidebarWidthFor(double width, bool compact) => compact ? CompactRailWidth :
         Math.Clamp(_sidebarWidth, 192, Math.Min(320, Math.Max(192, width - 480)));
 
-    private static bool ShouldOverlaySidebar(double shellWidth, bool wasOverlay, bool preservePreview,
+    private bool ShouldOverlaySidebar(double shellWidth, bool wasOverlay, bool preservePreview,
         bool modal, double projectedContentWidth)
     {
         if (shellWidth <= 0) return wasOverlay;
@@ -221,7 +222,7 @@ public sealed partial class MainPage
         }
         var widthAvailable = shellWidth ?? Shell.ActualWidth;
         var projectedContentWidth = ProjectedDockedContentWidth(widthAvailable);
-        var preservePreview = _currentPane == MainPane.Browser && _workspacePreviewRequested &&
+        var preservePreview = _currentPane == MainPane.Browser && _workspacePreviewRequested && !IsWorkspacePreviewOverlay &&
             WorkspacePreviewPanel.Visibility == Visibility.Visible;
         var overlay = ShouldOverlaySidebar(widthAvailable, _sidebarOverlay, preservePreview,
             IsSidebarModal, projectedContentWidth);
@@ -351,7 +352,10 @@ public sealed partial class MainPage
     private void Overlay_KeyDown(object sender, KeyRoutedEventArgs args)
     {
         if (!args.Handled && args.Key == VirtualKey.Escape)
-            args.Handled = TryDismissSidebarWithEscape(args.OriginalSource as DependencyObject);
+        {
+            if (IsWorkspacePreviewOverlay) WorkspacePreview_KeyDown(sender, args);
+            else args.Handled = TryDismissSidebarWithEscape(args.OriginalSource as DependencyObject);
+        }
     }
     private void SidebarResize_DragDelta(object sender, DragDeltaEventArgs args)
     {

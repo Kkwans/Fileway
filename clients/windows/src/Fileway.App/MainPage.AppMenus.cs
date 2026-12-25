@@ -70,7 +70,7 @@ public sealed partial class MainPage
             ? SidebarApplicationMenuButton : PaneButton;
 
     private bool CanOpenApplicationMenu() =>
-        !_disposed && !IsStartupFailure && CurrentMenuAnchor() is { IsLoaded: true, Visibility: Visibility.Visible } &&
+        !_disposed && !IsStartupFailure && !IsWorkspacePreviewOverlay && CurrentMenuAnchor() is { IsLoaded: true, Visibility: Visibility.Visible } &&
         !_composingConnectionField && !_browserSearchComposing && XamlRoot is { } root &&
         !VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Any(p => p.IsOpen && p.Child is not ToolTip);
 

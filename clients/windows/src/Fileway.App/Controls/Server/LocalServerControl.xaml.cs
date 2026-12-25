@@ -603,11 +603,9 @@ public sealed partial class LocalServerControl : UserControl, IDisposable
 
     private async Task<bool> ConfirmSharingAsync(LocalServerDeployment? before, bool lan, bool whole, string path, string account, int port)
     {
-        bool addedAccess = lan && before?.Address != "0.0.0.0";
-        bool changedFiles = whole ? before?.MountsWholeComputer != true :
-            before is { MountsWholeComputer: false } && !string.Equals(before.FilesRoot, path, StringComparison.OrdinalIgnoreCase);
-        bool changedAccount = before is not null && before.AdminUsername != account;
-        if (!addedAccess && !changedFiles && !changedAccount) return true;
+        if (before is not null && before.Address == (lan ? "0.0.0.0" : "127.0.0.1") && before.Port == port &&
+            before.MountsWholeComputer == whole && (whole || string.Equals(before.FilesRoot, path, StringComparison.OrdinalIgnoreCase)) &&
+            before.AdminUsername == account) return true;
         string prior = before is null ? "尚未部署" : ScopeText(before.Address == "0.0.0.0", before.MountsWholeComputer,
             before.FilesRoot, before.AdminUsername, before.Port);
         string network = lan ? "服务将监听所有 IPv4 网络接口。实际能连接的设备取决于网络和防火墙。" : "服务仅接受本机连接。";

@@ -312,7 +312,7 @@ public sealed partial class MainPage
         var batch = folder is null ? null : new UploadBatchInfo(id, folder, files.Count, plan.TotalBytes, IsFolder: true);
         var directories = folder is null ? Array.Empty<string>() : plan.Directories.Prepend("").ToArray();
         var report = new BatchAdmission(directories.Select(path => "目录 " + (path.Length == 0 ? folder : path))
-            .Concat(files.Select(file => folder is null ? file.Path : file.Relative)));
+            .Concat(files.Select(file => folder is null ? file.Path : file.Relative)), directories.Length);
         var parents = new Dictionary<string, RemoteResourceRef>(StringComparer.OrdinalIgnoreCase) { [""] = parent };
         try
         {
@@ -352,15 +352,18 @@ public sealed partial class MainPage
             }
             if (!IsCurrentUploadContext(context))
             {
-                if (!_disposed) SetNotice("上传会话已变化", report.Summary, InfoBarSeverity.Warning);
+                if (!_disposed) SetNotice("上传会话已变化", report.SummaryWithExclusions(plan.Excluded.Count), InfoBarSeverity.Warning);
                 return;
             }
             if (!report.Complete)
-                await ShowBatchReportAsync("已停止提交上传", report, upload: true);
-            else if (plan.Excluded.Count != 0)
-                SetNotice("已提交部分上传", $"已提交 {files.Count} 个文件，未包含 {plan.Excluded.Count} 项。", InfoBarSeverity.Warning);
-            else if (folder is null || files.Count == 0)
-                SetNotice(folder is null ? $"已提交 {files.Count} 个文件" : "文件夹已创建", "", InfoBarSeverity.Success);
+                await ShowBatchReportAsync("已停止提交上传", report, plan.Excluded, upload: true);
+            else
+            {
+                var title = files.Count > 0 ? $"已提交 {files.Count} 个文件" : $"已确认 {directories.Length} 个目录";
+                if (files.Count > 0 && directories.Length != 0) title += $" · 已确认 {directories.Length} 个目录";
+                SetNotice(title, plan.Excluded.Count == 0 ? "" : $"预检未包含 {plan.Excluded.Count} 项。",
+                    plan.Excluded.Count == 0 ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
+            }
         }
         finally
         {
@@ -462,7 +465,7 @@ public sealed partial class MainPage
             }
             if (files.Count != 0 || skipped.Count != 0)
             {
-                var plan = await ScanUploadAsync((_, token) => BatchTransferPolicy.InspectFiles(files, token));
+                var plan = await ScanUploadAsync((progress, token) => BatchTransferPolicy.InspectFiles(files, token, progress));
                 if (plan is null) return;
                 plan.Excluded.AddRange(skipped);
                 await ConfirmAndSubmitUploadsAsync(service, context, session, parent, generation, viewGeneration,

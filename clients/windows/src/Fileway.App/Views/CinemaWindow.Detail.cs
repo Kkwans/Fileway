@@ -74,7 +74,7 @@ public sealed partial class CinemaWindow
             playback.Children.Add(DetailAction("归入新剧集", () => _ = ManageCurrentVideoAsync(manager, selection, token)));
 
         if (!token.IsCancellationRequested && !string.IsNullOrWhiteSpace(card.Overview))
-            Sections.Children.Add(BuildDetailSynopsis(card.Overview.Trim(), card.Backdrop != null && detail.Seasons.Count == 0));
+            Sections.Children.Add(BuildDetailSynopsis(card.Overview.Trim(), selection.Ref));
         if (!token.IsCancellationRequested && detail.Credits.Count > 0)
             BuildDetailCredits(detail.Credits, token);
     }
@@ -181,84 +181,39 @@ public sealed partial class CinemaWindow
             if (metadataStatus is not null)
                 metadataStatus.MaxWidth = Math.Max(0, text.MaxWidth - metadataStatus.Margin.Left - metadataStatus.Margin.Right);
             Scene.Height = hasBackdrop ? Math.Clamp(height * .63, 360, 620) : 330;
+            UpdateDetailShelf();
+            // Keep the title and commands at their natural positions. Only the first
+            // shelf below them waits for the full-width photograph to fade out.
+            intro.MinHeight = hasBackdrop && !_access.HighContrast
+                ? Math.Max(0, Scene.Height * DetailShelfStart - CaptionContent.Height -
+                    Sections.Padding.Top - top - lowerInset - Sections.Spacing)
+                : 0;
         }
         Size(ContentWidth);
         _measure.Add(Size);
         return intro;
     }
 
-    private StackPanel BuildDetailSynopsis(string overview, bool overBackdrop)
+    private StackPanel BuildDetailSynopsis(string overview, CinemaItemRef item)
     {
-        const int previewLines = 3;
-        var section = new StackPanel { Spacing = 10, HorizontalAlignment = HorizontalAlignment.Left };
-        bool english = Localization.IsEnglish, expanded = false;
-        var header = new Grid { ColumnSpacing = 10, HorizontalAlignment = HorizontalAlignment.Left };
-        header.ColumnDefinitions.Add(new ColumnDefinition());
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var section = new StackPanel { Spacing = 8, Margin = new Thickness(0, 0, 0, 6) };
+        AutomationProperties.SetAutomationId(section, "CinemaSynopsisSection");
+        bool english = Localization.IsEnglish;
         var heading = Label(english ? "Synopsis" : "剧情简介", 20, true);
         AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level2);
-        header.Children.Add(heading);
-        var toggle = new Button
-        {
-            Style = (Style)Root.Resources["CinemaDetailSynopsisLinkButtonStyle"],
-            Visibility = Visibility.Collapsed, MinHeight = 30, Padding = new Thickness(8, 0, 8, 1),
-        };
-        AutomationProperties.SetAutomationId(toggle, "CinemaToggleSynopsis");
-        Grid.SetColumn(toggle, 1);
-        header.Children.Add(toggle);
-        var synopsis = Label(overview, 15, lines: previewLines);
-        synopsis.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
-        synopsis.IsTextSelectionEnabled = true;
-        AutomationProperties.SetAutomationId(synopsis, "CinemaDetailSynopsis");
-        if (!_access.HighContrast)
-        {
-            heading.Foreground = HeroTitleBrush;
-            synopsis.Foreground = HeroSynopsisBrush;
-        }
-        section.Children.Add(header);
+        AutomationProperties.SetAutomationId(heading, "CinemaSynopsisHeading");
+        var synopsis = new DetailSynopsis(overview, english, _expandedSynopsis == item,
+            expanded => _expandedSynopsis = expanded ? item : null);
+        section.Children.Add(heading);
         section.Children.Add(synopsis);
-        void UpdateToggle()
+        void Update(double _)
         {
-            // Measure the paragraph at its full width. The action is in the heading,
-            // so showing it cannot itself cause the paragraph to overflow.
-            var visible = expanded || synopsis.IsTextTrimmed;
-            if (!visible && toggle.FocusState == FocusState.Keyboard) synopsis.Focus(FocusState.Keyboard);
-            toggle.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-            toggle.Content = expanded ? english ? "Collapse" : "收起" : english ? "Expand" : "展开";
-            AutomationProperties.SetName(toggle, expanded
-                ? english ? "Collapse synopsis" : "收起剧情简介"
-                : english ? "Expand synopsis" : "展开剧情简介");
+            if (_access.HighContrast) heading.ClearValue(TextBlock.ForegroundProperty);
+            else heading.Foreground = HeroTitleBrush;
+            synopsis.UpdateTypography(_ui.TextScaleFactor, _access.HighContrast);
         }
-        void SetExpanded(bool value)
-        {
-            expanded = value;
-            synopsis.MaxLines = expanded ? 0 : previewLines;
-            synopsis.TextTrimming = expanded ? TextTrimming.None : TextTrimming.CharacterEllipsis;
-        }
-        toggle.Click += (_, _) =>
-        {
-            SetExpanded(!expanded);
-            // The new trimming state is published after layout. Keep keyboard
-            // focus on the toggle while the paragraph returns to three lines.
-            if (expanded) UpdateToggle();
-        };
-        synopsis.Loaded += (_, _) => UpdateToggle();
-        synopsis.IsTextTrimmedChanged += (_, _) => UpdateToggle();
-        synopsis.SizeChanged += (_, args) =>
-        {
-            if (expanded && args.NewSize.Height <= previewLines * synopsis.LineHeight + 1)
-                SetExpanded(false);
-            UpdateToggle();
-        };
-        void Size(double width)
-        {
-            synopsis.LineHeight = Math.Ceiling(25 * _ui.TextScaleFactor);
-            section.MaxWidth = overBackdrop && !_access.HighContrast
-                ? Math.Clamp(Root.ActualWidth * .61 - Rail.Width.Value - Sections.Padding.Left, 260, 920)
-                : Math.Min(width, 920);
-        }
-        Size(ContentWidth);
-        _measure.Add(Size);
+        Update(ContentWidth);
+        _measure.Add(Update);
         return section;
     }
 
@@ -657,7 +612,7 @@ public sealed partial class CinemaWindow
         void Layout(double actualWidth)
         {
             width = actualWidth;
-            bool tight = actualWidth < (english ? 590 : 520) || _ui.TextScaleFactor > 1.35;
+            bool tight = actualWidth < (english ? 730 : 620) * _ui.TextScaleFactor || _ui.TextScaleFactor > 1.35;
             var numberMode = _preferences.Numbers;
             var textFirst = !numberMode && noEpisodeArtwork;
             if (compactCards != textFirst)
@@ -709,7 +664,7 @@ public sealed partial class CinemaWindow
             locateResume.Visibility = showLocation ? Visibility.Visible : Visibility.Collapsed;
             // Put disclosure on the same visual line when the tools really fit. Retain
             // tree/Tab order (selector, disclosure, download, view) when they wrap.
-            bool toolsOnSecondLine = tight || showLocation && actualWidth < (english ? 880 : 740);
+            bool toolsOnSecondLine = tight || showLocation && actualWidth < (english ? 880 : 740) * _ui.TextScaleFactor;
             Grid.SetRow(commands, toolsOnSecondLine ? 1 : 0);
             Grid.SetColumn(commands, toolsOnSecondLine ? 0 : 1);
             commands.HorizontalAlignment = toolsOnSecondLine ? HorizontalAlignment.Left : HorizontalAlignment.Right;
@@ -758,6 +713,7 @@ public sealed partial class CinemaWindow
             }
             var activeQueue = queue;
             var activeToken = episodeToken;
+            var activeSeason = current;
             if (retainedMore is null)
             {
                 grid.Children.Clear();
@@ -775,6 +731,7 @@ public sealed partial class CinemaWindow
                 if (!_preferences.Numbers)
                 {
                     var tile = Tile(episode, true, activeToken, activeQueue, resume);
+                    AttachEpisodeDownload(tile, episode, activeSeason, activeToken);
                     AutomationProperties.SetItemStatus(tile, EpisodeStatus(episode, resume));
                     if (noEpisodeArtwork)
                     {
@@ -837,6 +794,7 @@ public sealed partial class CinemaWindow
                 numberBody.Children.Add(numberLabel);
                 number.HorizontalContentAlignment = HorizontalAlignment.Stretch;
                 number.Content = numberBody;
+                AttachEpisodeDownload(number, episode, activeSeason, activeToken);
                 grid.Children.Add(number);
             }
             if (episodes.Count > shown && more is null)
@@ -847,6 +805,48 @@ public sealed partial class CinemaWindow
                 content.Children.Add(nextPage);
             }
             Layout(width);
+        }
+
+        void AttachEpisodeDownload(Button origin, CinemaCard episode, CinemaSeason season, CancellationToken activeToken)
+        {
+            if (!CanDownload || !origin.IsEnabled) return;
+            bool Current() => !_closed && !activeToken.IsCancellationRequested && CanDownload && CanVisit(_page) &&
+                _scope == episode.Ref.Scope && _page.Card?.Ref == selection.Ref && _page.Season == season.Id &&
+                origin.IsLoaded && origin.XamlRoot == Root.XamlRoot && origin.Visibility == Visibility.Visible &&
+                grid.Children.Contains(origin);
+            var menu = new MenuFlyout();
+            var download = new MenuFlyoutItem
+            {
+                Text = episode.EpisodeNumber is > 0
+                    ? english ? $"Download episode {episode.EpisodeNumber}" : $"下载第 {episode.EpisodeNumber} 集"
+                    : english ? "Download episode" : "下载本集",
+                Icon = LucideIcon.Action("download-simple"),
+            };
+            var heading = EpisodeDownloadActionName($"{card.Title} · {season.Label}", episode, english);
+            AutomationProperties.SetName(download, download.Text + " · " + heading);
+            AutomationProperties.SetAutomationId(download, "CinemaEpisodeDownload");
+            menu.Items.Add(download);
+            bool requested = false;
+            menu.Opening += (_, _) =>
+            {
+                requested = false;
+                download.IsEnabled = Current() && !_choosingDownload;
+                if (download.IsEnabled) _openCardMenu = menu;
+            };
+            download.Click += (_, _) => requested = Current();
+            // Let the native context menu restore focus before opening a modal picker.
+            menu.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_openCardMenu, menu)) _openCardMenu = null;
+                if (requested && Current()) _ = ChooseDownloadAsync(episode, null, activeToken, episodeHeading: heading);
+                requested = false;
+            };
+            origin.Unloaded += (_, _) =>
+            {
+                requested = false;
+                if (ReferenceEquals(_openCardMenu, menu)) menu.Hide();
+            };
+            origin.ContextFlyout = menu;
         }
 
         void LoadMoreEpisodes(Button origin)
@@ -983,7 +983,10 @@ public sealed partial class CinemaWindow
                 }
                 else
                 {
-                    resume = pageItems.FirstOrDefault(x => x.ContinueVersion != null && x.CanPlay)?.ContinueVersion ?? card.ContinueVersion;
+                    // UGreen reads the full title again for each season. A cleared,
+                    // moved or no longer verified position supersedes the detail.
+                    resume = pageItems.FirstOrDefault(x => x.ContinueVersion != null && x.CanPlay)?.ContinueVersion;
+                    if (card.Ref.Scope.Source == CinemaSource.Fileway) resume ??= card.ContinueVersion;
                     match = pageItems.FirstOrDefault(x => x.Ref == resume?.Item && x.CanPlay);
                 }
                 var activeQueue = new CinemaEpisodeSequence(_service, pageItems, card.Title);
@@ -1001,7 +1004,10 @@ public sealed partial class CinemaWindow
                 graphic.IsEnabled = numeric.IsEnabled = pageItems.Count != 0;
                 content.Children.Clear();
                 if (CanDownload && pageItems.Count > 0)
-                    downloads.Content = DetailAction(english ? "Download season" : "按季下载", () => _ = ChooseDownloadAsync(card, season, selectedToken), "download-simple");
+                    downloads.Content = DetailAction(english ? "Download episodes" : "下载剧集",
+                        () => _ = ChooseDownloadAsync(card, season, selectedToken, pageItems), "download-simple",
+                        fullName: english ? $"Download episodes · {season.Label} · Select one, several or all"
+                            : $"下载剧集 · {season.Label} · 可选单集、多集或全季");
                 if (target != null)
                 {
                     targetCaption.Visibility = target.EpisodeNumber.HasValue ? Visibility.Collapsed : Visibility.Visible;
@@ -1021,9 +1027,10 @@ public sealed partial class CinemaWindow
                     if (CanDownload)
                     {
                         string downloadLabel = english ? "Download episode" : "下载本集";
+                        var heading = EpisodeDownloadActionName($"{card.Title} · {season.Label}", target, english);
                         playback.Children.Add(DetailAction(downloadLabel,
-                            () => _ = ChooseDownloadAsync(target, null, selectedToken), "download-simple",
-                            fullName: EpisodeDownloadActionName(downloadLabel, target, english)));
+                            () => _ = ChooseDownloadAsync(target, null, selectedToken, episodeHeading: heading), "download-simple",
+                            fullName: downloadLabel + " · " + heading));
                     }
                 }
                 else playback.Children.Add(Label(unresolved ? "上次的片源不可用，请重新选集。" : "本季暂无可播放的剧集", muted: true, lines: 2));
@@ -1273,20 +1280,34 @@ public sealed partial class CinemaWindow
             CinemaVersion? version = null;
             bool fromStart = false;
             var options = new List<CinemaVersion>();
+            var versionIds = new HashSet<string>(StringComparer.Ordinal);
             var cursors = new HashSet<string>(StringComparer.Ordinal);
             string? cursor = null;
             do
             {
                 var data = await _service.GetVersionsAsync(card.Ref, cursor, token);
                 token.ThrowIfCancellationRequested();
-                options.AddRange(data.Items);
+                foreach (var option in data.Items)
+                {
+                    if (option.Item != card.Ref || string.IsNullOrWhiteSpace(option.Id) || !versionIds.Add(option.Id))
+                        throw new FilewayException(new(ErrorCode.SourceChanged, "片源与当前作品不一致，请刷新后重新选择。"));
+                    options.Add(option);
+                }
                 cursor = data.NextCursor;
-            } while (cursor != null && cursors.Add(cursor));
+                if (cursor != null && (!cursors.Add(cursor) || cursors.Count > 128))
+                    throw new FilewayException(new(ErrorCode.ProtocolMismatch, "片源列表未能完整读取。"));
+            } while (cursor != null);
             if (!options.Any(v => v.Availability == "available")) { Warn("当前作品暂无可用片源。"); return; }
             if (options.Count == 1 && !choose) version = options[0];
             else
             {
                 bool cinemaDetail = _detailScene;
+                // UGreen versions carry a fresh file binding and verified position.
+                // Only Fileway needs the separate opaque checkpoint for admission.
+                var resume = card.Ref.Scope.Source == CinemaSource.UGreen
+                    ? options.SingleOrDefault(v => v.Availability == "available" && v.Position > TimeSpan.Zero)
+                    : card.ContinueVersion is { Availability: "available", Position.Ticks: > 0 } checkpoint &&
+                        checkpoint.Item == card.Ref ? checkpoint : null;
                 // The entry point may change the dialog shell, not how the same
                 // single selected playback source is presented.
                 var list = (ListView)((DataTemplate)Root.Resources["CinemaDetailSourceList"]).LoadContent();
@@ -1300,7 +1321,7 @@ public sealed partial class CinemaWindow
                     row.Children.Add(Label(facts, 12, muted: true));
                     string? resumeText = null;
                     if (option.Availability != "available") row.Children.Add(Label("当前不可用", 12, muted: true));
-                    else if (option.Id == card.ContinueVersion?.Id && card.ContinueVersion.Position is { } at)
+                    else if (option.Id == resume?.Id && resume.Position is { } at)
                     {
                         resumeText = $"上次观看 · {(int)at.TotalMinutes}:{at.Seconds:00}";
                         row.Children.Add(Label(resumeText, 13, true));
@@ -1324,7 +1345,7 @@ public sealed partial class CinemaWindow
                     marks.Add(mark);
                     list.Items.Add(item);
                 }
-                var selected = options.FindIndex(v => v.Availability == "available" && v.Id == card.ContinueVersion?.Id);
+                var selected = options.FindIndex(v => v.Availability == "available" && v.Id == resume?.Id);
                 if (selected < 0) selected = options.FindIndex(v => v.Availability == "available" && v.IsDefault);
                 list.SelectedIndex = selected < 0 ? options.FindIndex(v => v.Availability == "available") : selected;
                 var dialog = cinemaDetail
@@ -1339,8 +1360,7 @@ public sealed partial class CinemaWindow
                 {
                     for (int i = 0; i < marks.Count; i++)
                         marks[i].Opacity = i == list.SelectedIndex ? 1 : 0;
-                    bool resumable = list.SelectedIndex >= 0 && options[list.SelectedIndex].Id == card.ContinueVersion?.Id &&
-                        card.ContinueVersion.Position > TimeSpan.Zero;
+                    bool resumable = list.SelectedIndex >= 0 && options[list.SelectedIndex].Id == resume?.Id;
                     dialog.IsPrimaryButtonEnabled = list.SelectedIndex >= 0;
                     dialog.PrimaryButtonText = resumable ? "继续播放" : "播放";
                     dialog.SecondaryButtonText = resumable ? "从头播放" : "";
@@ -1359,7 +1379,8 @@ public sealed partial class CinemaWindow
                 {
                     version = options[list.SelectedIndex];
                     fromStart = result == ContentDialogResult.Secondary;
-                    if (version.Id == card.ContinueVersion?.Id) version = card.ContinueVersion;
+                    if (version.Availability != "available") return;
+                    if (version.Item.Scope.Source == CinemaSource.Fileway && version.Id == resume?.Id) version = resume;
                 }
             }
             if (version is not null && CanPreparePlayback(version.Item.Scope, token))
@@ -1405,10 +1426,15 @@ public sealed partial class CinemaWindow
         var generation = _playbackRefreshGeneration;
         var lease = await _service.OpenPlaybackAsync(version, fromStart, token);
         if (!CanPreparePlayback(version.Item.Scope, token)) { await lease.DisposeAsync(); return; }
+        if (!ReferenceEquals(lease.Version, version))
+        {
+            await lease.DisposeAsync();
+            throw new FilewayException(new(ErrorCode.SourceChanged, "播放授权与选定片源不一致，请刷新后重新选择。"));
+        }
         // OpenAsync takes ownership even on failure. Page changes must not cancel accepted playback.
         var session = await _player.OpenAsync(new PlaybackOpenRequest(new CinemaPlaybackInput(lease, queue), lease.ResumePosition), CancellationToken.None);
         if (!_closed && renderToken is { } origin)
-            _ = RefreshAfterPlaybackAsync(session, version.Item, visit, generation,
+            _ = RefreshAfterPlaybackAsync(session, version.Item, queue, visit, generation,
                 renderToken: origin, preparationToken: token, lifetime: _lifetime.Token);
     }
 
@@ -1461,7 +1487,8 @@ public sealed partial class CinemaWindow
         if (owner.Visible && Notice.IsOpen) Notice.IsOpen = false;
     }
 
-    private async Task RefreshAfterPlaybackAsync(IPlaybackSession session, CinemaItemRef played, Destination visit, long generation,
+    private async Task RefreshAfterPlaybackAsync(IPlaybackSession session, CinemaItemRef played, CinemaEpisodeSequence? queue,
+        Destination visit, long generation,
         CancellationToken renderToken, CancellationToken preparationToken, CancellationToken lifetime)
     {
         // Playback owns its lease after handoff; its optional UI reconciliation does not
@@ -1475,8 +1502,10 @@ public sealed partial class CinemaWindow
         bool home = (visit with { Offset = 0 }) == new Destination();
         var card = visit.Card;
         bool playedDetail = card != null && (card.Ref == played ||
-            (card.Ref.Kind == "series" && played.Kind == "episode" && card.ContinueVersion?.Item == played &&
+            (card.Ref.Kind == "series" && played.Kind == "episode" && visit.Season != null &&
+                queue?.Find(played) is { CanPlay: true, Availability: "available" } &&
                 card.Ref.Scope == played.Scope && card.Ref.LibraryId == played.LibraryId &&
+                (played.Scope.Source != CinemaSource.UGreen || card.Ref.ItemId == played.ItemId) &&
                 card.Ref.ConnectionRevision == played.ConnectionRevision));
         if (!home && !playedDetail) return;
 
@@ -1487,8 +1516,11 @@ public sealed partial class CinemaWindow
             if (!CanRefresh()) return;
             if (card is not null)
             {
-                try { await _service.GetHomeAsync(played.Scope, renderToken); }
-                catch (FilewayException) { /* Detail stays available if one row is offline. */ }
+                if (played.Scope.Source == CinemaSource.Fileway)
+                {
+                    try { await _service.GetHomeAsync(played.Scope, renderToken); }
+                    catch (FilewayException) { /* Detail stays available if one row is offline. */ }
+                }
                 if (!CanRefresh()) return;
                 _page = visit with { Card = card with { ContinueVersion = null }, Offset = Scroll.VerticalOffset };
             }

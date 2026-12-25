@@ -49,7 +49,8 @@ public sealed partial class CinemaWindow
     private bool CanDownload => _scope.Source == CinemaSource.Fileway && _session.Permissions.Download &&
         _service is ICinemaDownloadService;
 
-    private async Task ChooseDownloadAsync(CinemaCard card, CinemaSeason? season, CancellationToken token)
+    private async Task ChooseDownloadAsync(CinemaCard card, CinemaSeason? season, CancellationToken token,
+        IReadOnlyList<CinemaCard>? seasonEpisodes = null, string? episodeHeading = null)
     {
         if (_choosingDownload || _download != null || token.IsCancellationRequested || !CanDownload)
         {
@@ -59,6 +60,7 @@ public sealed partial class CinemaWindow
         _choosingDownload = true;
         try
         {
+            bool english = Localization.IsEnglish;
             var service = (ICinemaDownloadService)_service;
             var available = new List<CinemaVersion>();
             if (season != null)
@@ -93,6 +95,13 @@ public sealed partial class CinemaWindow
                     : "没有获得原画下载授权的片源。");
                 return;
             }
+            Dictionary<string, CinemaCard>? episodesById = null;
+            if (season != null && seasonEpisodes is { Count: > 0 })
+            {
+                episodesById = new Dictionary<string, CinemaCard>(StringComparer.Ordinal);
+                foreach (var episode in seasonEpisodes)
+                    episodesById.TryAdd(episode.Ref.ItemId, episode);
+            }
             // Single titles share playback's selected row; season downloads keep
             // the platform's multi-selection checkboxes and their native template.
             var list = season == null
@@ -101,13 +110,27 @@ public sealed partial class CinemaWindow
             list.MaxHeight = 324;
             list.MinWidth = 340;
             list.MaxWidth = 510;
+            AutomationProperties.SetAutomationId(list, season == null ? "CinemaDownloadVersionList" : "CinemaDownloadEpisodeList");
             List<FontIcon>? marks = season == null ? [] : null;
             foreach (var option in available)
             {
+                string rowTitle = option.DisplayName;
+                if (season != null && episodesById is not null && episodesById.TryGetValue(option.Item.ItemId, out var episode))
+                {
+                    var label = episode.UsesEpisodeOrdinalTitle ? EpisodeDisplayOrdinal(episode, english) :
+                        episode.EpisodeNumber is > 0
+                            ? english ? $"Episode {episode.EpisodeNumber} · {episode.Title}" : $"第 {episode.EpisodeNumber} 集 · {episode.Title}"
+                            : episode.Title;
+                    if (!string.IsNullOrWhiteSpace(label)) rowTitle = label;
+                }
                 var fields = new StackPanel { Spacing = 4, Padding = new Thickness(4, 6, 4, 6) };
-                fields.Children.Add(Label(option.DisplayName, strong: true, lines: 2));
-                var facts = string.Join("  ·  ", new[] { option.EditionName, option.Resolution,
-                    option.Size is long bytes ? DownloadPresentationPolicy.FormatBytes(bytes) : null }.Where(x => !string.IsNullOrEmpty(x)));
+                fields.Children.Add(Label(rowTitle, strong: true, lines: 2));
+                var secondary = season != null && !string.Equals(rowTitle, option.DisplayName, StringComparison.OrdinalIgnoreCase)
+                    ? new[] { option.DisplayName, option.EditionName, option.Resolution,
+                        option.Size is long b ? DownloadPresentationPolicy.FormatBytes(b) : null }
+                    : new[] { option.EditionName, option.Resolution,
+                        option.Size is long bytes ? DownloadPresentationPolicy.FormatBytes(bytes) : null };
+                var facts = string.Join("  ·  ", secondary.Where(x => !string.IsNullOrEmpty(x)));
                 fields.Children.Add(Label(facts, 12, muted: true));
                 var item = new ListViewItem { Content = fields, Tag = option };
                 if (marks != null)
@@ -124,22 +147,47 @@ public sealed partial class CinemaWindow
                     AutomationProperties.SetAccessibilityView(mark, AccessibilityView.Raw);
                     face.Children.Add(mark);
                     item.Content = face;
-                    AutomationProperties.SetName(item, facts.Length == 0 ? option.DisplayName : option.DisplayName + " · " + facts);
+                    AutomationProperties.SetName(item, facts.Length == 0 ? rowTitle : rowTitle + " · " + facts);
                     marks.Add(mark);
+                }
+                else
+                {
+                    AutomationProperties.SetName(item, facts.Length == 0 ? rowTitle : rowTitle + " · " + facts);
                 }
                 list.Items.Add(item);
             }
             var note = Label("", 13, muted: true, lines: 3);
             var panel = new StackPanel { Spacing = 10 };
             panel.Children.Add(Label(season == null ? "选择要下载的原画版本。开始前还会复核授权。"
-                : $"{season.Label} · 每集列出服务端推荐的原画版本，开始前还会复核授权。", muted: true, lines: 3));
+                : $"{season.Label} · 可任选单集、多集或全选本季；每集采用服务端推荐原画版本，开始前复核授权。", muted: true, lines: 3));
             if (unverified > 0)
                 panel.Children.Add(Label($"另有 {unverified} 个片源未通过原画下载核对，未列为可选。", muted: true, lines: 2));
+            Button? toggleAll = null;
+            if (season != null)
+            {
+                var toolbar = new Grid { ColumnSpacing = 10 };
+                toolbar.ColumnDefinitions.Add(new ColumnDefinition());
+                toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                toggleAll = new Button
+                {
+                    Style = (Style)Root.Resources["CinemaDetailTextButtonStyle"],
+                    MinHeight = 30,
+                    Padding = new Thickness(8, 0, 8, 0),
+                    Content = english ? "Select all in season" : "全选本季",
+                };
+                AutomationProperties.SetAutomationId(toggleAll, "CinemaDownloadSelectAll");
+                Grid.SetColumn(toggleAll, 1);
+                toolbar.Children.Add(note);
+                toolbar.Children.Add(toggleAll);
+                panel.Children.Add(toolbar);
+            }
             panel.Children.Add(list);
-            panel.Children.Add(note);
+            if (season == null) panel.Children.Add(note);
+            var dialogTitle = season == null ? (string.IsNullOrWhiteSpace(episodeHeading) ? card.Title : episodeHeading)
+                : $"{card.Title} · {season.Label}";
             var dialog = new ContentDialog
             {
-                XamlRoot = Root.XamlRoot, RequestedTheme = ElementTheme.Dark, Title = card.Title,
+                XamlRoot = Root.XamlRoot, RequestedTheme = ElementTheme.Dark, Title = dialogTitle,
                 Content = panel, PrimaryButtonText = "选择保存位置", CloseButtonText = "取消",
             };
             CinemaVersion[] Selected() => list.SelectedItems.Cast<ListViewItem>().Select(x => (CinemaVersion)x.Tag).ToArray();
@@ -151,11 +199,41 @@ public sealed partial class CinemaWindow
                 var chosen = Selected();
                 dialog.IsPrimaryButtonEnabled = chosen.Length != 0;
                 var bytes = chosen.Sum(x => (decimal)(x.Size ?? 0));
-                note.Text = $"已选 {chosen.Length} 项 · {DownloadPresentationPolicy.FormatBytes((long)Math.Min(bytes, long.MaxValue))}。同名文件不会覆盖。";
+                if (season != null)
+                {
+                    bool allSelected = chosen.Length == available.Count && available.Count > 0;
+                    if (toggleAll != null)
+                    {
+                        toggleAll.Content = allSelected
+                            ? (english ? "Clear selection" : "取消全选")
+                            : (english ? "Select all in season" : "全选本季");
+                        AutomationProperties.SetName(toggleAll, allSelected
+                            ? (english ? "Clear selected episodes in this season" : "取消全选本季剧集")
+                            : (english ? "Select all available episodes in this season" : "全选本季可下载剧集"));
+                    }
+                    note.Text = chosen.Length == 0
+                        ? $"未选择 · 共 {available.Count} 集可选"
+                        : $"已选 {chosen.Length} / {available.Count} 集 · {DownloadPresentationPolicy.FormatBytes((long)Math.Min(bytes, long.MaxValue))}";
+                }
+                else
+                {
+                    note.Text = $"已选 {chosen.Length} 项 · {DownloadPresentationPolicy.FormatBytes((long)Math.Min(bytes, long.MaxValue))}。同名文件不会覆盖。";
+                }
+            }
+            if (toggleAll != null)
+            {
+                toggleAll.Click += (_, _) =>
+                {
+                    if (list.SelectedItems.Count == available.Count && available.Count > 0)
+                        list.SelectedItems.Clear();
+                    else
+                        list.SelectAll();
+                };
             }
             list.SelectionChanged += (_, _) => Update();
-            if (season != null) list.SelectAll();
-            else list.SelectedIndex = Math.Max(0, available.FindIndex(v => v.IsDefault));
+            // Do not auto-select every episode in a season. Users explicitly pick
+            // one, several, or use Select all in season.
+            if (season == null) list.SelectedIndex = Math.Max(0, available.FindIndex(v => v.IsDefault));
             Update();
             if (await dialog.ShowAsync().AsTask(token) != ContentDialogResult.Primary || token.IsCancellationRequested) return;
             var selection = Selected();

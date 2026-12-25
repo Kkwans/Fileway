@@ -47,7 +47,6 @@ public sealed partial class MainPage
         Shell.Children.Remove(NavigationHeader);
         _captionLayout.Children.Add(NavigationHeader);
         _navigationRegions = [NavigationCommands, PathLocationHost, BrowserSearchButton];
-        BrowserCommands.SizeChanged += BrowserCommands_SizeChanged;
         bar.SetBrowserMenu(_captionLayout, [PaneButton, ApplicationMenuButton]);
         ApplyFileStyle();
         UpdateSidebarLayout();
@@ -91,22 +90,9 @@ public sealed partial class MainPage
         if (_currentPane == MainPane.Browser) UpdateFileCaption(windowWidth, railWidth, textScale);
     }
 
-    // The first artwork in the trailing toolbar is inset from its hit target.
-    // Share its measured axis with the preview and address bar without putting the
-    // list or its scrollbar in the measurement loop.
-    private double WorkspaceDetailsWidth(double availableWidth)
-    {
-        var measured = BrowserCommands.ActualWidth > 0
-            ? BrowserCommands.ActualWidth - SortBox.Padding.Left - 2 : 326;
-        return Math.Clamp(Math.Round(measured), 276, Math.Clamp(availableWidth - 560, 276, 360));
-    }
-
-    private void BrowserCommands_SizeChanged(object sender, SizeChangedEventArgs args)
-    {
-        if (_disposed || _currentPane != MainPane.Browser || args.PreviousSize.Width == args.NewSize.Width) return;
-        if (WorkspacePreviewPanel.Visibility == Visibility.Visible) UpdateWorkspacePreviewFromLayout();
-        UpdateFileCaption(Shell.ActualWidth, SidebarColumn.Width.Value, Math.Max(1, _browserTextSettings.TextScaleFactor));
-    }
+    // Keep the user's divider position independent of localized toolbar labels.
+    private double WorkspaceDetailsWidth(double availableWidth) =>
+        Math.Min(_workspacePreviewWidth, Math.Max(0, availableWidth));
 
     private void UpdateFileCaption(double windowWidth, double railWidth, double textScale)
     {
@@ -120,7 +106,8 @@ public sealed partial class MainPage
         BrowserSearchShortcut.Visibility = showShortcut ? Visibility.Visible : Visibility.Collapsed;
         BrowserSearchButton.Width = showShortcut ? 96 : 40;
         var rightLane = WorkspaceDetailsWidth(content) - captionButtons;
-        var dragWidth = showShortcut ? Math.Max(48, rightLane - BrowserSearchButton.Width) : 56;
+        var dragWidth = content >= WorkspacePreviewMinWidth
+            ? Math.Max(48, rightLane - BrowserSearchButton.Width) : 56;
         SearchCaptionSlot.Margin = new Thickness(dragWidth - NavigationHeader.ColumnSpacing, 0, 0, 0);
         UpdateBrowserSearchLayout(textScale);
     }

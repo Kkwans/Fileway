@@ -195,6 +195,8 @@
   </Style>
   <browser:BrowserCommandLabelConverter x:Key="BrowserCommandLabel"/>
   <DataTemplate x:Key="BrowserLayoutChevron"><Grid Width="0"/></DataTemplate>
+  <DataTemplate x:Key="BrowserSortIcon"><ui:LucideIcon IconName="arrow-down-up" Width="16" Height="16"/></DataTemplate>
+  <DataTemplate x:Key="BrowserFilterIcon"><FontIcon Glyph="&#xE71C;" FontSize="15"/></DataTemplate>
   <DataTemplate x:Key="BrowserSortLabel">
    <StackPanel Orientation="Horizontal" Spacing="7">
     <ui:LucideIcon IconName="arrow-down-up" Width="16" Height="16" VerticalAlignment="Center"/>
@@ -476,10 +478,27 @@
    <Setter Property="Background" Value="Transparent"/>
    <Setter Property="BorderThickness" Value="0"/>
   </Style>
+  <Style x:Key="BrowserCompactListItemStyle" TargetType="GridViewItem" BasedOn="{StaticResource FwGridViewItemStyle}">
+   <Setter Property="CornerRadius" Value="6"/>
+   <Setter Property="Margin" Value="2,0"/>
+   <Setter Property="Padding" Value="0"/>
+   <Setter Property="Background" Value="Transparent"/>
+   <Setter Property="BorderThickness" Value="0"/>
+   <Setter Property="VerticalContentAlignment" Value="Stretch"/>
+   <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+  </Style>
+  <local:BrowserDetailsLayout x:Key="BrowserCompactColumns"/>
   <DataTemplate x:Key="BrowserCompactListTemplate" x:DataType="local:FileRow">
-   <Grid Padding="32,4,8,4" ColumnSpacing="10">
-    <Grid.ColumnDefinitions><ColumnDefinition Width="32"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-    <Grid Width="32" Height="32" CornerRadius="4">
+   <Grid Padding="8,0,12,0" ToolTipService.ToolTip="{x:Bind Metadata, Mode=OneWay}" AutomationProperties.HelpText="{x:Bind Metadata, Mode=OneWay}">
+    <Grid.ColumnDefinitions>
+     <ColumnDefinition Width="34"/>
+     <ColumnDefinition Width="*"/>
+     <ColumnDefinition Width="{Binding KindWidth, Source={StaticResource BrowserCompactColumns}}"/>
+     <ColumnDefinition Width="{Binding SizeWidth, Source={StaticResource BrowserCompactColumns}}"/>
+     <ColumnDefinition Width="{Binding ModifiedWidth, Source={StaticResource BrowserCompactColumns}}"/>
+     <ColumnDefinition Width="Auto"/>
+    </Grid.ColumnDefinitions>
+    <Grid Width="24" Height="24" HorizontalAlignment="Left" VerticalAlignment="Center" CornerRadius="4">
      <Image x:Name="ThumbnailIcon" Source="{x:Bind Artwork}" Stretch="Uniform" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
      <Image x:Name="ThumbnailImage" Stretch="Uniform" Visibility="Collapsed" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
      <Grid Visibility="{Binding Visibility, ElementName=ThumbnailImage}" IsHitTestVisible="False">
@@ -488,10 +507,25 @@
       </Border>
      </Grid>
     </Grid>
-    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-     <TextBlock Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Name}"/>
-     <TextBlock Style="{StaticResource FwCaptionTextStyle}" Text="{x:Bind Metadata, Mode=OneWay}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Metadata, Mode=OneWay}"/>
-    </StackPanel>
+    <Border Width="14" Height="14" CornerRadius="4" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="-3,-14,0,0"
+            Background="{ThemeResource FwPrimaryButtonBackgroundBrush}" BorderThickness="1" BorderBrush="{ThemeResource FileContentSurfaceBrush}"
+            Visibility="{x:Bind ListMarkVisibility, Mode=OneWay}" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
+     <FontIcon Glyph="&#xE73E;" FontSize="9" Foreground="{ThemeResource FwPrimaryButtonForegroundBrush}"/>
+    </Border>
+    <TextBlock Grid.Column="1" Text="{x:Bind Name}" FontSize="14" VerticalAlignment="Center"
+               TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Name}"/>
+    <TextBlock Grid.Column="2" Text="{x:Bind TypeLabel, Mode=OneWay}" Style="{StaticResource FwCaptionTextStyle}" Margin="12,0,0,0"
+               TextWrapping="NoWrap" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+               Visibility="{Binding KindVisibility, Source={StaticResource BrowserCompactColumns}}"/>
+    <TextBlock Grid.Column="3" Text="{x:Bind Size}" Style="{StaticResource FwCaptionTextStyle}" Margin="12,0,0,0"
+               TextWrapping="NoWrap" VerticalAlignment="Center" TextAlignment="Right" Typography.NumeralAlignment="Tabular"
+               Visibility="{Binding DetailVisibility, Source={StaticResource BrowserCompactColumns}}"/>
+    <TextBlock Grid.Column="4" Text="{x:Bind Modified}" Style="{StaticResource FwCaptionTextStyle}" Margin="24,0,0,0"
+               TextWrapping="NoWrap" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"
+               Visibility="{Binding DetailVisibility, Source={StaticResource BrowserCompactColumns}}"/>
+    <TextBlock Grid.Column="5" Text="{x:Bind CompactSummary, Mode=OneWay}" Style="{StaticResource FwCaptionTextStyle}" Margin="12,0,0,0"
+               TextWrapping="NoWrap" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"
+               Visibility="{Binding SummaryVisibility, Source={StaticResource BrowserCompactColumns}}"/>
    </Grid>
   </DataTemplate>
   </ResourceDictionary>
@@ -920,7 +954,7 @@
    </Border>
    <Grid x:Name="BrowserBody" Grid.Row="2" SizeChanged="BrowserBody_SizeChanged">
     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition x:Name="WorkspacePreviewColumn" Width="0"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="*"/></Grid.RowDefinitions>
-    <Grid x:Name="FilesArea" SizeChanged="FilesArea_SizeChanged" RightTapped="FilesArea_RightTapped" Background="Transparent" AllowDrop="True" DragOver="FilesArea_DragOver" DragLeave="FilesArea_DragLeave" Drop="FilesArea_Drop"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+    <Grid x:Name="FilesArea" SizeChanged="FilesArea_SizeChanged" PreviewKeyDown="FilesArea_PreviewKeyDown" RightTapped="FilesArea_RightTapped" Background="Transparent" AllowDrop="True" DragOver="FilesArea_DragOver" DragLeave="FilesArea_DragLeave" Drop="FilesArea_Drop"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
     <Grid x:Name="ListHeader" Padding="10,0,16,0" MinHeight="42" Margin="0,0,0,4" Visibility="Collapsed"
           BorderBrush="{ThemeResource FileContentEdgeBrush}" BorderThickness="0,0,0,1">
      <Grid.ColumnDefinitions>
@@ -1030,10 +1064,19 @@
     </Canvas>
     <Border x:Name="DropOverlay" Grid.RowSpan="2" Visibility="Collapsed" IsHitTestVisible="False" BorderThickness="2" CornerRadius="8" Margin="6" BorderBrush="{ThemeResource AccentFillColorDefaultBrush}" Background="{ThemeResource AccentFillColorSecondaryBrush}"><StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8"><ui:LucideIcon IconName="upload-simple" Width="34" Height="34" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/><TextBlock x:Name="DropOverlayText" Text="松开以上传到当前目录" TextAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></StackPanel></Border>
     </Grid>
-    <Border x:Name="WorkspacePreviewPanel" Grid.Column="1" Visibility="Collapsed" BorderBrush="{ThemeResource FileContentEdgeBrush}"
+    <Button x:Name="WorkspacePreviewDismiss" Visibility="Collapsed" IsTabStop="False"
+            HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Margin="-16,0,0,0" Click="WorkspacePreviewClose_Click"
+            AutomationProperties.AutomationId="WorkspacePreviewDismiss">
+     <Button.Template>
+      <ControlTemplate TargetType="Button">
+       <Border Background="{ThemeResource SmokeFillColorDefaultBrush}" Opacity=".45"/>
+      </ControlTemplate>
+     </Button.Template>
+    </Button>
+    <Grid x:Name="WorkspacePreviewPanel" Grid.ColumnSpan="2" HorizontalAlignment="Right" Visibility="Collapsed" BorderBrush="{ThemeResource FileContentEdgeBrush}"
             BorderThickness="1,0,0,0" Background="{ThemeResource FileContentSurfaceBrush}" KeyDown="WorkspacePreview_KeyDown"
             AutomationProperties.AutomationId="WorkspacePreviewPanel" AutomationProperties.Name="文件预览">
-     <Border.Resources>
+     <Grid.Resources>
       <ResourceDictionary>
        <ResourceDictionary.ThemeDictionaries>
         <ResourceDictionary x:Key="Light">
@@ -1055,7 +1098,7 @@
         </ResourceDictionary>
        </ResourceDictionary.ThemeDictionaries>
       </ResourceDictionary>
-     </Border.Resources>
+     </Grid.Resources>
       <Grid Padding="16,0,0,0">
        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
        <Grid MinHeight="42" Padding="0,3" Margin="0,0,0,10">
@@ -1154,7 +1197,14 @@
        </StackPanel>
       </ScrollViewer>
      </Grid>
-    </Border>
+     <Border x:Name="WorkspacePreviewResizeGuide" Width="2" Margin="-1,0,0,0" HorizontalAlignment="Left" Opacity="0"
+             Background="{ThemeResource AccentFillColorDefaultBrush}" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
+     <browser:SidebarResizeThumb x:Name="WorkspacePreviewResize" Width="8" Margin="-5,0,0,0"
+              HorizontalAlignment="Left" VerticalAlignment="Stretch" IsTabStop="True" UseSystemFocusVisuals="True"
+              DragDelta="WorkspacePreviewResize_DragDelta" KeyDown="WorkspacePreviewResize_KeyDown"
+              PointerEntered="WorkspacePreviewResize_PointerEntered" PointerExited="WorkspacePreviewResize_PointerExited"
+              AutomationProperties.AutomationId="WorkspacePreviewResize"/>
+    </Grid>
     <Border x:Name="DetailsPanel" Visibility="Collapsed" Padding="20,16,20,18" KeyDown="DetailsPanel_KeyDown">
      <Border.Resources>
       <Style x:Key="DetailTileStyle" TargetType="Button" BasedOn="{StaticResource FwActionTileStyle}">
