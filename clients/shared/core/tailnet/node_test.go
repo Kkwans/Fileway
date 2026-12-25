@@ -119,3 +119,27 @@ func TestCustomDerpRegionsAndPreferenceToggle(t *testing.T) {
 		t.Fatalf("expected smart custom policy after reset, got %+v (err=%v)", s, err)
 	}
 }
+
+func TestRetryDirectGuards(t *testing.T) {
+	n, err := NewNode(t.TempDir(), "nfb-test", bytes.Repeat([]byte{3}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.RetryDirect(context.Background()); err == nil || err.Error() != "embedded network is not running" {
+		t.Fatalf("expected not running error, got %v", err)
+	}
+	if _, err := n.SetDerpPolicy(context.Background(), true, true); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate local client present while forceCustomDerp is enabled.
+	n.forceCustomDerp = true
+	if _, err := n.RetryDirect(context.Background()); err == nil {
+		t.Fatal("expected error when calling RetryDirect before start with forceCustomDerp")
+	}
+	if err := n.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.RetryDirect(context.Background()); err == nil || err.Error() != "embedded network is closed" {
+		t.Fatalf("expected closed error, got %v", err)
+	}
+}

@@ -282,6 +282,14 @@ func (e *Engine) execute(c Command) (any, error) {
 			return nil, errors.New("embedded network is not configured")
 		}
 		return n.SpeedTest(ctx)
+	case "network_retry_direct":
+		e.mu.Lock()
+		n := e.node
+		e.mu.Unlock()
+		if n == nil {
+			return nil, errors.New("embedded network is not configured")
+		}
+		return n.RetryDirect(ctx)
 	case "network_start", "network_status", "network_logout", "network_stop":
 		e.mu.Lock()
 		n := e.node

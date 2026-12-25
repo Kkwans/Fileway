@@ -458,6 +458,92 @@ func (n *Node) SpeedTest(ctx context.Context) (SpeedTestResult, error) {
 	return res, nil
 }
 
+// RetryDirect rebinds magicsock, triggers ReSTUN, and sends disco pings to
+// active (or online) peers to encourage a P2P direct path upgrade.
+func (n *Node) RetryDirect(ctx context.Context) (Status, error) {
+	n.mu.Lock()
+	if n.closed {
+		n.mu.Unlock()
+		return Status{}, errors.New("embedded network is closed")
+	}
+	if n.local == nil {
+		n.mu.Unlock()
+		return Status{}, errors.New("embedded network is not running")
+	}
+	if n.forceCustomDerp {
+		n.mu.Unlock()
+		return Status{}, errors.New("cannot retry direct while force custom DERP is enabled")
+	}
+	lc := n.local
+	sys := n.server.Sys()
+	n.mu.Unlock()
+
+	if sys != nil {
+		if mc, ok := sys.MagicSock.GetOK(); ok && mc != nil {
+			mc.Rebind()
+			mc.ReSTUN("retry-direct")
+		}
+		if monitor, ok := sys.NetMon.GetOK(); ok && monitor != nil {
+			monitor.InjectEvent()
+		}
+	}
+
+	probeCtx, cancel := context.WithTimeout(ctx, 3500*time.Millisecond)
+	defer cancel()
+
+	var targets []netip.Addr
+	if st, err := lc.Status(probeCtx); err == nil && st.BackendState == "Running" {
+		var active, fallback []netip.Addr
+		for _, p := range st.Peer {
+			if p == nil || len(p.TailscaleIPs) == 0 {
+				continue
+			}
+			if p.Active {
+				active = append(active, p.TailscaleIPs[0])
+			} else if p.Online {
+				fallback = append(fallback, p.TailscaleIPs[0])
+			}
+		}
+		sort.Slice(active, func(i, j int) bool { return active[i].String() < active[j].String() })
+		sort.Slice(fallback, func(i, j int) bool { return fallback[i].String() < fallback[j].String() })
+		if len(active) > 0 {
+			if len(active) > 4 {
+				active = active[:4]
+			}
+			targets = active
+		} else {
+			if len(fallback) > 2 {
+				fallback = fallback[:2]
+			}
+			targets = fallback
+		}
+	}
+
+	if len(targets) > 0 {
+		var wg sync.WaitGroup
+		for _, ip := range targets {
+			wg.Add(1)
+			go func(addr netip.Addr) {
+				defer wg.Done()
+				pingCtx, pingCancel := context.WithTimeout(probeCtx, 2500*time.Millisecond)
+				defer pingCancel()
+				_, _ = lc.Ping(pingCtx, addr, tailcfg.PingDisco)
+			}(ip)
+		}
+		wg.Wait()
+	}
+
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.closed {
+		return Status{}, errors.New("embedded network is closed")
+	}
+	if n.local == nil {
+		return Status{}, errors.New("embedded network is not running")
+	}
+	return n.statusLocked(ctx)
+}
+
 // Keep upstream initialization panics recoverable at the node boundary. The
 // bridge's outer recovery alone would leave tsnet's initOnce irreversibly set.
 func startEmbeddedServer(server *tsnet.Server) (err error) {

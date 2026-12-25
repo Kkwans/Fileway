@@ -36,6 +36,9 @@ func (*networkNode) SetDerpPolicy(context.Context, bool, bool) (networkStatus, e
 func (*networkNode) SpeedTest(context.Context) (any, error) {
 	return nil, errEmbeddedUnavailable
 }
+func (*networkNode) RetryDirect(context.Context) (networkStatus, error) {
+	return networkStatus{}, errEmbeddedUnavailable
+}
 func (*networkNode) Stop(context.Context) error   { return errEmbeddedUnavailable }
 func (*networkNode) Logout(context.Context) error { return errEmbeddedUnavailable }
 func (*networkNode) Close() error                 { return nil }
