@@ -2517,33 +2517,56 @@ internal fun formatTransferSpeed(bps: Long): String = when {
     else -> "$bps B/s"
 }
 
+private fun formatProgressAnnotated(text: String, baseColor: Color, baseSizeSp: Float): androidx.compose.ui.text.AnnotatedString {
+    val sep = " / "
+    val split = text.indexOf(sep)
+    if (split <= 0) return androidx.compose.ui.text.AnnotatedString(text)
+    val current = text.substring(0, split)
+    val total = text.substring(split + sep.length)
+    return androidx.compose.ui.text.buildAnnotatedString {
+        pushStyle(androidx.compose.ui.text.SpanStyle(color = baseColor.copy(alpha = 0.96f), fontWeight = FontWeight.Medium))
+        append(current)
+        pop()
+        pushStyle(androidx.compose.ui.text.SpanStyle(color = baseColor.copy(alpha = 0.38f), fontWeight = FontWeight.Normal, fontSize = (baseSizeSp * 0.88f).sp))
+        append(sep)
+        pop()
+        pushStyle(androidx.compose.ui.text.SpanStyle(color = baseColor.copy(alpha = 0.60f), fontWeight = FontWeight.Normal, fontSize = (baseSizeSp * 0.90f).sp))
+        append(total)
+        pop()
+    }
+}
+
 @Composable private fun PlayerHudClockText(time: String, color: Color) {
+    val isProgress = time.contains(" / ")
     Text(
-        text = time,
+        text = if (isProgress) formatProgressAnnotated(time, color, 12f) else androidx.compose.ui.text.AnnotatedString(time),
         color = color,
         fontSize = 12.sp,
         lineHeight = 16.sp,
-        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum", letterSpacing = 0.2.sp),
         maxLines = 1,
         modifier = Modifier
             .padding(horizontal = 8.dp)
             .clearAndSetSemantics {
-                contentDescription = "设备时间"
+                contentDescription = if (isProgress) "播放进度" else "设备时间"
                 stateDescription = time
             },
     )
 }
 
 @Composable private fun PlayerCornerReadout(text: String, modifier: Modifier = Modifier) {
+    val isProgress = text.contains(" / ")
+    val baseSizeSp = MaterialTheme.typography.labelMedium.fontSize.value.takeIf { it > 0f } ?: 12f
     Text(
-        text = text,
+        text = if (isProgress) formatProgressAnnotated(text, Color.White, baseSizeSp) else androidx.compose.ui.text.AnnotatedString(text),
         modifier = modifier,
         color = Color.White,
         style = MaterialTheme.typography.labelMedium.copy(
-            fontFamily = FontFamily.Monospace,
+            fontFamily = if (isProgress) FontFamily.Default else FontFamily.Monospace,
             fontWeight = FontWeight.Medium,
             fontFeatureSettings = "tnum",
-            shadow = Shadow(Color.Black.copy(alpha = 0.94f), Offset(0f, 1f), 5f),
+            letterSpacing = 0.2.sp,
+            shadow = Shadow(Color.Black.copy(alpha = 0.78f), Offset(0f, 0.75f), 2.5f),
         ),
         maxLines = 1,
     )
