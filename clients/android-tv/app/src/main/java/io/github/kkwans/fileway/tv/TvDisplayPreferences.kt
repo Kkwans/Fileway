@@ -18,6 +18,7 @@ data class TvDisplayPreferences(
     val transparency: Boolean = true,
     val playerQueueListMode: Boolean = false,
     val playerEpisodeNumberMode: Boolean = false,
+    val castAvatarCircle: Boolean = false,
 ) {
     internal fun normalized() = copy(
         fontPercent = fontPercent.roundStep(90, 115, 5),
@@ -30,6 +31,7 @@ data class TvDisplayPreferences(
             fontPercent = fontPercent,
             playerQueueListMode = playerQueueListMode,
             playerEpisodeNumberMode = playerEpisodeNumberMode,
+            castAvatarCircle = castAvatarCircle,
         )
 
     internal fun saveTo(store: SharedPreferences) {
@@ -43,6 +45,7 @@ data class TvDisplayPreferences(
             .putBoolean(TRANSPARENCY, transparency)
             .putBoolean(PLAYER_QUEUE_LIST, playerQueueListMode)
             .putBoolean(PLAYER_EPISODE_NUMBERS, playerEpisodeNumberMode)
+            .putBoolean(CAST_AVATAR_CIRCLE, castAvatarCircle)
             .apply()
     }
 
@@ -56,6 +59,7 @@ data class TvDisplayPreferences(
         private const val TRANSPARENCY = "ui_transparency"
         private const val PLAYER_QUEUE_LIST = "ui_player_queue_list_mode"
         private const val PLAYER_EPISODE_NUMBERS = "ui_player_episode_number_mode"
+        private const val CAST_AVATAR_CIRCLE = "ui_cast_avatar_circle"
 
         fun restore(values: Map<String, *>): TvDisplayPreferences {
             val defaults = TvDisplayPreferences()
@@ -69,6 +73,7 @@ data class TvDisplayPreferences(
                 transparency = values[TRANSPARENCY] as? Boolean ?: defaults.transparency,
                 playerQueueListMode = values[PLAYER_QUEUE_LIST] as? Boolean ?: defaults.playerQueueListMode,
                 playerEpisodeNumberMode = values[PLAYER_EPISODE_NUMBERS] as? Boolean ?: defaults.playerEpisodeNumberMode,
+                castAvatarCircle = values[CAST_AVATAR_CIRCLE] as? Boolean ?: defaults.castAvatarCircle,
             ).normalized()
         }
     }

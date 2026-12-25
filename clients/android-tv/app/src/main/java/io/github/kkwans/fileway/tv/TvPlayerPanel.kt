@@ -27,6 +27,7 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
@@ -535,15 +536,18 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
                         Row(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 20.dp, vertical = 12.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
                             if (subtitleSection) Column(
-                                Modifier.width(minOf(168.dp * fontScale, panelWidth * .28f)).fillMaxHeight()
-                                    .wrapContentHeight(Alignment.CenterVertically)
+                                Modifier.width(minOf(164.dp * fontScale, panelWidth * .26f)).fillMaxHeight()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color(0x45122024))
+                                    .border(.75.dp, Color.White.copy(alpha = .09f), RoundedCornerShape(14.dp))
+                                    .padding(8.dp)
                                     .verticalScroll(rememberScrollState()).focusGroup(),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)) {
                                 SubtitleSections.forEachIndexed { index, (section, label) ->
                                     val current = page == section
                                     val enter = { if (current) focus.enterBody() else onSubtitleSection(section) }
                                     val key = tvSubtitleGroupKey(section)
-                                    TvPlayerPanelButton(label, current, { enter() },
+                                    TvSubtitleRailButton(label, current, { enter() },
                                         modifier = focus.target(key, focus.initialKey == key,
                                             (if (current) Modifier.focusRequester(focus.section) else Modifier).fillMaxWidth()
                                                 .focusProperties { if (index == 0) up = focus.header }
@@ -624,6 +628,63 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
                 else -> TvPlayerDesign.secondary
             },
             maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable private fun TvSubtitleRailButton(
+    label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val hovered by interaction.collectIsHoveredAsState()
+    val shape = RoundedCornerShape(10.dp)
+    Button(
+        onClick = onClick,
+        interactionSource = interaction,
+        modifier = modifier.height(44.dp)
+            .border(
+                when {
+                    focused -> 1.5.dp
+                    selected -> .75.dp
+                    else -> 0.dp
+                },
+                when {
+                    focused -> PanelFocus
+                    selected -> TvPlayerDesign.accent.copy(alpha = .55f)
+                    else -> Color.Transparent
+                },
+                shape,
+            )
+            .hoverable(interaction)
+            .tvTouch(onClick, interaction = interaction)
+            .semantics { this.selected = selected },
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+        shape = ButtonDefaults.shape(shape),
+        scale = ButtonDefaults.scale(focusedScale = 1f),
+        border = ButtonDefaults.border(focusedBorder = Border.None),
+        colors = ButtonDefaults.colors(
+            containerColor = when {
+                hovered -> TvPlayerDesign.raised
+                selected -> TvPlayerDesign.selected
+                else -> Color.Transparent
+            },
+            contentColor = if (selected) TvPlayerDesign.accent else TvPlayerDesign.secondary,
+            focusedContainerColor = PanelFocus,
+            focusedContentColor = PanelInk,
+            pressedContainerColor = TvPlayerDesign.accent,
+            pressedContentColor = PanelInk,
+        ),
+    ) {
+        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.size(6.dp).clip(CircleShape).background(when {
+                focused -> PanelInk
+                selected -> TvPlayerDesign.accent
+                else -> Color.Transparent
+            }))
+            Text(label, Modifier.weight(1f), style = tvTextStyle(15.5f, 21f, if (selected || focused) FontWeight.Medium else FontWeight.Normal),
+                maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Start)
+        }
     }
 }
 
@@ -880,8 +941,7 @@ internal object FullRowVisibility : BringIntoViewSpec {
     }
     fun snap(next: Float): Float {
         val bounded = next.coerceIn(range)
-        return if (accelerate) (range.start + ((bounded - range.start) / step).roundToInt() * step).coerceIn(range)
-        else bounded
+        return (range.start + ((bounded - range.start) / step).roundToInt() * step).coerceIn(range)
     }
     fun set(next: Float) {
         val bounded = snap(next)

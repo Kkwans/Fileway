@@ -50,15 +50,18 @@ class TvCinemaHomePolicyTest {
         assertTrue(cinemaBands(TvMediaHomeState("scope", rows = listOf(row.copy(items = emptyList())))).isEmpty())
     }
 
-    @Test fun verticalNavigationMovesSymmetricallyThroughBandsAndStopsAtEdges() {
-        for (last in 0..4) for (row in 0..last) {
-            assertEquals(if (row == 0) CinemaHomeMove.ACTIONS else CinemaHomeMove.PREVIOUS,
-                cinemaHomeVertical(true, false, row, last))
-            assertEquals(CinemaHomeMove.RIBBON, cinemaHomeVertical(true, true, row, last))
-            assertEquals(CinemaHomeMove.CARD, cinemaHomeVertical(false, true, row, last))
-            assertEquals(if (row == last) CinemaHomeMove.STAY else CinemaHomeMove.NEXT,
-                cinemaHomeVertical(false, false, row, last))
-        }
+    @Test fun verticalNavigationFollowsThreeZonesWithoutSwitchingBands() {
+        // Multi-band (tabs visible): CARD <-> TABS <-> ACTIONS <-> RIBBON
+        assertEquals(CinemaHomeMove.TABS, cinemaHomeVertical(up = true, zone = CinemaHomeZone.CARD, hasTabs = true))
+        assertEquals(CinemaHomeMove.ACTIONS, cinemaHomeVertical(up = true, zone = CinemaHomeZone.TABS, hasTabs = true))
+        assertEquals(CinemaHomeMove.RIBBON, cinemaHomeVertical(up = true, zone = CinemaHomeZone.ACTIONS, hasTabs = true))
+        assertEquals(CinemaHomeMove.TABS, cinemaHomeVertical(up = false, zone = CinemaHomeZone.ACTIONS, hasTabs = true))
+        assertEquals(CinemaHomeMove.CARD, cinemaHomeVertical(up = false, zone = CinemaHomeZone.TABS, hasTabs = true))
+        assertEquals(CinemaHomeMove.STAY, cinemaHomeVertical(up = false, zone = CinemaHomeZone.CARD, hasTabs = true))
+        // Single-band (no tabs): CARD <-> ACTIONS <-> RIBBON
+        assertEquals(CinemaHomeMove.ACTIONS, cinemaHomeVertical(up = true, zone = CinemaHomeZone.CARD, hasTabs = false))
+        assertEquals(CinemaHomeMove.CARD, cinemaHomeVertical(up = false, zone = CinemaHomeZone.ACTIONS, hasTabs = false))
+        assertEquals(CinemaHomeMove.STAY, cinemaHomeVertical(up = false, zone = CinemaHomeZone.CARD, hasTabs = false))
     }
 
     @Test fun continueWatchingUsesWatchKeysEvenWhenMultipleEpisodesShareOneWork() {

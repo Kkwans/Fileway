@@ -613,6 +613,7 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
             onInfo = { showPanel(TvPlayerPage.INFO, origin = actions.getValue(TvPlayerPage.INFO)) },
             showTitle = !showSummary,
             timeKind = interfaceState.timeReadoutKind, positionMs = sourcePosition, durationMs = state.sourceDurationMs,
+            cache = cache, downloadSource = state.downloadSource,
         )
         AnimatedVisibility(
             visible = !audio && !side && !hudVisible && panel == null && interfaceState.bottomProgressBar && state.sourceDurationMs > 0L,
@@ -620,7 +621,7 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
             exit = fadeOut(tween(120)),
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
         ) {
-            TvPersistentBottomProgressBar(sourcePosition, state.sourceDurationMs, buffered)
+            TvPersistentBottomProgressBar(sourcePosition, state.sourceDurationMs, buffered, ranges)
         }
         if (side) TvTimeline(
             sourcePosition, state.sourceDurationMs, buffered,

@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -234,8 +235,11 @@ private fun CinemaHome(
     val columns = geometry.columns
     val cardWidth = geometry.posterWidth
     val first = cinemaWindow(windows[band.id] ?: 0, index, count, columns)
-    var actionsFocused by remember { mutableStateOf(false) }
+    val hasTabs = bands.size > 1
+    var focusZone by remember { mutableStateOf(CinemaHomeZone.CARD) }
+    var pendingZone by remember { mutableStateOf<CinemaHomeZone?>(null) }
     val firstAction = remember { FocusRequester() }
+    val tabRequesters = remember(bands.map { it.id }) { bands.associate { it.id to FocusRequester() } }
     val current = TvMediaFocusTarget(id, band.origin)
     val favoriteTail = remember { FocusRequester() }
     val showTail = band.row == MediaCatalogRowId.FAVORITES && !shelf.loading &&
@@ -250,12 +254,25 @@ private fun CinemaHome(
         held?.let { guard?.suppress(it.press) }
         held = null
     }
+    fun focusTab(destination: CinemaBand) {
+        cancelHold()
+        input.cancel()
+        actionsPending = false
+        pendingZone = CinemaHomeZone.TABS
+        focusZone = CinemaHomeZone.TABS
+        section = destination.id
+        if (tabRequesters[destination.id]?.requestFocus() == true) {
+            pendingZone = null
+        }
+    }
     fun move(destination: CinemaBand, next: Int, actions: Boolean = false) {
         if (next !in destination.shelf.items.indices) return
         val nextId = destination.keyAt(next)
         cancelHold()
         val target = TvMediaFocusTarget(nextId, destination.origin)
         actionsPending = actions
+        pendingZone = if (actions) CinemaHomeZone.ACTIONS else CinemaHomeZone.CARD
+        focusZone = if (actions) CinemaHomeZone.ACTIONS else CinemaHomeZone.CARD
         input.move(target)
         section = destination.id
         savedIds[destination.id] = nextId
@@ -263,38 +280,28 @@ private fun CinemaHome(
         if (destination.id == band.id) selection = nextId
         val acquired = if (actions) target == current && firstAction.requestFocus()
             else mountedCards[target]?.requestFocus() == true
-        if (acquired) input.settle(target)
-        else if (target != current) bridge.requestFocus()
+        if (acquired) {
+            input.settle(target)
+            pendingZone = null
+        } else if (target != current) bridge.requestFocus()
     }
     fun targetBand(): CinemaBand = bands.firstOrNull { it.origin == input.pending?.origin } ?: band
     fun horizontal(step: Int) {
         val from = targetBand()
-        val current = input.index(focused ?: TvMediaFocusTarget(selection ?: id, band.origin), from::find)
-        if (showTail && from.id == band.id && current == count - 1 && step > 0 && input.pending == null) {
+        val currentIdx = input.index(focused ?: TvMediaFocusTarget(selection ?: id, band.origin), from::find)
+        if (showTail && from.id == band.id && currentIdx == count - 1 && step > 0 && input.pending == null) {
             favoriteTail.requestFocus()
-        } else if (current >= 0) move(from, current + step)
-    }
-    fun shift(step: Int) {
-        val from = targetBand()
-        val next = bands.getOrNull(bands.indexOf(from) + step)
-        val column = ((positions[from.id] ?: index) - (windows[from.id] ?: first)).coerceIn(0, columns - 1)
-        when {
-            next != null -> move(next, next.restoreIndex(savedIds[next.id], positions[next.id], column))
-            step > 0 -> { input.cancel(); ribbon.showLibrary() }
-            else -> { input.cancel(); ribbon.requestTop() }
-        }
+        } else if (currentIdx >= 0) move(from, currentIdx + step)
     }
     fun vertical(up: Boolean) {
         val from = targetBand()
-        val actions = if (input.pending == null) actionsFocused else actionsPending
-        val at = from.find((input.pending ?: focused ?: current).id)
-        when (cinemaHomeVertical(up, actions, bands.indexOf(from), bands.lastIndex)) {
+        val currentZone = pendingZone ?: focusZone
+        val at = from.find((input.pending ?: focused ?: current).id).coerceIn(from.shelf.items.indices)
+        when (cinemaHomeVertical(up, currentZone, hasTabs)) {
             CinemaHomeMove.ACTIONS -> move(from, at, actions = true)
+            CinemaHomeMove.TABS -> focusTab(from)
             CinemaHomeMove.CARD -> move(from, at)
-            CinemaHomeMove.PREVIOUS -> shift(-1)
-            CinemaHomeMove.RIBBON -> { input.cancel(); ribbon.requestTop() }
-            CinemaHomeMove.NEXT -> shift(1)
-            CinemaHomeMove.LIBRARY -> { input.cancel(); ribbon.showLibrary() }
+            CinemaHomeMove.RIBBON -> { input.cancel(); pendingZone = null; ribbon.requestTop() }
             CinemaHomeMove.STAY -> Unit
         }
     }
@@ -305,13 +312,16 @@ private fun CinemaHome(
         positions[band.id] = index
         savedIds[band.id] = id
     }
-    LaunchedEffect(band.id, id, pending, actionsPending, requested, active, windowFocused) {
+    LaunchedEffect(band.id, id, pending, actionsPending, pendingZone, requested, active, windowFocused) {
         if (input.pending != pending) return@LaunchedEffect
         section = band.id
         selection = id
         if (active && windowFocused && (pending != null || invalid || requested != null)) {
-            fun acquire() = if (pending == current && actionsPending) firstAction.requestFocus()
-                else mountedCards[current]?.requestFocus() == true
+            fun acquire() = when {
+                pendingZone == CinemaHomeZone.TABS -> tabRequesters[band.id]?.requestFocus() == true
+                pending == current && actionsPending -> firstAction.requestFocus()
+                else -> mountedCards[current]?.requestFocus() == true
+            }
             var acquired = acquire()
             if (!acquired) {
                 withFrameNanos { }
@@ -319,6 +329,7 @@ private fun CinemaHome(
                 acquired = acquire()
             }
             if (acquired) {
+                pendingZone = null
                 if (requested != null) binding?.onRestored?.invoke()
                 track()
             }
@@ -338,15 +349,14 @@ private fun CinemaHome(
     } else LaunchedEffect(band.id, count, first, columns, shelf.hasMore, shelf.loading, shelf.error) {
         if (first + columns >= count && shelf.hasMore && !shelf.loading && shelf.error == null) more(band)
     }
-    BackHandler(active && (actionsFocused || actionsPending && pending != null || row > 0)) {
+    BackHandler(active && (focusZone != CinemaHomeZone.CARD || pendingZone != null)) {
         cancelHold()
-        if (actionsFocused || actionsPending && pending != null) vertical(up = false) else shift(-1)
+        move(targetBand(), targetBand().find((input.pending ?: focused ?: current).id).coerceIn(targetBand().shelf.items.indices))
     }
     val authorized = remember(bands) {
         buildSet<TvMediaArtwork> { bands.forEach { it.shelf.items.mapNotNullTo(this) { work -> work.backdrop } } }
     }
     val preview = cinemaPreview(card, shelf.items, 72).takeIf { card.backdrop != null } ?: card
-    val latestShift by rememberUpdatedState<(Int) -> Unit> { shift(it) }
     val latestMove by rememberUpdatedState<(Int) -> Unit> { horizontal(it) }
     fun activate(target: TvMediaFocusTarget, details: Boolean = false, primary: Boolean = false) {
         if (!enabled) return
@@ -392,10 +402,10 @@ private fun CinemaHome(
         val native = event.nativeKeyEvent
         val down = event.type == KeyEventType.KeyDown
         val target = input.pending ?: focused
-        val actions = if (input.pending == null) actionsFocused else actionsPending
+        val currentZone = pendingZone ?: focusZone
+        val actions = currentZone == CinemaHomeZone.ACTIONS
         when (event.key) {
             Key.DirectionUp, Key.DirectionDown -> {
-                // A held key must not skip through the actions into the previous band.
                 if (down && native.repeatCount == 0) {
                     cancelHold()
                     vertical(up = event.key == Key.DirectionUp)
@@ -406,7 +416,12 @@ private fun CinemaHome(
                 if (actions) return@onPreviewKeyEvent false
                 if (down) {
                     cancelHold()
-                    horizontal(if (event.key == Key.DirectionLeft) -1 else 1)
+                    val step = if (event.key == Key.DirectionLeft) -1 else 1
+                    if (currentZone == CinemaHomeZone.TABS) {
+                        bands.getOrNull(row + step)?.let(::focusTab)
+                    } else {
+                        horizontal(step)
+                    }
                 }
                 true
             }
@@ -466,8 +481,7 @@ private fun CinemaHome(
                 if (change.uptimeMillis - last < 270) continue
                 last = change.uptimeMillis
                 val delta = change.scrollDelta
-                if (kotlin.math.abs(delta.y) > kotlin.math.abs(delta.x)) latestShift(if (delta.y > 0) 1 else -1)
-                else latestMove(if (delta.x > 0) 1 else -1)
+                if (kotlin.math.abs(delta.x) >= kotlin.math.abs(delta.y)) latestMove(if (delta.x > 0) 1 else -1)
                 change.consume()
             }
         }
@@ -476,9 +490,8 @@ private fun CinemaHome(
         var drag = androidx.compose.ui.geometry.Offset.Zero
         detectDragGestures(onDragStart = { drag = androidx.compose.ui.geometry.Offset.Zero },
             onDragEnd = {
-                if (drag.getDistance() > 28.dp.toPx()) {
-                    if (kotlin.math.abs(drag.y) > kotlin.math.abs(drag.x)) latestShift(if (drag.y < 0) 1 else -1)
-                    else latestMove(if (drag.x < 0) 1 else -1)
+                if (drag.getDistance() > 28.dp.toPx() && kotlin.math.abs(drag.x) > kotlin.math.abs(drag.y)) {
+                    latestMove(if (drag.x < 0) 1 else -1)
                 }
             }) { _, amount -> drag += amount }
     }) {
@@ -490,7 +503,8 @@ private fun CinemaHome(
                 CinemaSummary(card, library = false, compact = !geometry.showPlot, loader = imageLoader,
                     titleHeight = geometry.titleHeight, showMetadata = geometry.showMetadata)
                 Spacer(Modifier.height(geometry.actionGap))
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).onFocusChanged { actionsFocused = it.hasFocus }
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .onFocusChanged { if (it.hasFocus) { focusZone = CinemaHomeZone.ACTIONS; pendingZone = null; actionsPending = true } }
                     .focusGroup().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     val canPlay = card.canPlay && resume?.removing != true && (resume != null || onPlay != null)
@@ -540,22 +554,50 @@ private fun CinemaHome(
                     ) {
                         bands.forEach { targetBand ->
                             val isCurrent = targetBand.id == band.id
+                            var tabFocused by remember { mutableStateOf(false) }
                             Box(
                                 Modifier.fillMaxHeight()
-                                    .clip(CircleShape)
-                                    .background(if (isCurrent) colors.accent.copy(alpha = .20f) else androidx.compose.ui.graphics.Color.Transparent)
-                                    .then(if (isCurrent) Modifier.border(.75.dp, colors.accent.copy(alpha = .55f), CircleShape) else Modifier)
-                                    .clickable(enabled = enabled && !isCurrent) {
-                                        move(targetBand, targetBand.restoreIndex(savedIds[targetBand.id], positions[targetBand.id], 0))
+                                    .focusRequester(tabRequesters.getValue(targetBand.id))
+                                    .onFocusChanged { st ->
+                                        tabFocused = st.isFocused
+                                        if (st.isFocused) {
+                                            focusZone = CinemaHomeZone.TABS
+                                            pendingZone = null
+                                            actionsPending = false
+                                            section = targetBand.id
+                                        }
                                     }
-                                    .padding(horizontal = 13.dp),
+                                    .clip(CircleShape)
+                                    .background(when {
+                                        tabFocused -> PanelFocus
+                                        isCurrent -> colors.accent.copy(alpha = .20f)
+                                        else -> androidx.compose.ui.graphics.Color.Transparent
+                                    })
+                                    .then(when {
+                                        tabFocused -> Modifier.border(1.5.dp, PanelFocus, CircleShape)
+                                        isCurrent -> Modifier.border(.75.dp, colors.accent.copy(alpha = .55f), CircleShape)
+                                        else -> Modifier
+                                    })
+                                    .clickable(enabled = enabled) {
+                                        if (isCurrent) {
+                                            move(targetBand, targetBand.restoreIndex(savedIds[targetBand.id], positions[targetBand.id], 0))
+                                        } else {
+                                            focusTab(targetBand)
+                                        }
+                                    }
+                                    .focusable(enabled = enabled)
+                                    .padding(horizontal = 14.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
                                     targetBand.shelf.title,
-                                    style = tvTextStyle(if (isCurrent) 13.5f else 13f, 17f,
-                                        if (isCurrent) FontWeight.Medium else FontWeight.Normal),
-                                    color = if (isCurrent) colors.accent else colors.secondary.copy(alpha = .78f),
+                                    style = tvTextStyle(if (isCurrent || tabFocused) 13.5f else 13f, 17f,
+                                        if (isCurrent || tabFocused) FontWeight.Medium else FontWeight.Normal),
+                                    color = when {
+                                        tabFocused -> PanelInk
+                                        isCurrent -> colors.accent
+                                        else -> colors.secondary.copy(alpha = .78f)
+                                    },
                                     maxLines = 1,
                                 )
                             }
@@ -578,22 +620,6 @@ private fun CinemaHome(
                     } else if (band.row == MediaCatalogRowId.FAVORITES && delayedBusy(shelf.loading)) {
                         TvLoadingLabel("正在加载收藏", Modifier.weight(1f), inline = true)
                     } else Spacer(Modifier.weight(1f))
-                }
-                bands.getOrNull(row + 1)?.let { nextBand ->
-                    Box(
-                        Modifier.height(28.dp * textScale)
-                            .clip(CircleShape)
-                            .background(androidx.compose.ui.graphics.Color(0x52111E22))
-                            .border(.75.dp, androidx.compose.ui.graphics.Color.White.copy(alpha = .10f), CircleShape)
-                            .clickable(enabled = enabled) {
-                                move(nextBand, nextBand.restoreIndex(savedIds[nextBand.id], positions[nextBand.id], 0))
-                            }
-                            .padding(horizontal = 10.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("↓ ${nextBand.shelf.title}", style = tvTextStyle(12f, 16f, FontWeight.Medium),
-                            color = colors.secondary, maxLines = 1)
-                    }
                 }
                 if (count > 1 || shelf.hasMore) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -625,6 +651,9 @@ private fun CinemaHome(
                         modifier = Modifier.focusRequester(requester)
                             .onFocusChanged {
                                 if (it.isFocused && (input.pending == null || input.pending == target)) {
+                                    focusZone = CinemaHomeZone.CARD
+                                    pendingZone = null
+                                    actionsPending = false
                                     focused = target
                                     section = band.id
                                     selection = target.id

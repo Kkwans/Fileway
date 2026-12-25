@@ -46,7 +46,7 @@ import kotlin.math.roundToInt
 internal enum class TvSkeleton(val title: Rect? = null) {
     HOME,
     LIBRARY(Rect(Offset(0f, 89f), Size(155f, 36f))),
-    DETAIL(Rect(Offset(0f, 78f), Size(220f, 44f))),
+    DETAIL(Rect(Offset(0f, 146f), Size(220f, 44f))),
     EPISODES, FILES, PHOTOS, FAVORITES, MEDIA_FAVORITES, HISTORY, SEARCH,
 }
 
@@ -178,6 +178,7 @@ private fun TvLoadingLabel(
 internal fun TvLoadingSkeleton(layout: TvSkeleton, modifier: Modifier = Modifier, message: String = "正在加载") {
     val safe = LocalTvLayout.current
     val search = layout == TvSkeleton.SEARCH
+    val circleAvatar = LocalTvDisplay.current.castAvatarCircle
     val scale = LocalDensity.current.fontScale
     // These pages use the live grid metrics in dp. Scaling a 16:9 reference independently on
     // the two axes would produce a different poster ratio and a visible jump on first load.
@@ -258,20 +259,28 @@ internal fun TvLoadingSkeleton(layout: TvSkeleton, modifier: Modifier = Modifier
                 cards(0f, 254f, 864f, 6, 16f, 2f / 3, subtitle = true)
             }
             TvSkeleton.DETAIL -> {
-                block(0f, 130f, 148f, 12f)
-                block(0f, 150f, 268f, 14f)
-                block(0f, 173f, 74f, 22f, 6f, true)
-                block(82f, 173f, 68f, 22f, 6f, true)
-                block(158f, 173f, 52f, 22f, 6f, true)
-                block(218f, 173f, 50f, 22f, 6f, true)
-                actions(0f, 208f, 152, 102, 76, 94, 76)
-                block(0f, 270f, 78f, 16f)
-                block(788f, 271f, 76f, 14f)
-                block(0f, 298f, 830f, 13f)
-                block(0f, 322f, 670f, 13f)
-                block(0f, 356f, 78f, 16f)
-                block(788f, 357f, 76f, 14f)
-                cards(0f, 382f, 864f, 7, 15f, 3f / 4f, caption = true, subtitle = true)
+                block(0f, 198f, 148f, 12f)
+                block(0f, 218f, 268f, 14f)
+                block(0f, 241f, 74f, 22f, 6f, true)
+                block(82f, 241f, 68f, 22f, 6f, true)
+                block(158f, 241f, 52f, 22f, 6f, true)
+                block(218f, 241f, 50f, 22f, 6f, true)
+                actions(0f, 276f, 152, 102, 76, 94, 76)
+                block(0f, 336f, 78f, 16f)
+                block(788f, 337f, 76f, 14f)
+                block(0f, 362f, 830f, 13f)
+                block(0f, 384f, 670f, 13f)
+                block(0f, 416f, 78f, 16f)
+                block(788f, 417f, 76f, 14f)
+                val avatarW = 84f
+                val avatarGap = if (circleAvatar) 14f else 12f
+                val avatarH = if (circleAvatar) avatarW else avatarW * (4f / 3f)
+                val avatarRadius = if (circleAvatar) avatarW / 2f else 10f
+                repeat(7) { i ->
+                    val left = (avatarW + avatarGap) * i
+                    block(left, 442f, avatarW, avatarH, avatarRadius, tile = true)
+                    block(left, 442f + avatarH + 8f, avatarW * .7f, 10f)
+                }
             }
             TvSkeleton.EPISODES -> {
                 block(0f, 389f, 260f, 32.5f)

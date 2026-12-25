@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
@@ -20,6 +21,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -28,6 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import coil3.ImageLoader
@@ -228,6 +231,10 @@ private fun PauseTechPill(label: String, accent: Boolean = false) {
 @Composable
 private fun PauseCredits(model: TvModel, catalog: TvPlayerCatalog, people: List<MediaCredit>) {
     if (people.isEmpty()) return
+    val circleAvatar = LocalTvDisplay.current.castAvatarCircle
+    val avatarShape = if (circleAvatar) CircleShape else RoundedCornerShape(7.dp)
+    val avatarW = 36.dp
+    val avatarH = if (circleAvatar) 36.dp else 48.dp
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         for (person in people) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -236,11 +243,11 @@ private fun PauseCredits(model: TvModel, catalog: TvPlayerCatalog, people: List<
                 if (!endpoint.isNullOrBlank()) {
                     val request = remember(catalog, endpoint) { catalog.art.forEndpoint(endpoint).request }
                     AsyncImage(request, contentDescription = null, imageLoader = model.imageLoader,
-                        modifier = Modifier.size(36.dp, 48.dp).clip(RoundedCornerShape(7.dp)).background(TvPlayerDesign.raised),
+                        modifier = Modifier.size(avatarW, avatarH).clip(avatarShape).background(TvPlayerDesign.raised),
                         error = painterResource(Art.drawable.fileway_ic_person), contentScale = ContentScale.Crop,
                         alignment = BiasAlignment(0f, -0.45f))
                 } else {
-                    Box(Modifier.size(36.dp, 48.dp).clip(RoundedCornerShape(7.dp)).background(TvPlayerDesign.raised),
+                    Box(Modifier.size(avatarW, avatarH).clip(avatarShape).background(TvPlayerDesign.raised),
                         contentAlignment = Alignment.Center) {
                         Icon(painterResource(Art.drawable.fileway_ic_person), null, Modifier.size(20.dp),
                             tint = TvPlayerDesign.secondary)
@@ -283,27 +290,18 @@ internal fun TvPlayerPauseOverlay(
             val overviewLines = if (maxHeight >= 660.dp) 3 else 2
             val minPosterH = if (largeScreen) 104.dp else 88.dp
             val maxPosterH = if (largeScreen) 156.dp else 132.dp
-            Row(
-                Modifier.align(Alignment.BottomStart)
+            val hasPoster = data.poster != null
+            CompactPauseAlignedRow(
+                hasPoster = hasPoster,
+                gap = if (largeScreen) 16.dp else 14.dp,
+                minPosterH = minPosterH,
+                maxPosterH = maxPosterH,
+                modifier = Modifier.align(Alignment.BottomStart)
                     .padding(start = layout.playerHorizontal, bottom = bottomReserve + if (largeScreen) 18.dp else 14.dp)
-                    .widthIn(max = maxBlockWidth)
-                    .height(IntrinsicSize.Min),
-                horizontalArrangement = Arrangement.spacedBy(if (largeScreen) 16.dp else 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .widthIn(max = maxBlockWidth),
             ) {
-                if (data.poster != null) {
-                    val posterShape = RoundedCornerShape(if (largeScreen) 9.dp else 8.dp)
-                    Box(
-                        Modifier.fillMaxHeight()
-                            .heightIn(min = minPosterH, max = maxPosterH)
-                            .aspectRatio(2f / 3f, matchHeightConstraintsFirst = true)
-                            .clip(posterShape)
-                            .border(.75.dp, Color.White.copy(alpha = .20f), posterShape),
-                    ) {
-                        MediaArtwork(data.poster, imageLoader, Modifier.fillMaxSize(), decorative = true)
-                    }
-                }
-                Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(if (largeScreen) 6.dp else 5.dp)) {
+                // Emit text column first, optional poster second (2-pass measure avoids IntrinsicSize + SubcomposeLayout crash).
+                Column(verticalArrangement = Arrangement.spacedBy(if (largeScreen) 6.dp else 5.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(data.title, Modifier.weight(1f, fill = false),
                             style = if (largeScreen) tvTextStyle(26, 33, FontWeight.SemiBold) else tvTextStyle(22, 28, FontWeight.SemiBold),
@@ -328,6 +326,15 @@ internal fun TvPlayerPauseOverlay(
                     if (!data.overview.isNullOrBlank()) {
                         Text(data.overview, style = tvTextStyle(if (largeScreen) 15.5f else 14.5f, if (largeScreen) 23f else 21f),
                             color = Color(0xD9EBF2F2), maxLines = overviewLines, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                if (data.poster != null) {
+                    val posterShape = RoundedCornerShape(if (largeScreen) 9.dp else 8.dp)
+                    Box(
+                        Modifier.clip(posterShape)
+                            .border(.75.dp, Color.White.copy(alpha = .20f), posterShape),
+                    ) {
+                        MediaArtwork(data.poster, imageLoader, Modifier.fillMaxSize(), decorative = true)
                     }
                 }
             }
@@ -434,6 +441,9 @@ internal fun TvPlayerPauseOverlay(
                         color = Color(0xEBEFF5F5), maxLines = plotCount, overflow = TextOverflow.Ellipsis)
                 }
                 if (visibleCredits.isNotEmpty()) {
+                    val circleAvatar = LocalTvDisplay.current.castAvatarCircle
+                    val castShape = if (circleAvatar) CircleShape else RoundedCornerShape(8.dp)
+                    val castH = if (circleAvatar) portraitW else portraitH
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (largeScreen) 10.dp else 8.dp)) {
                         Text("演职人员", style = tvTextStyle(if (largeScreen) 13.5f else 12.5f, if (largeScreen) 18f else 16f, FontWeight.Medium),
                             color = Color.White.copy(alpha = .58f))
@@ -443,7 +453,7 @@ internal fun TvPlayerPauseOverlay(
                                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(if (largeScreen) 10.dp else 8.dp)) {
                                     Box(
-                                        Modifier.size(portraitW, portraitH).clip(RoundedCornerShape(8.dp))
+                                        Modifier.size(portraitW, castH).clip(castShape)
                                             .background(Color(0x66162428)),
                                         contentAlignment = Alignment.Center,
                                     ) {
@@ -468,6 +478,39 @@ internal fun TvPlayerPauseOverlay(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactPauseAlignedRow(
+    hasPoster: Boolean,
+    gap: Dp,
+    minPosterH: Dp,
+    maxPosterH: Dp,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Layout(content = content, modifier = modifier) { measurables, constraints ->
+        val gapPx = gap.roundToPx()
+        val minH = minPosterH.roundToPx()
+        val maxH = maxPosterH.roundToPx()
+        if (!hasPoster || measurables.size < 2) {
+            val text = measurables[0].measure(constraints.copy(minWidth = 0, minHeight = 0))
+            layout(text.width, text.height) { text.placeRelative(0, 0) }
+        } else {
+            val estPosterW = (maxH * 2f / 3f).roundToInt()
+            val textMaxW = (constraints.maxWidth - estPosterW - gapPx).coerceAtLeast(120)
+            val text = measurables[0].measure(constraints.copy(minWidth = 0, minHeight = 0, maxWidth = textMaxW))
+            val posterH = text.height.coerceIn(minH, maxH)
+            val posterW = (posterH * 2f / 3f).roundToInt()
+            val poster = measurables[1].measure(Constraints.fixed(posterW, posterH))
+            val totalH = maxOf(posterH, text.height)
+            val totalW = (posterW + gapPx + text.width).coerceAtMost(constraints.maxWidth)
+            layout(totalW, totalH) {
+                poster.placeRelative(0, (totalH - posterH) / 2)
+                text.placeRelative(posterW + gapPx, (totalH - text.height) / 2)
             }
         }
     }

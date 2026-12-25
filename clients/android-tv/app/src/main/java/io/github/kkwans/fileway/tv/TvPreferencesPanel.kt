@@ -73,6 +73,16 @@ private val pauseLabels = mapOf(
     TvPauseInfoMode.ICON_ONLY to "仅图标",
 )
 
+private enum class TvCastAvatarStyle(val circle: Boolean) {
+    RECT(false),
+    CIRCLE(true),
+}
+
+private val castAvatarLabels = mapOf(
+    TvCastAvatarStyle.RECT to "圆角矩形",
+    TvCastAvatarStyle.CIRCLE to "圆形",
+)
+
 @Composable
 internal fun TvPreferencesPanel(
     modifier: Modifier, model: TvModel, state: TvState, section: TvSettingsSection,
@@ -87,7 +97,10 @@ internal fun TvPreferencesPanel(
                 model.setDark(defaults.dark)
                 model.setSafePercent(defaults.safePercent)
                 model.setColumns(defaults.gridColumns)
-                model.setDisplayPreferences(display.copy(fontPercent = defaults.display.fontPercent))
+                model.setDisplayPreferences(display.copy(
+                    fontPercent = defaults.display.fontPercent,
+                    castAvatarCircle = defaults.display.castAvatarCircle,
+                ))
             }
             TvSettingsSection.MOTION -> model.setDisplayPreferences(display.resetMotion())
             TvSettingsSection.PLAYBACK -> {
@@ -147,6 +160,10 @@ internal fun TvPreferencesPanel(
             when (section) {
                 TvSettingsSection.INTERFACE -> {
                     PreferenceSwitch("深色外观", state.dark, divider = false, change = model::setDark)
+                    val castAvatarStyle = if (display.castAvatarCircle) TvCastAvatarStyle.CIRCLE else TvCastAvatarStyle.RECT
+                    PreferenceChoices(castAvatarLabels, castAvatarStyle, remember { FocusRequester() }, title = "演职人员头像") {
+                        model.setDisplayPreferences(display.copy(castAvatarCircle = it.circle))
+                    }
                     PreferenceSlider("界面字号", display.fontPercent, 90..115 step 5, "%", done) {
                         model.setDisplayPreferences(display.copy(fontPercent = it))
                     }
@@ -324,7 +341,7 @@ private fun PauseInfoPreview(model: TvModel, state: TvState, mode: TvPauseInfoMo
         }
         if (state.bottomProgressBar) {
             TvPersistentBottomProgressBar(5_025_000L, 7_940_000L, 5_600_000L,
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth())
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth())
         }
         Row(Modifier.fillMaxWidth().align(Alignment.BottomStart).padding(start = 20.dp, end = 20.dp,
             top = (state.hudTextSize + 6).dp * LocalDensity.current.fontScale + 12.dp, bottom = 10.dp),

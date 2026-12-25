@@ -42,14 +42,15 @@ internal fun cinemaHomeLayout(layout: TvLayout, fontScale: Float): CinemaHomeLay
     return CinemaHomeLayout(columns, posterWidth, title.coerceIn(1.dp, 72.dp), showMetadata, showPlot, actionGap, shelfGap)
 }
 
-internal enum class CinemaHomeMove { ACTIONS, CARD, PREVIOUS, NEXT, RIBBON, LIBRARY, STAY }
+internal enum class CinemaHomeZone { ACTIONS, TABS, CARD }
+internal enum class CinemaHomeMove { RIBBON, ACTIONS, TABS, CARD, STAY }
 
-internal fun cinemaHomeVertical(up: Boolean, actions: Boolean, row: Int, lastRow: Int): CinemaHomeMove = when {
-    up && actions -> CinemaHomeMove.RIBBON
-    up && row > 0 -> CinemaHomeMove.PREVIOUS
-    up -> CinemaHomeMove.ACTIONS
-    actions -> CinemaHomeMove.CARD
-    row < lastRow -> CinemaHomeMove.NEXT
+internal fun cinemaHomeVertical(up: Boolean, zone: CinemaHomeZone, hasTabs: Boolean): CinemaHomeMove = when {
+    up && zone == CinemaHomeZone.ACTIONS -> CinemaHomeMove.RIBBON
+    up && zone == CinemaHomeZone.TABS -> CinemaHomeMove.ACTIONS
+    up && zone == CinemaHomeZone.CARD -> if (hasTabs) CinemaHomeMove.TABS else CinemaHomeMove.ACTIONS
+    !up && zone == CinemaHomeZone.ACTIONS -> if (hasTabs) CinemaHomeMove.TABS else CinemaHomeMove.CARD
+    !up && zone == CinemaHomeZone.TABS -> CinemaHomeMove.CARD
     else -> CinemaHomeMove.STAY
 }
 

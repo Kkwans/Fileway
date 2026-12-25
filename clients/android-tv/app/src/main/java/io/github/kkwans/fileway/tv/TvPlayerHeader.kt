@@ -1,5 +1,6 @@
 package io.github.kkwans.fileway.tv
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
@@ -7,6 +8,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
@@ -26,6 +28,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.*
 import io.github.kkwans.fileway.design.R as Art
 import io.github.kkwans.nasfilebrowser.data.formatPlaybackProgressReadout
+import io.github.kkwans.nasfilebrowser.player.PlaybackAhead
+import io.github.kkwans.nasfilebrowser.player.PrefetchActivity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import java.time.Instant
@@ -94,20 +98,64 @@ internal fun BoxScope.TvPlayerScrim(showBottom: Boolean, pauseMode: TvPauseInfoM
         .then(if (pauseMode == TvPauseInfoMode.FULL) Modifier.background(left) else Modifier))
 }
 
+internal fun tvBufferSpeedText(
+    bytesPerSecond: Long,
+    cache: TvCacheState?,
+    positionMs: Long,
+    durationMs: Long,
+    downloadSource: Boolean,
+): String? {
+    if (downloadSource) return null
+    if (bytesPerSecond > 0L) return tvSpeed(bytesPerSecond)
+    if (cache != null) {
+        val fullyBuffered = cache.io.activity == PrefetchActivity.COMPLETE ||
+            cache.io.ahead == PlaybackAhead.BUFFERED_TO_END ||
+            (durationMs > 0L && cache.ranges.any { it.startMs <= positionMs + 1_500L && it.endMs >= durationMs - 2_000L })
+        if (fullyBuffered) return "已缓冲完"
+        val capped = cache.io.activity == PrefetchActivity.WINDOW_FULL ||
+            cache.io.activity == PrefetchActivity.STORAGE_LOW ||
+            cache.io.ahead == PlaybackAhead.WAITING_FOR_SPACE ||
+            cache.prefetchPaused ||
+            (cache.limitBytes > 0L && cache.usedBytes >= (cache.limitBytes * 95L) / 100L)
+        if (capped) return "缓冲已达上限"
+        if (cache.io.activity == PrefetchActivity.DISABLED) return "预缓冲关闭"
+    }
+    return "0 KB/s"
+}
+
 @Composable
 internal fun TvPersistentBottomProgressBar(
-    positionMs: Long, durationMs: Long, bufferedMs: Long, modifier: Modifier = Modifier,
+    positionMs: Long,
+    durationMs: Long,
+    bufferedMs: Long,
+    cachedRanges: List<TvCachedRange> = emptyList(),
+    modifier: Modifier = Modifier,
 ) {
     if (durationMs <= 0L) return
     val progress = (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-    val buffered = (bufferedMs.toFloat() / durationMs.toFloat()).coerceIn(progress, 1f)
-    Box(modifier.fillMaxWidth().height(2.dp).background(Color.Black.copy(alpha = .30f))) {
-        Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = .14f)))
-        if (buffered > 0f) {
-            Box(Modifier.fillMaxHeight().fillMaxWidth(buffered).background(Color.White.copy(alpha = .24f)))
+    val coverage = remember(durationMs, positionMs, bufferedMs, cachedRanges) {
+        tvTimelineCoverage(durationMs, positionMs, bufferedMs, cachedRanges)
+    }
+    Canvas(modifier.fillMaxWidth().height(2.5.dp)) {
+        drawRect(Color.Black.copy(alpha = .42f))
+        drawRect(Color.White.copy(alpha = .14f))
+        for ((start, end) in coverage) {
+            val s = start.coerceIn(0f, 1f)
+            val e = end.coerceIn(s, 1f)
+            if (e > s) {
+                drawRect(
+                    color = Color.White.copy(alpha = .42f),
+                    topLeft = Offset(size.width * s, 0f),
+                    size = Size(size.width * (e - s), size.height),
+                )
+            }
         }
         if (progress > 0f) {
-            Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(TvPlayerDesign.accent.copy(alpha = .62f)))
+            drawRect(
+                color = TvPlayerDesign.accent.copy(alpha = .84f),
+                topLeft = Offset.Zero,
+                size = Size(size.width * progress, size.height),
+            )
         }
     }
 }
@@ -134,13 +182,13 @@ internal fun tvPlaybackProgressAnnotated(text: String, baseColor: Color, baseSiz
     val current = text.substring(0, split)
     val total = text.substring(split + sep.length)
     return buildAnnotatedString {
-        withStyle(SpanStyle(color = baseColor.copy(alpha = .96f), fontWeight = FontWeight.Medium)) {
+        withStyle(SpanStyle(color = baseColor.copy(alpha = .98f), fontWeight = FontWeight.Medium)) {
             append(current)
         }
-        withStyle(SpanStyle(color = baseColor.copy(alpha = .36f), fontWeight = FontWeight.Normal, fontSize = (baseSizeSp * .88f).sp)) {
+        withStyle(SpanStyle(color = baseColor.copy(alpha = .55f), fontWeight = FontWeight.Normal, fontSize = (baseSizeSp * .90f).sp)) {
             append(sep)
         }
-        withStyle(SpanStyle(color = baseColor.copy(alpha = .58f), fontWeight = FontWeight.Normal, fontSize = (baseSizeSp * .90f).sp)) {
+        withStyle(SpanStyle(color = baseColor.copy(alpha = .78f), fontWeight = FontWeight.Medium, fontSize = (baseSizeSp * .92f).sp)) {
             append(total)
         }
     }
@@ -151,6 +199,7 @@ internal fun TvPlayerReadout(
     left: Boolean, clock: TvReadoutMode, speed: TvReadoutMode, size: Int, controls: Boolean,
     bytesPerSecond: Long, directSpeed: StateFlow<Long>?, overVideo: Boolean = false,
     timeKind: TvTimeReadoutKind = TvTimeReadoutKind.CLOCK, positionMs: Long = 0L, durationMs: Long = 0L,
+    cache: TvCacheState? = null, downloadSource: Boolean = false,
 ) {
     val showTimeSlot = clock.placed(left, controls, naturalLeft = true)
     val showSpeed = speed.placed(left, controls, naturalLeft = false)
@@ -161,7 +210,7 @@ internal fun TvPlayerReadout(
     if (timeText == null && !showSpeed) return
     val density = LocalDensity.current
     val shadow = remember(density) {
-        with(density) { Shadow(Color(0xBF000000), Offset(0f, .75.dp.toPx()), 1.5.dp.toPx()) }
+        with(density) { Shadow(Color(0xEB000000), Offset(0f, 1.dp.toPx()), 3.5.dp.toPx()) }
     }
     val style = tvTextStyle(size, size + 6, FontWeight.Medium).copy(
         shadow = shadow,
@@ -184,7 +233,10 @@ internal fun TvPlayerReadout(
         if (timeText != null && left) TimeValue(timeText)
         if (showSpeed) {
             val rate = directSpeed?.collectAsStateWithLifecycle()?.value ?: bytesPerSecond
-            Text(remember(rate) { tvSpeed(rate) },
+            val speedLabel = remember(rate, cache, positionMs, durationMs, downloadSource) {
+                tvBufferSpeedText(rate, cache, positionMs, durationMs, downloadSource)
+            }
+            if (speedLabel != null) Text(speedLabel,
                 Modifier.then(if (timeText != null) Modifier.padding(
                     start = if (left) 14.dp else 0.dp, end = if (left) 0.dp else 14.dp
                 ) else Modifier), textAlign = if (left) TextAlign.Start else TextAlign.End,
@@ -206,6 +258,7 @@ internal fun BoxScope.TvPlaybackHeader(
     onExit: () -> Unit, onDetails: () -> Unit, onInfo: () -> Unit,
     showTitle: Boolean = true,
     timeKind: TvTimeReadoutKind = TvTimeReadoutKind.CLOCK, positionMs: Long = 0L, durationMs: Long = 0L,
+    cache: TvCacheState? = null, downloadSource: Boolean = false,
 ) {
     if (!visible && !clock.persistent && !speed.persistent) return
     val layout = LocalTvLayout.current
@@ -218,7 +271,8 @@ internal fun BoxScope.TvPlaybackHeader(
             Box(Modifier.align(if (left) Alignment.TopStart else Alignment.TopEnd)
                 .padding(horizontal = x, vertical = y)) {
                 TvPlayerReadout(left, clock, speed, textSize, false, bytesPerSecond, directSpeed, overVideo = true,
-                    timeKind = timeKind, positionMs = positionMs, durationMs = durationMs)
+                    timeKind = timeKind, positionMs = positionMs, durationMs = durationMs,
+                    cache = cache, downloadSource = downloadSource)
             }
         }
         return
@@ -266,7 +320,8 @@ internal fun BoxScope.TvPlaybackHeader(
                 nav(focus.back, null, if (showCenterTitle) focus.story else info).width(48.dp),
                 enabled = interactive, circle = true, header = true, size = 23.dp)
             TvPlayerReadout(true, clock, speed, textSize, true, bytesPerSecond, directSpeed,
-                timeKind = timeKind, positionMs = positionMs, durationMs = durationMs)
+                timeKind = timeKind, positionMs = positionMs, durationMs = durationMs,
+                cache = cache, downloadSource = downloadSource)
         }
     }
     @Composable fun RightSlot() {
@@ -274,7 +329,8 @@ internal fun BoxScope.TvPlaybackHeader(
         Row(Modifier.widthIn(min = width), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
             TvPlayerReadout(false, clock, speed, textSize, true, bytesPerSecond, directSpeed,
-                timeKind = timeKind, positionMs = positionMs, durationMs = durationMs)
+                timeKind = timeKind, positionMs = positionMs, durationMs = durationMs,
+                cache = cache, downloadSource = downloadSource)
             if (showActions) TvHudAction("播放信息", Art.drawable.fileway_ic_info, onInfo,
                 nav(info, if (showCenterTitle) focus.story else focus.back, null).width(48.dp),
                 enabled = interactive, circle = true, size = 21.dp, header = true)

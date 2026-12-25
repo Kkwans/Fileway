@@ -30,7 +30,7 @@ class TvDisplayPreferencesTest {
 
     @Test fun motionDefaultsPreserveTextSizeAndStoredValuesAreNotDeviceDependent() {
         val saved = TvDisplayPreferences(108, TvMotionMode.REDUCED, 124, 105, false, true,
-            playerQueueListMode = true, playerEpisodeNumberMode = true).normalized()
+            playerQueueListMode = true, playerEpisodeNumberMode = true, castAvatarCircle = true).normalized()
         assertEquals(110, saved.fontPercent)
         assertEquals(120, saved.speedPercent)
         assertEquals(105, saved.focusPercent)
@@ -38,15 +38,19 @@ class TvDisplayPreferencesTest {
         assertTrue(saved.rotateHome)
         assertTrue(saved.playerQueueListMode)
         assertTrue(saved.playerEpisodeNumberMode)
+        assertTrue(saved.castAvatarCircle)
         assertEquals(
-            TvDisplayPreferences(fontPercent = 110, playerQueueListMode = true, playerEpisodeNumberMode = true),
+            TvDisplayPreferences(fontPercent = 110, playerQueueListMode = true,
+                playerEpisodeNumberMode = true, castAvatarCircle = true),
             saved.resetMotion(),
         )
         val restored = TvDisplayPreferences.restore(mapOf(
             "ui_player_queue_list_mode" to true,
             "ui_player_episode_number_mode" to true,
+            "ui_cast_avatar_circle" to true,
         ))
         assertTrue(restored.playerQueueListMode)
         assertTrue(restored.playerEpisodeNumberMode)
+        assertTrue(restored.castAvatarCircle)
     }
 }

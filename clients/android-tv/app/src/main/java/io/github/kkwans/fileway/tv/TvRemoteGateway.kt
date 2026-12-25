@@ -189,6 +189,7 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
                 .put("dark", ui.dark).put("gridColumns", ui.gridColumns).put("safePercent", ui.safePercent)
                 .put("hideHashFolders", ui.hideHashFolders)
                 .put("fontPercent", ui.display.fontPercent).put("motionMode", ui.display.motionMode.key)
+                .put("castAvatarCircle", ui.display.castAvatarCircle)
                 .put("speedPercent", ui.display.speedPercent).put("focusPercent", ui.display.focusPercent)
                 .put("fadeBackground", ui.display.fadeBackground).put("rotateHome", ui.display.rotateHome)
                 .put("transparency", ui.display.transparency)
@@ -338,6 +339,8 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
                     require(percent in 90.0..115.0 && percent % 5.0 == 0.0) { "字号超出范围" }
                     model.setDisplayPreferences(model.state.value.display.copy(fontPercent = percent.toInt()))
                 }
+                "castAvatarCircle" -> model.setDisplayPreferences(
+                    model.state.value.display.copy(castAvatarCircle = p.get("value") as? Boolean ?: error("演职人员头像设置无效")))
                 "motionMode" -> {
                     val mode = TvMotionMode.entries.firstOrNull { it.key == p.getString("value") } ?: error("不支持此动效")
                     model.setDisplayPreferences(model.state.value.display.copy(motionMode = mode))
@@ -380,7 +383,10 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
                         model.setSafePercent(defaults.safePercent)
                         model.setColumns(defaults.gridColumns)
                         model.setHideHashFolders(defaults.hideHashFolders)
-                        model.setDisplayPreferences(display.copy(fontPercent = defaults.display.fontPercent))
+                        model.setDisplayPreferences(display.copy(
+                            fontPercent = defaults.display.fontPercent,
+                            castAvatarCircle = defaults.display.castAvatarCircle,
+                        ))
                     }
                     "MOTION" -> model.setDisplayPreferences(display.resetMotion())
                     "PLAYBACK" -> {

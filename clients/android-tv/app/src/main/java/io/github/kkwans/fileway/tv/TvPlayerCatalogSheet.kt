@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -220,11 +221,16 @@ internal fun ColumnScope.TvPlayerSources(catalog: TvPlayerCatalog, focus: TvPlay
         focus.retarget(null)
         if (catalog.accessible) catalog.loadSources(refresh = true) else catalog.reload()
     }
+    val cardShape = RoundedCornerShape(14.dp)
     if (!catalog.sourcesLoaded) {
-        CatalogStatus(catalog.sourceError, catalog.sourcesLoading || catalog.loading, retry, focus.target("retry", true))
+        Box(Modifier.weight(1f).fillMaxWidth().clip(cardShape).background(Color(0x45122024))
+            .border(.75.dp, Color.White.copy(alpha = .09f), cardShape).padding(16.dp)) {
+            CatalogStatus(catalog.sourceError, catalog.sourcesLoading || catalog.loading, retry, focus.target("retry", true))
+        }
         return
     }
-    val rows = catalog.sources.distinctBy(::tvVariantKey).map { source ->
+    val distinctSources = catalog.sources.distinctBy(::tvVariantKey)
+    val rows = distinctSources.map { source ->
         val current = catalog.isCurrent(source)
         val reason = when (source.availability) {
             MediaCatalogSourceAvailability.AVAILABLE -> null
@@ -241,11 +247,25 @@ internal fun ColumnScope.TvPlayerSources(catalog: TvPlayerCatalog, focus: TvPlay
             value = "正在播放".takeIf { current },
             action = { if (current) onBack() else catalog.selectSource(source) })
     }
-    if (rows.none { it.enabled }) {
-        Text("暂无可播放片源", style = tvTextStyle(16, 24), color = TvPlayerDesign.secondary)
+    val reloadFocus = remember { FocusRequester() }
+    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("共 ${distinctSources.size} 个片源", Modifier.weight(1f),
+            style = tvTextStyle(13.5f, 18f, FontWeight.Medium), color = TvPlayerDesign.secondary)
+        TvPlayerPanelButton("刷新", false, retry,
+            focus.target("reload", focus.initialKey == "reload",
+                Modifier.focusRequester(reloadFocus).focusProperties { up = focus.header }),
+            pill = true)
     }
-    TvPlayerChoiceList(rows + TvPlayerRow.Choice("reload", "刷新片源", selectable = false, action = retry),
-        focus, Modifier.weight(1f), alignSelectedRow = true)
+    if (rows.none { it.enabled }) {
+        Text("暂无可播放片源", Modifier.padding(bottom = 6.dp), style = tvTextStyle(15, 22), color = TvPlayerDesign.secondary)
+    }
+    Column(
+        Modifier.weight(1f).fillMaxWidth().clip(cardShape).background(Color(0x45122024))
+            .border(.75.dp, Color.White.copy(alpha = .09f), cardShape).padding(12.dp),
+    ) {
+        TvPlayerChoiceList(rows, focus, Modifier.fillMaxSize(), alignSelectedRow = true)
+    }
 }
 
 @Composable

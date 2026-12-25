@@ -55,6 +55,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import io.github.kkwans.fileway.tv.LocalTvDisplay
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -192,9 +198,14 @@ fun TvMediaDetail(
     }
     var heroFocused by remember(item.id) { mutableStateOf(false) }
     val below by remember(scrollState) { derivedStateOf { scrollState.firstVisibleItemIndex > 0 || scrollState.firstVisibleItemScrollOffset > 0 } }
+    LaunchedEffect(heroFocused) {
+        if (heroFocused && (scrollState.firstVisibleItemIndex > 0 || scrollState.firstVisibleItemScrollOffset > 0)) {
+            if (motion.reduced) scrollState.scrollToItem(0, 0) else scrollState.animateScrollToItem(0, 0)
+        }
+    }
     BackHandler(enabled = below && !heroFocused && LocalTvInteractive.current && !jumpOpen && info.isEmpty()) {
         scope.launch {
-            scrollState.scrollToItem(0)
+            scrollState.scrollToItem(0, 0)
             withFrameNanos { }
             if (rememberedActions[TvMediaFocusTarget(item.id, lastAction)]?.requestFocus() != true) hero.requestFocus()
         }
@@ -210,9 +221,22 @@ fun TvMediaDetail(
         LazyColumn(state = scrollState, modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = safe.vertical + MediaLayout.focusGutter)) {
             item(key = "hero:${item.id}", contentType = "hero") {
-                Column(Modifier.fillMaxWidth().onFocusChanged { heroFocused = it.hasFocus }.focusGroup()) {
-                    // Upper backdrop breathing room aligned with TvSkeleton.DETAIL so loading transitions cleanly.
-                    val heroTop = safe.vertical + if (hasEpisodes) 42.dp else 48.dp
+                Column(Modifier.fillMaxWidth()
+                    .onFocusChanged { heroFocused = it.hasFocus }
+                    .onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp &&
+                            (scrollState.firstVisibleItemIndex > 0 || scrollState.firstVisibleItemScrollOffset > 0)) {
+                            scope.launch {
+                                if (motion.reduced) scrollState.scrollToItem(0, 0)
+                                else scrollState.animateScrollToItem(0, 0)
+                            }
+                            true
+                        } else false
+                    }
+                    .focusGroup()) {
+                    // Generous upper backdrop breathing room calibrated against real projector shots.
+                    val heroTop = (safe.height * if (hasEpisodes) .19f else .27f)
+                        .coerceIn(if (hasEpisodes) 100.dp else 140.dp, if (hasEpisodes) 168.dp else 236.dp)
                     Box(Modifier.fillMaxWidth()) {
                         if (delayedBusy(state.userStateBusy || (state.loading && !episodeSkeleton))) {
                             Box(Modifier.align(Alignment.TopEnd).padding(top = safe.vertical, end = safe.horizontal)) {
@@ -441,9 +465,14 @@ fun TvMediaDetail(
                 }
             }
             if (state.people.isNotEmpty()) item("people", contentType = "people") {
-                Column(Modifier.padding(top = 14.dp)) {
+                val circleAvatar = LocalTvDisplay.current.castAvatarCircle
+                Column(Modifier.padding(top = 12.dp)) {
                     MediaSectionTitle("演职人员", if (onAllPeople != null) "查看全部" else null, onAllPeople)
-                    val width = mediaCardWidth(safe.width, 102.dp, 7)
+                    val width = if (circleAvatar) {
+                        (84.dp * fontScale.coerceAtMost(1.1f)).coerceIn(80.dp, 96.dp)
+                    } else {
+                        (88.dp * fontScale.coerceAtMost(1.1f)).coerceIn(82.dp, 100.dp)
+                    }
                     val castRow = remember { BringIntoViewRequester() }
                     var focusedPerson by remember { mutableStateOf<String?>(null) }
                     LaunchedEffect(focusedPerson) {
@@ -456,9 +485,9 @@ fun TvMediaDetail(
                         .bringIntoViewRequester(castRow)
                         .onFocusChanged { if (!it.hasFocus) focusedPerson = null }.focusGroup(),
                         contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(MediaLayout.itemGap)) {
+                        horizontalArrangement = Arrangement.spacedBy(if (circleAvatar) 14.dp else 12.dp)) {
                         items(state.people, key = { it.id }, contentType = { "person" }) { person ->
-                            DetailPortrait(person, imageLoader, onPerson, width) { focusedPerson = person.id }
+                            DetailPortrait(person, imageLoader, onPerson, width, circleAvatar) { focusedPerson = person.id }
                         }
                     }
                 }
@@ -565,11 +594,12 @@ fun TvMediaCredits(
             MediaLoadingStatus("正在加载演职人员")
             return@Column
         }
-        LazyVerticalGrid(columns = GridCells.Adaptive(minSize = 112.dp), state = gridState,
+        val circleAvatar = LocalTvDisplay.current.castAvatarCircle
+        LazyVerticalGrid(columns = GridCells.Adaptive(minSize = if (circleAvatar) 94.dp else 98.dp), state = gridState,
             contentPadding = PaddingValues(start = MediaLayout.pageInset, end = MediaLayout.pageInset,
                 bottom = LocalTvLayout.current.vertical + 12.dp), horizontalArrangement = Arrangement.spacedBy(MediaLayout.itemGap),
             verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            items(people, key = { it.id }, contentType = { "person" }) { person -> TvCreditCard(person, imageLoader, { onPerson(person.id) }, Modifier.fillMaxWidth()) }
+            items(people, key = { it.id }, contentType = { "person" }) { person -> TvCreditCard(person, imageLoader, circleAvatar, { onPerson(person.id) }, Modifier.fillMaxWidth()) }
             if (loading) item(key = "loading", span = { GridItemSpan(maxLineSpan) }) {
                 MediaLoadingStatus("正在加载演职人员", compact = true)
             }
@@ -590,17 +620,25 @@ fun TvMediaCredits(
 }
 
 @Composable
-private fun TvCreditCard(person: TvMediaPerson, imageLoader: ImageLoader, onClick: () -> Unit, modifier: Modifier) {
+private fun TvCreditCard(person: TvMediaPerson, imageLoader: ImageLoader, circleAvatar: Boolean, onClick: () -> Unit, modifier: Modifier) {
     val colors = LocalMediaColors.current
     val focus = LocalTvMediaFocusBinding.current
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val shape = if (circleAvatar) CircleShape else RoundedCornerShape(10.dp)
+    val align = if (circleAvatar) TextAlign.Center else TextAlign.Start
+    Column(modifier, horizontalAlignment = if (circleAvatar) Alignment.CenterHorizontally else Alignment.Start,
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
         MediaSurface({ focus?.onOpen?.invoke(person.id, "person"); onClick() },
-            Modifier.fillMaxWidth().aspectRatio(3f / 4f).tvMediaReturnFocus(person.id, "person").semantics { contentDescription = "${person.name} ${person.roleLabel}" }, artworkStyle = MediaArtworkStyle.Detail) {
-            MediaArtwork(person.portrait, imageLoader, Modifier.fillMaxSize(), Art.drawable.fileway_ic_person,
+            Modifier.fillMaxWidth().aspectRatio(if (circleAvatar) 1f else 3f / 4f).clip(shape)
+                .tvMediaReturnFocus(person.id, "person")
+                .semantics { contentDescription = "${person.name} ${person.roleLabel}" }, artworkStyle = MediaArtworkStyle.Detail) {
+            MediaArtwork(person.portrait, imageLoader, Modifier.fillMaxSize().clip(shape), Art.drawable.fileway_ic_person,
                 imageAlignment = androidx.compose.ui.BiasAlignment(0f, -0.45f))
         }
-        Text(person.name, style = tvTextStyle(16, 22, FontWeight.Medium), color = colors.text)
-        if (person.roleLabel.isNotBlank()) Text(person.roleLabel, style = MediaType.secondary, color = colors.secondary)
+        Text(person.name, Modifier.fillMaxWidth(), style = tvTextStyle(14f, 19f, FontWeight.Medium),
+            color = colors.text, textAlign = align, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (person.roleLabel.isNotBlank()) Text(person.roleLabel, Modifier.fillMaxWidth(),
+            style = tvTextStyle(12f, 16f), color = colors.secondary,
+            textAlign = align, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -619,9 +657,9 @@ internal fun DetailBackdrop(item: TvMediaCard, imageLoader: ImageLoader, modifie
         else if (item.backdrop == null) MediaHeroCanvas(item, imageLoader, Modifier.matchParentSize())
         else MediaArtwork(item.backdrop, imageLoader, Modifier.matchParentSize().offset(y = (-22).dp), decorative = true)
         val side = remember { Brush.horizontalGradient(
-            0f to Color(0xEF040A0D), .31f to Color(0xDB050D10), .55f to Color(0xAD081214), .78f to Color.Transparent) }
-        val floor = remember { Brush.verticalGradient(0f to Color(0x8C050B0E), .21f to Color.Transparent,
-            .42f to Color.Transparent, .61f to Color(0xB3071013), .91f to TvRibbonColors.background) }
+            0f to Color(0xD8040A0D), .28f to Color(0xB8050D10), .52f to Color(0x82081214), .76f to Color.Transparent) }
+        val floor = remember { Brush.verticalGradient(0f to Color(0x48050B0E), .22f to Color.Transparent,
+            .46f to Color.Transparent, .66f to Color(0xB8071013), .92f to TvRibbonColors.background) }
         Box(Modifier.matchParentSize().background(side).background(floor))
     }
 }
@@ -689,7 +727,7 @@ private fun DetailTechTags(tags: List<String>, onClick: () -> Unit) {
 
 @Composable
 private fun DetailPortrait(person: TvMediaPerson, imageLoader: ImageLoader, onPerson: ((String) -> Unit)?,
-    width: Dp, onFocused: () -> Unit) {
+    width: Dp, circleAvatar: Boolean, onFocused: () -> Unit) {
     val focus = LocalTvMediaFocusBinding.current
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
@@ -700,27 +738,29 @@ private fun DetailPortrait(person: TvMediaPerson, imageLoader: ImageLoader, onPe
         interactive && hovered -> TvRibbonColors.secondary.copy(alpha = .6f)
         else -> Color.Transparent
     }
-    val innerShape = RoundedCornerShape(10.dp)
-    val outerShape = RoundedCornerShape(12.5.dp)
+    val innerShape = if (circleAvatar) CircleShape else RoundedCornerShape(10.dp)
+    val outerShape = if (circleAvatar) CircleShape else RoundedCornerShape(12.5.dp)
+    val align = if (circleAvatar) TextAlign.Center else TextAlign.Start
     Column(Modifier.width(width).onFocusChanged { if (it.isFocused) onFocused() }.tvMediaReturnFocus(person.id, "person")
         .semantics { contentDescription = "${person.name} ${person.roleLabel}" }
         .clickable(interactionSource = source, indication = null, enabled = interactive) {
             focus?.onOpen?.invoke(person.id, "person")
             onPerson?.invoke(person.id)
-        }, horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(3f / 4f)
+        }, horizontalAlignment = if (circleAvatar) Alignment.CenterHorizontally else Alignment.Start,
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(if (circleAvatar) 1f else 3f / 4f)
             .border(if (focused && interactive) 2.5.dp else 0.dp, ring, outerShape)
             .padding(2.dp)
             .clip(innerShape)) {
             MediaArtwork(person.portrait, imageLoader, Modifier.fillMaxSize(), Art.drawable.fileway_ic_person,
                 imageAlignment = androidx.compose.ui.BiasAlignment(0f, -0.45f))
         }
-        Text(person.name, Modifier.fillMaxWidth(), style = tvTextStyle(14.5f, 19.5f, FontWeight.Medium),
-            textAlign = TextAlign.Start,
+        Text(person.name, Modifier.fillMaxWidth(), style = tvTextStyle(13.5f, 18f, FontWeight.Medium),
+            textAlign = align,
             color = if (focused && interactive) LocalMediaColors.current.accent else LocalMediaColors.current.text,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (person.roleLabel.isNotBlank()) Text(person.roleLabel, Modifier.fillMaxWidth(),
-            style = tvTextStyle(12.5f, 17f), color = LocalMediaColors.current.secondary,
-            textAlign = TextAlign.Start, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            style = tvTextStyle(11.5f, 15.5f), color = LocalMediaColors.current.secondary,
+            textAlign = align, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

@@ -199,6 +199,115 @@ internal fun tvPlayerTrackRows(
     }
 }
 
+internal fun tvFriendlyDecoder(raw: String?): String? {
+    val value = tvKnownSpec(raw)?.lowercase(Locale.ROOT) ?: return null
+    return when {
+        "ffmpeg" in value -> "软件解码"
+        value.startsWith("omx.") || value.startsWith("c2.") || "mediacodec" in value -> "系统解码"
+        else -> tvKnownSpec(raw)
+    }
+}
+
+private val PlayerCardShape = RoundedCornerShape(14.dp)
+private val PlayerCardBg = Color(0x45122024)
+private val PlayerCardBorder = Color.White.copy(alpha = .09f)
+
+@Composable private fun TvSubtitleSourceCards(
+    focus: TvPlayerPanelFocus, onNavigate: (TvPlayerPage) -> Unit,
+) {
+    val items = remember {
+        listOf(
+            Triple(TvPlayerPage.EXTERNAL, Art.drawable.fileway_ic_server, "当前服务器" to "浏览服务器目录中的字幕文件"),
+            Triple(TvPlayerPage.LOCAL_SUBTITLE, Art.drawable.fileway_ic_storage, "本机字幕" to "浏览电视本地或 U 盘字幕文件"),
+        )
+    }
+    val preferred = focus.initialKey?.takeIf { key -> items.any { it.first.name == key } } ?: items.first().first.name
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val split = maxWidth >= 460.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+        @Composable fun SourceCard(
+            target: TvPlayerPage, icon: Int, title: String, subtitle: String, mod: Modifier,
+        ) {
+            val interaction = remember { MutableInteractionSource() }
+            val focused by interaction.collectIsFocusedAsState()
+            val hovered by interaction.collectIsHoveredAsState()
+            Surface(
+                onClick = { onNavigate(target) },
+                interactionSource = interaction,
+                modifier = mod.border(
+                    if (focused) 2.dp else .75.dp,
+                    if (focused) PanelFocus else PlayerCardBorder,
+                    PlayerCardShape,
+                ).hoverable(interaction).tvTouch({ onNavigate(target) }, interaction = interaction),
+                shape = ClickableSurfaceDefaults.shape(PlayerCardShape),
+                scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = 1f),
+                border = ClickableSurfaceDefaults.border(focusedBorder = Border.None),
+                colors = ClickableSurfaceDefaults.colors(
+                    containerColor = if (hovered) Color(0x6616262A) else PlayerCardBg,
+                    contentColor = TvPlayerDesign.text,
+                    focusedContainerColor = Color(0x661B3236),
+                    focusedContentColor = TvPlayerDesign.text,
+                    pressedContainerColor = TvPlayerDesign.selected,
+                    pressedContentColor = TvPlayerDesign.text,
+                ),
+            ) {
+                Column(
+                    Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 18.dp),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween) {
+                        Box(
+                            Modifier.size(42.dp).clip(RoundedCornerShape(11.dp))
+                                .background(if (focused) PanelFocus else TvPlayerDesign.selected)
+                                .border(.75.dp, if (focused) PanelFocus else TvPlayerDesign.accent.copy(alpha = .45f), RoundedCornerShape(11.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(painterResource(icon), null, Modifier.size(22.dp),
+                                tint = if (focused) PanelInk else TvPlayerDesign.accent)
+                        }
+                        Icon(painterResource(Art.drawable.fileway_ic_expand_more), null,
+                            Modifier.size(20.dp).rotate(-90f), tint = if (focused) PanelFocus else TvPlayerDesign.muted)
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(title, style = tvTextStyle(18, 24, FontWeight.Medium),
+                            color = if (focused) PanelFocus else TvPlayerDesign.text, maxLines = 1)
+                        Text(subtitle, style = tvTextStyle(13.5f, 19f), color = TvPlayerDesign.secondary,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+        if (split) {
+            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                items.forEachIndexed { idx, (target, icon, labels) ->
+                    SourceCard(
+                        target, icon, labels.first, labels.second,
+                        focus.target(target.name, preferred == target.name,
+                            Modifier.weight(1f).fillMaxHeight().focusProperties {
+                                up = focus.header
+                                if (idx == 0 && focus.hasSection) left = focus.section
+                                if (idx == items.lastIndex) right = FocusRequester.Cancel
+                            }),
+                    )
+                }
+            }
+        } else {
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items.forEachIndexed { idx, (target, icon, labels) ->
+                    SourceCard(
+                        target, icon, labels.first, labels.second,
+                        focus.target(target.name, preferred == target.name,
+                            Modifier.fillMaxWidth().weight(1f).focusProperties {
+                                if (idx == 0) up = focus.header
+                                if (focus.hasSection) left = focus.section
+                            }),
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable internal fun ColumnScope.TvPlayerMenuContent(
     model: TvModel, page: TvPlayerPage, state: TvMediaState, player: PlayerState, cache: TvCacheState, resize: Int,
     quick: Boolean, trackRows: List<TvPlayerRow.Choice>,
@@ -260,6 +369,7 @@ internal fun tvPlayerTrackRows(
     if (operationErrors.isNotEmpty()) TvPlayerNote(operationErrors.joinToString(" · "), error = true)
     when (page) {
         TvPlayerPage.SETTINGS -> TvPlayerDirectSettings(model, state, player, resize, onResize, onNavigate, focus)
+        TvPlayerPage.SUBTITLE_SOURCE -> TvSubtitleSourceCards(focus, onNavigate)
         TvPlayerPage.SOURCES -> if (catalog == null) TvPlayerMessage("当前作品没有可切换的片源", focus)
             else TvPlayerSources(catalog, focus, onBack)
         TvPlayerPage.SPEED -> if (quick) {
@@ -317,11 +427,14 @@ internal fun tvPlayerTrackRows(
                 } else if (tracks.isNotEmpty()) {
                     TvPlayerTracks(tracks, focus, Modifier.weight(1f), audio,
                         if (audio) tvAudioInfo(state, player) else null,
-                        if (audio) tvKnownSpec(player.audioDecoder) else null)
+                        if (audio) tvFriendlyDecoder(player.audioDecoder) else null)
                 }
             } else if (rows.isNotEmpty()) {
                 if (rows.filterIsInstance<TvPlayerRow.Choice>().none { it.enabled }) TvPlayerMessage("暂时无法切换", focus)
-                TvPlayerChoiceList(rows, focus, Modifier.weight(1f, fill = !quick).widthIn(max = 520.dp))
+                Column(Modifier.weight(1f).fillMaxWidth().clip(PlayerCardShape).background(PlayerCardBg)
+                    .border(.75.dp, PlayerCardBorder, PlayerCardShape).padding(12.dp)) {
+                    TvPlayerChoiceList(rows, focus, Modifier.fillMaxSize())
+                }
             }
         }
     }
@@ -380,13 +493,12 @@ private fun TvSubtitleAdjust(
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-        val leftWidth = (232.dp * scale).takeIf { maxWidth >= 560.dp * scale }
+        val split = maxWidth >= 560.dp * scale
         @Composable fun item(key: String, first: Boolean = false) = focus.target(key, initial == key,
             Modifier.focusProperties {
                 if (first) up = focus.header
                 if (focus.hasSection) left = focus.section
             })
-        // Sliders use both horizontal keys. OK takes the user back to the corresponding action.
         fun Modifier.confirmTo(action: FocusRequester) = tvRemoteKeys { event ->
             when (event.nativeKeyEvent.keyCode) {
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
@@ -396,20 +508,22 @@ private fun TvSubtitleAdjust(
                 else -> false
             }
         }
-        TvPlayerScroll {
-            if (ordinary) TvPlayerPair(leftWidth, start = {
-                TvPlayerChoiceRow(TvPlayerRow.Choice("appearance", "字幕外观", icon = Art.drawable.fileway_ic_text,
-                    selectable = false, destination = true, action = { onNavigate(TvPlayerPage.APPEARANCE) }),
-                    item("appearance", first = true).focusRequester(appearanceAction))
-            }) {
-                TvPlayerRange("字幕大小", appearance.scale, .5f..2f, .1f, ::tvPercent,
-                    item("size", first = leftWidth != null).confirmTo(appearanceAction)
-                        .focusProperties { if (leftWidth != null) down = position }) { size ->
-                    media.editAppearance { copy(scale = size) }
+        val leftCard: @Composable (Modifier) -> Unit = { mod ->
+            Column(
+                mod.clip(PlayerCardShape).background(PlayerCardBg)
+                    .border(.75.dp, PlayerCardBorder, PlayerCardShape)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("显示与外观", style = tvTextStyle(12f, 16f, FontWeight.Medium), color = TvPlayerDesign.accent.copy(alpha = .85f))
+                if (ordinary) {
+                    TvPlayerChoiceRow(
+                        TvPlayerRow.Choice("appearance", "字幕外观", icon = Art.drawable.fileway_ic_text,
+                            selectable = false, destination = true, action = { onNavigate(TvPlayerPage.APPEARANCE) }),
+                        item("appearance", first = true).focusRequester(appearanceAction),
+                    )
                 }
-            }
-            TvPlayerPair(leftWidth, start = {
-                val row = if (ordinary) TvPlayerRow.Choice("area", "显示区域",
+                val areaRow = if (ordinary) TvPlayerRow.Choice("area", "显示区域",
                     value = if (appearance.area == TextSubtitleArea.PICTURE) "画面内" else "包含黑边",
                     selectable = false, action = {
                         media.editAppearance {
@@ -418,13 +532,35 @@ private fun TvSubtitleAdjust(
                     })
                 else TvPlayerRow.Choice("restore", "恢复原位", icon = Art.drawable.fileway_ic_refresh,
                     selectable = false, action = { media.editAppearance { copy(verticalOffset = 0f) } })
-                TvPlayerChoiceRow(row, item(row.key, first = !ordinary).focusRequester(areaAction))
-            }) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TvPlayerChoiceRow(areaRow, item(areaRow.key, first = !ordinary).focusRequester(areaAction))
+                TvPlayerChoiceRow(
+                    TvPlayerRow.Choice("sync", "字幕同步", icon = Art.drawable.fileway_ic_history,
+                        value = tvSubtitleTime(delayMs),
+                        selectable = false, destination = true, action = { onNavigate(TvPlayerPage.SYNC) }),
+                    item("sync").focusRequester(syncAction),
+                )
+            }
+        }
+        val rightCard: @Composable (Modifier) -> Unit = { mod ->
+            Column(
+                mod.clip(PlayerCardShape).background(PlayerCardBg)
+                    .border(.75.dp, PlayerCardBorder, PlayerCardShape)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("实时微调", style = tvTextStyle(12f, 16f, FontWeight.Medium), color = TvPlayerDesign.accent.copy(alpha = .85f))
+                if (ordinary) {
+                    TvPlayerRange("字幕大小", appearance.scale, .5f..2f, .1f, ::tvPercent,
+                        item("size", first = split).confirmTo(appearanceAction)
+                            .focusProperties { if (split) down = position }) { size ->
+                        media.editAppearance { copy(scale = size) }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Box(Modifier.weight(1f)) {
                         TvPlayerRange("字幕位置", appearance.verticalOffset, -1f..1f, .02f, ::tvSubtitlePosition,
-                            item("position", first = !ordinary && leftWidth != null).focusRequester(position)
-                                .confirmTo(areaAction).focusProperties { down = if (leftWidth == null) syncAction else earlier },
+                            item("position", first = !ordinary && split).focusRequester(position)
+                                .confirmTo(areaAction).focusProperties { down = if (!split) syncAction else earlier },
                             previewOverVideo = true) { offset ->
                             media.editAppearance { copy(verticalOffset = offset) }
                         }
@@ -433,15 +569,21 @@ private fun TvSubtitleAdjust(
                         { media.editAppearance { copy(verticalOffset = 0f) } },
                         focus.target("restore", initial == "restore", Modifier.focusProperties { left = position }))
                 }
-            }
-            TvPlayerPair(leftWidth, start = {
-                TvPlayerChoiceRow(TvPlayerRow.Choice("sync", "字幕同步", icon = Art.drawable.fileway_ic_history,
-                    selectable = false, destination = true, action = { onNavigate(TvPlayerPage.SYNC) }),
-                    item("sync").focusRequester(syncAction))
-            }) {
                 TvSubtitleTiming(media, delayMs, focus, initial, earlier, syncAction)
+                if (authored != null) Text("$authored 字幕保留原样式，可整体移动位置或调整时间。",
+                    style = tvTextStyle(12.5f, 17f), color = TvPlayerDesign.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (authored != null) TvPlayerNote("$authored 字幕保留原有样式，可整体上下移动或调整时间。")
+        }
+        if (split) {
+            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                leftCard(Modifier.width(236.dp * scale).fillMaxHeight())
+                rightCard(Modifier.weight(1f).fillMaxHeight())
+            }
+        } else {
+            TvPlayerScroll {
+                leftCard(Modifier.fillMaxWidth())
+                rightCard(Modifier.fillMaxWidth())
+            }
         }
     }
 }
@@ -456,46 +598,53 @@ private fun TvSubtitleAppearance(
     val resetAction = remember { FocusRequester() }
     val family = remember(font.typeface) { FontFamily(font.typeface ?: android.graphics.Typeface.DEFAULT) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val width = ((maxWidth - 16.dp) / 2).takeIf { maxWidth / LocalDensity.current.fontScale >= 600.dp }
-        TvPlayerScroll {
-            TvPlayerPair(width, start = {
-                TvPlayerRange("字号", appearance.scale, .5f..2f, .1f, ::tvPercent,
-                    focus.target("scale", initial == "scale", Modifier.focusRequester(focus.appearanceScale)
-                        .focusProperties { up = focus.header; down = fontAction })) { size ->
-                    media.editAppearance { copy(scale = size) }
-                }
-            }) {
-                Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+        val width = ((maxWidth - 40.dp) / 2).takeIf { maxWidth / LocalDensity.current.fontScale >= 560.dp }
+        Column(
+            Modifier.fillMaxSize().clip(PlayerCardShape).background(PlayerCardBg)
+                .border(.75.dp, PlayerCardBorder, PlayerCardShape)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            TvPlayerScroll {
+                Box(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(10.dp)).background(Color(0x550A1316))
+                    .border(.75.dp, Color.White.copy(alpha = .08f), RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center) {
                     Text("栖卷 · Aa 0123", Modifier.background(Color.Black.copy(alpha = appearance.backgroundOpacity),
-                        RoundedCornerShape(4.dp)).padding(horizontal = 8.dp),
+                        RoundedCornerShape(4.dp)).padding(horizontal = 10.dp, vertical = 2.dp),
                         style = tvTextStyle(18, 24).copy(fontFamily = family,
                             fontSize = 18.sp * appearance.scale, lineHeight = 24.sp * appearance.scale),
                         color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-            }
-            TvPlayerPair(width, start = {
-                TvPlayerChoiceRow(TvPlayerRow.Choice("font", "字体", value = font.label,
-                    destination = true, selectable = false, action = onChooseFont),
-                    focus.target("font", initial == "font", Modifier.focusRequester(fontAction)))
-            }) {
-                TvPlayerRange("底边距", appearance.bottomPadding, 0f.. .4f, .02f, ::tvPercent,
-                    focus.target("padding", initial == "padding", Modifier.focusProperties {
-                        if (width != null) up = focus.header
-                    })) { padding ->
-                    media.editAppearance { copy(bottomPadding = padding) }
+                TvPlayerPair(width, start = {
+                    TvPlayerRange("字号", appearance.scale, .5f..2f, .1f, ::tvPercent,
+                        focus.target("scale", initial == "scale", Modifier.focusRequester(focus.appearanceScale)
+                            .focusProperties { up = focus.header; down = fontAction })) { size ->
+                        media.editAppearance { copy(scale = size) }
+                    }
+                }) {
+                    TvPlayerRange("底边距", appearance.bottomPadding, 0f.. .4f, .02f, ::tvPercent,
+                        focus.target("padding", initial == "padding", Modifier.focusProperties {
+                            if (width != null) up = focus.header
+                        })) { padding ->
+                        media.editAppearance { copy(bottomPadding = padding) }
+                    }
                 }
-            }
-            TvPlayerPair(width, start = {
+                TvPlayerPair(width, start = {
+                    TvPlayerChoiceRow(TvPlayerRow.Choice("font", "字体", value = font.label,
+                        destination = true, selectable = false, action = onChooseFont),
+                        focus.target("font", initial == "font", Modifier.focusRequester(fontAction)))
+                }) {
+                    TvPlayerRange("文字背景", appearance.backgroundOpacity, 0f..1f, .05f, ::tvPercent,
+                        focus.target("background", initial == "background", Modifier.focusProperties {
+                            if (width != null) down = resetAction
+                        })) { opacity ->
+                        media.editAppearance { copy(backgroundOpacity = opacity) }
+                    }
+                }
                 TvPlayerChoiceRow(TvPlayerRow.Choice("reset", "恢复默认外观", icon = Art.drawable.fileway_ic_refresh,
                     selectable = false, action = { media.updateSubtitleAppearance(TextSubtitleAppearance()) }),
                     focus.target("reset", initial == "reset", Modifier.focusRequester(resetAction)))
-            }) {
-                TvPlayerRange("文字背景", appearance.backgroundOpacity, 0f..1f, .05f, ::tvPercent,
-                    focus.target("background", initial == "background", Modifier.focusProperties {
-                        if (width != null) down = resetAction
-                    })) { opacity ->
-                    media.editAppearance { copy(backgroundOpacity = opacity) }
-                }
             }
         }
     }
@@ -511,15 +660,36 @@ private fun TvSubtitleTiming(
         if (syncAction == null) up = focus.header
         else if (key == "earlier") left = syncAction
     })
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        TvPlaybackAction("提前 100 ms", Art.drawable.fileway_ic_arrow_back,
-            { media.player.subtitleDelay(media.player.state.value.subtitleDelayMs - 100) },
-            button("earlier").focusRequester(earlier))
-        TvButton(tvSubtitleTime(delayMs), { media.player.subtitleDelay(0) },
-            button("sync-reset").weight(1f).semantics { contentDescription = "恢复同步"; stateDescription = tvSubtitleTime(delayMs) },
-            icon = Art.drawable.fileway_ic_refresh)
-        TvPlaybackAction("延后 100 ms", Art.drawable.fileway_ic_arrow_forward,
-            { media.player.subtitleDelay(media.player.state.value.subtitleDelayMs + 100) }, button("later"))
+    Row(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0x550A1316))
+            .border(.75.dp, Color.White.copy(alpha = .08f), RoundedCornerShape(10.dp))
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TvSpeedStepButton(
+            label = "−0.1s",
+            description = "提前 100 毫秒",
+            enabled = true,
+            onClick = { media.player.subtitleDelay(media.player.state.value.subtitleDelayMs - 100) },
+            modifier = button("earlier").focusRequester(earlier).width(74.dp).height(34.dp),
+        )
+        TvSpeedActionChip(
+            label = tvSubtitleTime(delayMs),
+            onClick = { media.player.subtitleDelay(0) },
+            modifier = button("sync-reset").weight(1f).height(34.dp).semantics {
+                contentDescription = "恢复同步"; stateDescription = tvSubtitleTime(delayMs)
+            },
+        )
+        TvSpeedStepButton(
+            label = "+0.1s",
+            description = "延后 100 毫秒",
+            enabled = true,
+            onClick = { media.player.subtitleDelay(media.player.state.value.subtitleDelayMs + 100) },
+            modifier = button("later").width(74.dp).height(34.dp),
+        )
     }
 }
 
@@ -528,17 +698,24 @@ private fun TvSubtitleSync(media: TvMediaController, delayMs: Long, focus: TvPla
     val initial = focus.initialKey ?: "earlier"
     var value by remember(delayMs) { mutableStateOf((delayMs / 1000.0).toString()) }
     val parsed = parseSubtitleDelayMillis(value)
-    TvPlayerScroll {
-        Column(Modifier.widthIn(max = 520.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            TvSubtitleTiming(media, delayMs, focus, initial, remember { FocusRequester() })
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Bottom) {
-                TvField("精确延迟（秒，±600）", value, { value = it.take(16) },
-                    focus.target("delay", initial == "delay", Modifier.weight(1f)),
-                    options = KeyboardOptions(keyboardType = KeyboardType.Ascii), focusedBorderColor = PanelOutline)
-                TvButton("应用", { parsed?.let(media.player::subtitleDelay) },
-                    focus.target("apply", initial == "apply"), enabled = parsed != null)
+    Column(
+        Modifier.fillMaxSize().clip(PlayerCardShape).background(PlayerCardBg)
+            .border(.75.dp, PlayerCardBorder, PlayerCardShape)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+    ) {
+        TvPlayerScroll {
+            Column(Modifier.widthIn(max = 520.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("时间微调", style = tvTextStyle(12f, 16f, FontWeight.Medium), color = TvPlayerDesign.accent.copy(alpha = .85f))
+                TvSubtitleTiming(media, delayMs, focus, initial, remember { FocusRequester() })
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Bottom) {
+                    TvField("精确延迟（秒，±600）", value, { value = it.take(16) },
+                        focus.target("delay", initial == "delay", Modifier.weight(1f)),
+                        options = KeyboardOptions(keyboardType = KeyboardType.Ascii), focusedBorderColor = PanelOutline)
+                    TvButton("应用", { parsed?.let(media.player::subtitleDelay) },
+                        focus.target("apply", initial == "apply"), enabled = parsed != null)
+                }
+                if (parsed == null && value.isNotBlank()) TvPlayerNote("请输入 −600 到 600 之间的秒数", error = true)
             }
-            if (parsed == null && value.isNotBlank()) TvPlayerNote("请输入 −600 到 600 之间的秒数", error = true)
         }
     }
 }
@@ -1491,18 +1668,16 @@ internal fun tvTrackColumns(count: Int, available: Dp, fontScale: Float): Int =
     tracks: List<TvPlayerRow.Choice>, focus: TvPlayerPanelFocus, modifier: Modifier, audio: Boolean,
     currentAudio: String?, decoder: String?,
 ) {
+    val heroBrush = remember {
+        androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0x5A182E30), Color(0x5A0D191C)))
+    }
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-        val columns = tvTrackColumns(tracks.size, maxWidth, scale)
-        val gap = 24.dp
-        val split = audio && columns == 1 && maxWidth >= 610.dp * scale
-        val width = minOf(maxWidth, when {
-            columns == 2 -> 864.dp * scale + gap
-            split -> (maxWidth - gap) * .55f
-            audio -> 420.dp * scale
-            else -> maxWidth
-        })
-        val cellWidth = (width - gap * (columns - 1)) / columns
+        val split = audio && maxWidth >= 560.dp * scale
+        val listAvailable = if (split) maxWidth - 216.dp * scale - 14.dp else maxWidth - 28.dp
+        val columns = tvTrackColumns(tracks.size, listAvailable, scale)
+        val gap = 10.dp
+        val cellWidth = (listAvailable - 28.dp - gap * (columns - 1)) / columns
         val keys = tracks.map { it.key }
         val requesters = remember(keys) { keys.associateWith { FocusRequester() } }
         val active = tracks.filter { it.enabled }.map { it.key }.toSet()
@@ -1525,44 +1700,78 @@ internal fun tvTrackColumns(count: Int, available: Dp, fontScale: Float): Int =
         fun target(index: Int) = tracks.getOrNull(index)?.key?.takeIf { it in active }?.let(requesters::getValue)
         val chrome = focus.initialKey?.let { it.startsWith("header/") || it.startsWith("group/") } == true
         val scroll = rememberScrollState()
-        CompositionLocalProvider(LocalBringIntoViewSpec provides FullRowVisibility) {
-            if (split) Column(Modifier.align(Alignment.CenterStart).width(maxWidth - gap - width)
-                .padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("音轨选择", style = tvTextStyle(16, 22, FontWeight.Medium), color = TvPlayerDesign.accent)
-                Text(currentAudio ?: "未选择音轨", style = tvTextStyle(21, 29, FontWeight.Medium),
-                    maxLines = 2, color = TvPlayerDesign.text, overflow = TextOverflow.Ellipsis)
-                if (decoder != null && currentAudio != null && currentAudio != "已关闭") {
-                    Text(decoder, style = tvTextStyle(14, 20), color = TvPlayerDesign.secondary,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val countLabel = "共 ${tracks.count { it.key != "off" && it.key != "audio/off" && !it.key.endsWith("/-1") }} 条"
+        @Composable fun TrackCard(mod: Modifier) {
+            Column(
+                mod.clip(PlayerCardShape).background(PlayerCardBg)
+                    .border(.75.dp, PlayerCardBorder, PlayerCardShape)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(if (audio) "可选音轨" else "可选字幕",
+                        style = tvTextStyle(12f, 16f, FontWeight.Medium), color = TvPlayerDesign.accent.copy(alpha = .85f))
+                    Text(countLabel, style = tvTextStyle(12f, 16f), color = TvPlayerDesign.secondary)
                 }
-            }
-            Column(Modifier.align(if (split) Alignment.CenterEnd else Alignment.CenterStart)
-                .width(width).heightIn(min = if (audio) 0.dp else minOf(160.dp, maxHeight))
-                .verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (audio && !split) Text("音轨选择", style = tvTextStyle(16, 22, FontWeight.Medium), color = TvPlayerDesign.secondary)
-                tracks.chunked(columns).forEachIndexed { rowIndex, row ->
-                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                        row.forEachIndexed { column, track ->
-                            key(track.key) {
-                                val index = rowIndex * columns + column
-                                TvPlayerChoiceRow(track, focus.target(track.key, track.key == preferred && !chrome,
-                                    Modifier.width(cellWidth).fillMaxHeight()
-                                        .focusRequester(requesters.getValue(track.key))
-                                        .focusProperties {
-                                            left = if (column > 0) target(index - 1) ?: FocusRequester.Cancel
-                                                else if (focus.hasSection) focus.section else FocusRequester.Cancel
-                                            right = if (column + 1 < row.size) target(index + 1) ?: FocusRequester.Cancel
-                                                else FocusRequester.Cancel
-                                            up = target(index - columns) ?: if (rowIndex == 0 && focus.hasHeader) focus.header else FocusRequester.Cancel
-                                            down = target(index + columns)
-                                                ?: target((rowIndex + 1) * columns)
-                                                ?: FocusRequester.Default
-                                        }), trackWidth = cellWidth)
+                CompositionLocalProvider(LocalBringIntoViewSpec provides FullRowVisibility) {
+                    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        tracks.chunked(columns).forEachIndexed { rowIndex, row ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                                row.forEachIndexed { column, track ->
+                                    key(track.key) {
+                                        val index = rowIndex * columns + column
+                                        TvPlayerChoiceRow(track, focus.target(track.key, track.key == preferred && !chrome,
+                                            Modifier.weight(1f).heightIn(min = 48.dp)
+                                                .focusRequester(requesters.getValue(track.key))
+                                                .focusProperties {
+                                                    left = if (column > 0) target(index - 1) ?: FocusRequester.Cancel
+                                                        else if (focus.hasSection) focus.section else FocusRequester.Cancel
+                                                    right = if (column + 1 < row.size) target(index + 1) ?: FocusRequester.Cancel
+                                                        else FocusRequester.Cancel
+                                                    up = target(index - columns) ?: if (rowIndex == 0 && focus.hasHeader) focus.header else FocusRequester.Cancel
+                                                    down = target(index + columns)
+                                                        ?: target((rowIndex + 1) * columns)
+                                                        ?: FocusRequester.Default
+                                                }), trackWidth = cellWidth.coerceAtLeast(120.dp))
+                                    }
+                                }
+                                if (row.size < columns) repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                             }
                         }
                     }
                 }
             }
+        }
+        if (split) {
+            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Column(
+                    Modifier.width(216.dp * scale).fillMaxHeight()
+                        .clip(PlayerCardShape).background(heroBrush)
+                        .border(.75.dp, Color.White.copy(alpha = .10f), PlayerCardShape)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("当前音轨", style = tvTextStyle(12.5f, 17f, FontWeight.Medium), color = TvPlayerDesign.secondary)
+                    Text(currentAudio ?: "未选择音轨",
+                        style = tvTextStyle(20, 27, FontWeight.Medium),
+                        color = if (currentAudio != null && currentAudio != "已关闭") TvPlayerDesign.accent else TvPlayerDesign.text,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (decoder != null && currentAudio != null && currentAudio != "已关闭") {
+                            Box(Modifier.clip(CircleShape).background(Color.White.copy(alpha = .08f))
+                                .border(.75.dp, Color.White.copy(alpha = .10f), CircleShape)
+                                .padding(horizontal = 10.dp, vertical = 4.dp)) {
+                                Text(decoder, style = tvTextStyle(12, 16, FontWeight.Medium), color = TvPlayerDesign.secondary, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+                TrackCard(Modifier.weight(1f).fillMaxHeight())
+            }
+        } else {
+            TrackCard(Modifier.fillMaxSize())
         }
     }
 }
@@ -1757,12 +1966,11 @@ internal fun tvAudioInfo(state: TvMediaState, player: PlayerState): String? {
                 }
             }
         }
-        val width = ((maxWidth - 16.dp - 24.dp) / 2).takeIf { twoColumns }
-        Column(Modifier.fillMaxSize().padding(end = 16.dp).verticalScroll(scroll),
-            verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            TvPlayerPair(width, 24.dp, Alignment.Top, { Source() }, { Output() })
-            Box(Modifier.fillMaxWidth().height(1.dp).background(TvPlayerDesign.divider))
-            TvPlayerPair(width, 24.dp, Alignment.Top, { FileDetails() }, { Buffering() })
+        val width = ((maxWidth - 16.dp - 12.dp) / 2).takeIf { twoColumns }
+        Column(Modifier.fillMaxSize().padding(end = 14.dp).verticalScroll(scroll),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            TvPlayerPair(width, 12.dp, Alignment.Top, { Source() }, { Output() })
+            TvPlayerPair(width, 12.dp, Alignment.Top, { FileDetails() }, { Buffering() })
         }
         val maxScroll = scroll.maxValue
         if (maxScroll in 1 until Int.MAX_VALUE || focused) {
@@ -1782,8 +1990,13 @@ internal fun tvAudioInfo(state: TvMediaState, player: PlayerState): String? {
 }
 
 @Composable private fun TvPlayerInfoGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(title, Modifier.padding(bottom = 2.dp), style = tvTextStyle(18, 26, FontWeight.Medium), color = TvPlayerDesign.accent)
+    Column(
+        Modifier.fillMaxWidth().clip(PlayerCardShape).background(PlayerCardBg)
+            .border(.75.dp, PlayerCardBorder, PlayerCardShape)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(title, Modifier.padding(bottom = 2.dp), style = tvTextStyle(12.5f, 17f, FontWeight.Medium), color = TvPlayerDesign.accent.copy(alpha = .9f))
         content()
     }
 }
