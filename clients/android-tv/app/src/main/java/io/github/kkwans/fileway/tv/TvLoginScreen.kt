@@ -131,7 +131,7 @@ import io.github.kkwans.nasfilebrowser.data.*
                 when(page) {
                     "servers" -> {
                         item { Text("选择服务器",style=MaterialTheme.typography.titleMedium) }
-                        if(state.savedLogin) item { TvButton("重新连接",model::restoreLogin,Modifier.fillMaxWidth(),icon=Art.drawable.fileway_ic_server) }
+                        if(state.savedLogin) item { TvButton("重新连接",model::restoreLogin,icon=Art.drawable.fileway_ic_server) }
                         if(profiles.isNotEmpty()) {
                             item { Text("已保存",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurface.copy(alpha=.6f)) }
                             items(profiles,key={"saved/"+it.id}){profile->TvServerRow(profile.name,profile.address){choose(profile.name,profile.address,profile)}}
@@ -140,7 +140,7 @@ import io.github.kkwans.nasfilebrowser.data.*
                         items(results.servers,key={"lan/"+it.address}){server->TvServerRow(server.name,server.address){choose(server.name,server.address)}}
                         if(results.searching) item { Text("正在搜索…",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurface.copy(alpha=.6f)) }
                         else if(results.servers.isEmpty()) item { Text(results.error?:"未找到服务器",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurface.copy(alpha=.65f)) }
-                        if(!permitted)item { TvButton("允许访问局域网",{permission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)},Modifier.fillMaxWidth()) }
+                        if(!permitted)item { TvButton("允许访问局域网",{permission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)}) }
                         item { Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                             TvButton("重新搜索",{results=LanDiscoveryState();scan++},icon=Art.drawable.fileway_ic_refresh)
                             TvButton("手动添加",{page="address"},icon=Art.drawable.fileway_ic_add)
@@ -149,14 +149,14 @@ import io.github.kkwans.nasfilebrowser.data.*
                     "address" -> {
                         item { Text("添加服务器",style=MaterialTheme.typography.titleMedium) }
                         item { TvField("服务地址",address,{address=it;selected=null},options=KeyboardOptions(keyboardType=KeyboardType.Uri)) }
-                        item { TvButton("继续",{page="credentials"},Modifier.fillMaxWidth(),enabled=address.isNotBlank()) }
+                        item { TvButton("继续",{page="credentials"},enabled=address.isNotBlank()) }
                     }
                     else -> {
                         item { Text(name,style=MaterialTheme.typography.titleMedium) }
                         item { TvField("账号",username,{username=it}) }
                         item { TvField("密码",password,{password=it},password=!showPassword,options=KeyboardOptions(keyboardType=KeyboardType.Password)) }
                         item { TvButton(if(showPassword)"隐藏密码" else "显示密码",{showPassword=!showPassword}) }
-                        item { TvButton(if(state.busy)"正在登录…" else "登录",{model.login(address.trim(),username.trim(),password,selected?:ServerProfile(name=name,address=address))},Modifier.fillMaxWidth(),enabled=!state.busy&&username.isNotBlank()) }
+                        item { TvButton(if(state.busy)"正在登录…" else "登录",{model.login(address.trim(),username.trim(),password,selected?:ServerProfile(name=name,address=address))},enabled=!state.busy&&username.isNotBlank()) }
                     }
                 }
                 state.error?.let{message->item { Text(message,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.error) }}

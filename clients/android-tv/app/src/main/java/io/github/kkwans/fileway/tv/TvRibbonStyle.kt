@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -20,7 +21,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -142,24 +142,18 @@ internal fun TvRibbonAction(
         quiet || primary -> Color.Transparent
         else -> LocalTvSurfaces.current.outline
     }
-    Surface(
-        onClick = onClick, enabled = active, interactionSource = interaction,
+    // Use a non-clipping Box instead of TV Surface so the 3dp outer focus halo renders unclipped
+    // while keeping the button fill strictly flush-left. Compose clickable owns pointer + D-pad input.
+    Box(
         modifier = modifier.then(if (iconLabel != null) Modifier.size(48.dp) else Modifier.heightIn(min = 48.dp))
-            .tvTouch(onClick, active, interaction).hoverable(interaction, enabled = active)
+            .hoverable(interaction, enabled = active)
             .focusProperties { canFocus = active }.semantics {
-                role = Role.Button
                 this.selected = selected
                 if (iconLabel != null) contentDescription = iconLabel
-            },
-        shape = ClickableSurfaceDefaults.shape(RectangleShape),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = 1f),
-        border = ClickableSurfaceDefaults.border(focusedBorder = Border.None),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = Color.Transparent, contentColor = foreground,
-            focusedContainerColor = Color.Transparent, focusedContentColor = foreground,
-            pressedContainerColor = Color.Transparent, pressedContentColor = foreground,
-            disabledContainerColor = Color.Transparent, disabledContentColor = foreground,
-        ),
+            }
+            .clickable(interactionSource = interaction, indication = null, enabled = active,
+                role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
         val buttonShape = if (iconLabel != null) CircleShape else RoundedCornerShape(10.dp)
         val geometry = if (iconLabel != null) Modifier.wrapContentSize().size(41.5.dp) else

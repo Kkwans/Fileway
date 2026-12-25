@@ -161,10 +161,10 @@ private fun PauseCredits(model: TvModel, catalog: TvPlayerCatalog, people: List<
             if (!endpoint.isNullOrBlank()) {
                 val request = remember(catalog, endpoint) { catalog.art.forEndpoint(endpoint).request }
                 AsyncImage(request, contentDescription = null, imageLoader = model.imageLoader,
-                    modifier = Modifier.size(40.dp).clip(CircleShape).background(TvPlayerDesign.raised),
+                    modifier = Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)).background(TvPlayerDesign.raised),
                     error = painterResource(Art.drawable.fileway_ic_person), contentScale = ContentScale.Crop)
             } else {
-                Box(Modifier.size(40.dp).clip(CircleShape).background(TvPlayerDesign.raised),
+                Box(Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)).background(TvPlayerDesign.raised),
                     contentAlignment = Alignment.Center) {
                     Icon(painterResource(Art.drawable.fileway_ic_person), null, Modifier.size(22.dp),
                         tint = TvPlayerDesign.secondary)

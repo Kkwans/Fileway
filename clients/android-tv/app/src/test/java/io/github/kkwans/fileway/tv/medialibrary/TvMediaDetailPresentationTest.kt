@@ -108,4 +108,15 @@ class TvMediaDetailPresentationTest {
         assertEquals("网络片源", source.copy(kind = TvMediaSourceKind.NETWORK, qualityLabel = null,
             locationLabel = "", fileName = null).sourceTitle())
     }
+
+    @Test
+    fun techTagsMapCommonResolutionsFilterRawPixelFormatsAndCapAtThree() {
+        assertEquals(listOf("1080P", "HEVC", "5.1"),
+            tvDetailTechTags(listOf("1920×1080", "HEVC", "YUV420P", "5.1", "HDR10")))
+        assertEquals(listOf("4K", "AV1"),
+            tvDetailTechTags(listOf("3840x2160", "AV1", "nv12", "4K")))
+        assertEquals(listOf("2K", "720P"),
+            tvDetailTechTags(listOf("2560×1440", "1280×720", "RGB24")))
+        assertEquals(listOf("YUV420P"), tvDetailTechTags(listOf("YUV420P")))
+    }
 }

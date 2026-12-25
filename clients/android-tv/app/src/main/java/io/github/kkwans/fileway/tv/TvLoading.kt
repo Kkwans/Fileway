@@ -222,7 +222,7 @@ internal fun TvLoadingSkeleton(layout: TvSkeleton, modifier: Modifier = Modifier
         fun actions(x: Float, y: Float, vararg widths: Int) {
             var left = x
             for (w in widths) {
-                block(left, y, w.toFloat(), 42f, 21f, true)
+                block(left, y, w.toFloat(), 42f, 10f, true)
                 left += w + 9f
             }
         }

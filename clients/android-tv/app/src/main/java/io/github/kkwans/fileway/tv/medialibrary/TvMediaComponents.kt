@@ -28,6 +28,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -296,9 +297,10 @@ internal fun MediaArtwork(
         if (request == null || failed) {
             if (!decorative && !fallbackTitle.isNullOrBlank()) {
                 Column(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(colors.raised, colors.surface, colors.canvas)))
-                    .padding(FilewayMediaSpace.Tv.content).clearAndSetSemantics { },
-                    verticalArrangement = Arrangement.SpaceBetween) {
-                    Text("暂无海报", style = MediaType.secondary, color = colors.secondary)
+                    .padding(start = FilewayMediaSpace.Tv.content, end = FilewayMediaSpace.Tv.content,
+                        top = FilewayMediaSpace.Tv.content + 26.dp, bottom = 36.dp).clearAndSetSemantics { },
+                    verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)) {
+                    Text("暂无海报", style = MediaType.secondary, color = colors.secondary.copy(alpha = .75f))
                     Text(fallbackTitle, style = MediaType.itemTitle, color = colors.text, maxLines = 3,
                         overflow = TextOverflow.Ellipsis)
                 }
@@ -470,7 +472,15 @@ internal fun MediaSectionTitle(title: String, action: String? = null, onAction: 
             minHeight = 0.dp,
         ),
     ) {
-        if (action != null && onAction != null) MediaQuietAction(action, onAction, icon = Art.drawable.fileway_ic_arrow_forward)
+        if (action != null && onAction != null) TvRibbonAction(onAction, quiet = true) {
+            Text(action, style = tvTextStyle(14.5f, 20f, FontWeight.Medium))
+            Spacer(Modifier.width(2.dp))
+            Icon(
+                painterResource(Art.drawable.fileway_ic_expand_more),
+                null,
+                Modifier.size(17.dp).rotate(-90f),
+            )
+        }
     }
 }
 

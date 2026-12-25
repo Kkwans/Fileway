@@ -196,7 +196,7 @@ private fun RibbonItem(
             if (hint && show) {
                 // Fit the label inside the 24 dp gutter above the page's first row.
                 Text(destination.title, style = tvTextStyle(13f, 17f, FontWeight.Medium), maxLines = 1,
-                    color = palette.text, modifier = Modifier.offset(y = 33.5.dp)
+                    color = palette.text, modifier = Modifier.offset(y = 29.5.dp)
                         .wrapContentWidth(if (destination == TvDestination.SETTINGS) Alignment.End
                             else Alignment.CenterHorizontally, unbounded = true)
                         .background(palette.surface, CircleShape).padding(horizontal = 8.dp, vertical = 1.dp))
