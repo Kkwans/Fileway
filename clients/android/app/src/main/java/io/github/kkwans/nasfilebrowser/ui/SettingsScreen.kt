@@ -57,6 +57,7 @@ import io.github.kkwans.nasfilebrowser.data.ConnectionMode
 import io.github.kkwans.nasfilebrowser.data.PlayerHudCorner
 import io.github.kkwans.nasfilebrowser.data.PlayerHudMode
 import io.github.kkwans.nasfilebrowser.data.PlayerHudSettings
+import io.github.kkwans.nasfilebrowser.data.PlayerTimeReadoutKind
 import io.github.kkwans.nasfilebrowser.data.ReducedMotionPreference
 import io.github.kkwans.nasfilebrowser.core.NetworkState
 import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewaySplitWorkspace
@@ -491,6 +492,50 @@ private fun VideoPlaybackSettingsGroup(
                 saveHud(hudSettings.copy(clockCorner = corner, speedCorner = adjustedSpeedCorner))
             },
         )
+        if (hudSettings.clockMode != PlayerHudMode.OFF) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("时间内容", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                    modifier = Modifier.padding(end = 4.dp))
+                PlayerTimeReadoutKind.entries.forEach { kind ->
+                    val selected = hudSettings.timeKind == kind
+                    TabletOptionTile(
+                        title = kind.label,
+                        subtitle = if (kind == PlayerTimeReadoutKind.SYSTEM_TIME) "当前系统时间" else "播放 / 总时长",
+                        selected = selected,
+                        onClick = { saveHud(hudSettings.copy(timeKind = kind)) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
+        HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant.copy(alpha = 0.45f))
+
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .toggleable(
+                    value = hudSettings.bottomProgressBar,
+                    role = Role.Switch,
+                    onValueChange = { enabled ->
+                        saveHud(hudSettings.copy(bottomProgressBar = enabled))
+                    },
+                )
+                .heightIn(min = 58.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("底部常驻进度条", style = MaterialTheme.typography.bodyMedium)
+                Text("隐藏控件时在画面底部显示细进度条", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
+            FilewaySwitch(checked = hudSettings.bottomProgressBar, onCheckedChange = null)
+        }
     }
 }
 

@@ -35,12 +35,34 @@ enum class PlayerHudCorner(val label: String) {
     TOP_START("左上角"), TOP_END("右上角")
 }
 
+enum class PlayerTimeReadoutKind(val label: String) {
+    SYSTEM_TIME("系统时间"), PLAYBACK_PROGRESS("播放进度")
+}
+
 data class PlayerHudSettings(
     val speedMode: PlayerHudMode = PlayerHudMode.WITH_CONTROLS,
     val speedCorner: PlayerHudCorner = PlayerHudCorner.TOP_END,
     val clockMode: PlayerHudMode = PlayerHudMode.OFF,
     val clockCorner: PlayerHudCorner = PlayerHudCorner.TOP_START,
+    val timeKind: PlayerTimeReadoutKind = PlayerTimeReadoutKind.SYSTEM_TIME,
+    val bottomProgressBar: Boolean = false,
 )
+
+fun formatPlaybackProgressReadout(positionMs: Long, durationMs: Long): String? {
+    if (durationMs <= 0L) return null
+    val posSec = positionMs.coerceIn(0L, durationMs) / 1000L
+    val durSec = durationMs / 1000L
+    val useHours = durSec >= 3600L
+    fun fmt(sec: Long): String {
+        val h = sec / 3600L
+        val m = (sec % 3600L) / 60L
+        val s = sec % 60L
+        val mm = m.toString().padStart(2, '0')
+        val ss = s.toString().padStart(2, '0')
+        return if (useHours) "$h:$mm:$ss" else "$mm:$ss"
+    }
+    return "${fmt(posSec)} / ${fmt(durSec)}"
+}
 
 /** Device preference; no account, token or playback snapshot is stored here. */
 class PlaybackPreferences(context: Context, defaultVideoDecodePolicy: VideoDecodePolicy = VideoDecodePolicy.AUTO) {
@@ -126,6 +148,8 @@ class PlaybackPreferences(context: Context, defaultVideoDecodePolicy: VideoDecod
             speedCorner = PlayerHudCorner.entries.firstOrNull { it.name == prefs.getString("hud_speed_corner", null) } ?: PlayerHudCorner.TOP_END,
             clockMode = PlayerHudMode.entries.firstOrNull { it.name == prefs.getString("hud_clock_mode", null) } ?: PlayerHudMode.OFF,
             clockCorner = PlayerHudCorner.entries.firstOrNull { it.name == prefs.getString("hud_clock_corner", null) } ?: PlayerHudCorner.TOP_START,
+            timeKind = PlayerTimeReadoutKind.entries.firstOrNull { it.name == prefs.getString("hud_time_kind", null) } ?: PlayerTimeReadoutKind.SYSTEM_TIME,
+            bottomProgressBar = prefs.getBoolean("hud_bottom_progress_bar", false),
         ),
     )
     val hudSettings = hudMutable.asStateFlow()
@@ -137,6 +161,8 @@ class PlaybackPreferences(context: Context, defaultVideoDecodePolicy: VideoDecod
                     .putString("hud_speed_corner", value.speedCorner.name)
                     .putString("hud_clock_mode", value.clockMode.name)
                     .putString("hud_clock_corner", value.clockCorner.name)
+                    .putString("hud_time_kind", value.timeKind.name)
+                    .putBoolean("hud_bottom_progress_bar", value.bottomProgressBar)
                     .commit(),
             ) { "无法保存画面信息显示设置" }
             hudMutable.value = value

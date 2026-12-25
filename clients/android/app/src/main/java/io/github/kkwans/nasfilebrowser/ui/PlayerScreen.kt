@@ -47,6 +47,8 @@ import io.github.kkwans.nasfilebrowser.data.VideoDecodePolicy
 import io.github.kkwans.nasfilebrowser.data.PlayerHudCorner
 import io.github.kkwans.nasfilebrowser.data.PlayerHudMode
 import io.github.kkwans.nasfilebrowser.data.PlayerHudSettings
+import io.github.kkwans.nasfilebrowser.data.PlayerTimeReadoutKind
+import io.github.kkwans.nasfilebrowser.data.formatPlaybackProgressReadout
 import io.github.kkwans.nasfilebrowser.data.PlayerLevelLayout
 import io.github.kkwans.nasfilebrowser.data.VideoPictureAdjustments
 import io.github.kkwans.nasfilebrowser.data.VideoPicturePhase
@@ -316,6 +318,10 @@ private tailrec fun Context.activity(): Activity? = when (this) {
     }
     val hudSettings by model.playbackPreferences.hudSettings.collectAsStateWithLifecycle()
     val deviceTime = rememberPlayerClock()
+    val resolvedTimeText = when (hudSettings.timeKind) {
+        PlayerTimeReadoutKind.SYSTEM_TIME -> deviceTime
+        PlayerTimeReadoutKind.PLAYBACK_PROGRESS -> formatPlaybackProgressReadout(state.positionMs, state.durationMs)
+    }
     val feedback = remember(file.mediaKey) { SnackbarHostState() }
     val notices = rememberFilewayNotices(feedback)
     var subtitleFooterHeight by remember { mutableIntStateOf(0) }
@@ -952,13 +958,33 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                 }
                             }
                             if (latestHudSettings.clockMode == PlayerHudMode.ALWAYS) {
-                                PlayerCornerReadout(
-                                    text = latestDeviceTime,
-                                    modifier = Modifier
-                                        .align(if (latestHudSettings.clockCorner == PlayerHudCorner.TOP_START) Alignment.TopStart else Alignment.TopEnd)
-                                        .then(cornerInsets)
-                                        .padding(horizontal = 14.dp).padding(top = topBarHeight + 10.dp),
-                                )
+                                val cornerTimeText = when (latestHudSettings.timeKind) {
+                                    PlayerTimeReadoutKind.SYSTEM_TIME -> latestDeviceTime
+                                    PlayerTimeReadoutKind.PLAYBACK_PROGRESS -> formatPlaybackProgressReadout(liveState.positionMs, liveState.durationMs)
+                                }
+                                cornerTimeText?.let { text ->
+                                    PlayerCornerReadout(
+                                        text = text,
+                                        modifier = Modifier
+                                            .align(if (latestHudSettings.clockCorner == PlayerHudCorner.TOP_START) Alignment.TopStart else Alignment.TopEnd)
+                                            .then(cornerInsets)
+                                            .padding(horizontal = 14.dp).padding(top = topBarHeight + 10.dp),
+                                    )
+                                }
+                            }
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = !controlsVisibleNow && latestHudSettings.bottomProgressBar && liveState.durationMs > 0L,
+                                enter = fadeIn(tween(150)),
+                                exit = fadeOut(tween(120)),
+                                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                            ) {
+                                val progress = (liveState.positionMs.toFloat() / liveState.durationMs.toFloat()).coerceIn(0f, 1f)
+                                val buffered = (liveState.bufferedPositionMs.toFloat() / liveState.durationMs.toFloat()).coerceIn(progress, 1f)
+                                Box(Modifier.fillMaxWidth().height(2.dp).background(Color.Black.copy(alpha = 0.30f))) {
+                                    Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.14f)))
+                                    if (buffered > 0f) Box(Modifier.fillMaxHeight().fillMaxWidth(buffered).background(Color.White.copy(alpha = 0.24f)))
+                                    if (progress > 0f) Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(Color.White.copy(alpha = 0.65f)))
+                                }
                             }
                         }
                         if (!isPip && (isFullscreen || !isTabletStage) && (controlsVisibleNow || touchLocked)) {
@@ -1331,10 +1357,12 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                             networkStatus?.let { PlayerNetworkStatus(it) }
                                         }
                                         if (hudSettings.clockMode == PlayerHudMode.WITH_CONTROLS) {
-                                            PlayerHudClockText(
-                                                time = deviceTime,
-                                                color = if (useHostChrome) hostColors.onSurfaceVariant else Color.White.copy(alpha = 0.88f),
-                                            )
+                                            resolvedTimeText?.let { timeText ->
+                                                PlayerHudClockText(
+                                                    time = timeText,
+                                                    color = if (useHostChrome) hostColors.onSurfaceVariant else Color.White.copy(alpha = 0.88f),
+                                                )
+                                            }
                                         }
                                         if (onExpandLeftPane != null) {
                                             PlayerIcon(R.drawable.ic_close, "关闭视频播放", model::leavePlayer)
@@ -1790,7 +1818,9 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                         networkStatus?.let { PlayerNetworkStatus(it) }
                                     }
                                     if (hudSettings.clockMode == PlayerHudMode.WITH_CONTROLS) {
-                                        PlayerHudClockText(deviceTime, color = Color.White.copy(alpha = 0.88f))
+                                        resolvedTimeText?.let { timeText ->
+                                            PlayerHudClockText(timeText, color = Color.White.copy(alpha = 0.88f))
+                                        }
                                     }
                                     PlayerTvHandoffIcon(model, file, client.previewScope, enabled = controlsEnabled)
                                         PlayerIcon(R.drawable.ic_info, "播放信息", { touch(); sheet = PlayerSheet.SOURCE })
@@ -1835,7 +1865,9 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                                     networkStatus?.let { PlayerNetworkStatus(it) }
                                                 }
                                                 if (hudSettings.clockMode == PlayerHudMode.WITH_CONTROLS) {
-                                                    PlayerHudClockText(deviceTime, color = Color.White)
+                                                    resolvedTimeText?.let { timeText ->
+                                                        PlayerHudClockText(timeText, color = Color.White)
+                                                    }
                                                 }
                                                 PlayerTvHandoffIcon(model, file, client.previewScope, enabled = controlsEnabled)
                                                 PlayerIcon(R.drawable.ic_info, "播放信息", { touch(); sheet = PlayerSheet.SOURCE })
@@ -2553,7 +2585,7 @@ internal fun formatTransferSpeed(bps: Long): String = when {
             )
             HorizontalDivider(thickness = 0.5.dp, color = Color.White.copy(alpha = 0.08f))
             PlayerHudOptionBlock(
-                title = "当前时间",
+                title = "画面时间",
                 mode = settings.clockMode,
                 corner = settings.clockCorner,
                 onMode = { onUpdate(settings.copy(clockMode = it)) },
@@ -2567,6 +2599,60 @@ internal fun formatTransferSpeed(bps: Long): String = when {
                     )
                 },
             )
+            if (settings.clockMode != PlayerHudMode.OFF) {
+                val primary = FilewayTheme.colors.primary
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "时间内容",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.56f),
+                        modifier = Modifier.padding(end = 4.dp),
+                    )
+                    PlayerTimeReadoutKind.entries.forEach { option ->
+                        val selected = option == settings.timeKind
+                        Surface(
+                            onClick = { onUpdate(settings.copy(timeKind = option)) },
+                            modifier = Modifier.weight(1f).heightIn(min = 34.dp),
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (selected) primary.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.04f),
+                            border = BorderStroke(0.5.dp, if (selected) primary.copy(alpha = 0.52f) else Color.White.copy(alpha = 0.08f)),
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                                Text(
+                                    option.label,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    ),
+                                    color = if (selected) Color.White else Color.White.copy(alpha = 0.68f),
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalDivider(thickness = 0.5.dp, color = Color.White.copy(alpha = 0.08f))
+            Surface(
+                onClick = { onUpdate(settings.copy(bottomProgressBar = !settings.bottomProgressBar)) },
+                shape = RoundedCornerShape(10.dp),
+                color = Color.White.copy(alpha = 0.035f),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text("底部常驻进度条", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium), color = Color.White.copy(alpha = 0.90f))
+                        Text("隐藏控件时显示细进度条", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.55f))
+                    }
+                    FilewaySwitch(checked = settings.bottomProgressBar, onCheckedChange = null)
+                }
+            }
         }
     }
 }
