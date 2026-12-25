@@ -800,7 +800,7 @@ public sealed partial class CinemaWindow
         if (!string.IsNullOrWhiteSpace(info)) footer.Children.Add(secondary);
         var button = new Button { Content = tile, Padding = new Thickness(0), BorderThickness = new Thickness(0),
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            VerticalContentAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Top, VerticalContentAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Stretch,
             CornerRadius = new CornerRadius(10) };
         button.Style = (Style)Root.Resources["CinemaEpisodeArtworkButtonStyle"];
         if (isEpisode) BindArtworkOutline(button, visual);

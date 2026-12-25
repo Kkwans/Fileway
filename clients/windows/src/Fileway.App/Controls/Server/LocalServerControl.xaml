@@ -61,7 +61,7 @@
 
    <!-- 状态卡片：图标块 + 状态标题 + 等宽详情行 + 右侧动作（主按钮永远在最右） -->
    <Border x:Name="StatusCard" Style="{StaticResource FwFormCardStyle}" Visibility="Collapsed">
-    <Grid ColumnSpacing="14" RowSpacing="10">
+    <Grid x:Name="StatusCardGrid" ColumnSpacing="14" RowSpacing="0">
      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
      <Border Width="36" Height="36" CornerRadius="10" Style="{StaticResource FwIconTileStyle}" VerticalAlignment="Center">
@@ -100,7 +100,7 @@
      <TextBlock x:Name="DeploymentBlockReason" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.AutomationId="LocalServerDeploymentBlockReason"/>
     </StackPanel>
     <StackPanel x:Name="DeploymentForm" Grid.Row="1" Grid.ColumnSpan="2" Margin="0,14,0,0" Spacing="14">
-     <Grid x:Name="ScopeChoices" ColumnSpacing="16" RowSpacing="14">
+     <Grid x:Name="ScopeChoices" ColumnSpacing="16" RowSpacing="0">
       <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
       <StackPanel x:Name="AccessChoices" Spacing="5">
@@ -131,12 +131,12 @@
        <TextBox x:Name="AccountBox" Height="36" MinHeight="36" Style="{StaticResource FwTextBoxStyle}" AutomationProperties.Name="管理员用户名"/>
       </StackPanel>
      </Grid>
-     <Grid ColumnSpacing="12" RowSpacing="6">
+     <Grid ColumnSpacing="8" RowSpacing="6">
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="36"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
       <TextBlock Style="{StaticResource FwCaptionTextStyle}" Text="管理员密码"/>
       <PasswordBox x:Name="SecretBox" Grid.Row="1" Height="36" MinHeight="36" PasswordRevealMode="Hidden" PlaceholderText="编辑时留空保留当前密码" Style="{StaticResource FwPasswordBoxStyle}" AutomationProperties.Name="管理员密码"/>
-      <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+      <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
        <Button x:Name="RevealSecretButton" Click="RevealSecret_Click" Style="{StaticResource FwIconButtonStyle}" Width="36" Height="36" ToolTipService.ToolTip="显示密码" AutomationProperties.Name="显示管理员密码"><ui:LucideIcon IconName="eye" Width="18" Height="18"/></Button>
        <Button x:Name="RegenerateButton" Click="Regenerate_Click" Style="{StaticResource FwIconButtonStyle}" Width="36" Height="36" ToolTipService.ToolTip="重新生成密码" AutomationProperties.Name="重新生成管理员密码"><ui:LucideIcon IconName="arrows-clockwise" Width="18" Height="18"/></Button>
       </StackPanel>
@@ -147,11 +147,11 @@
       <TextBlock x:Name="LanEndpointsText" Style="{StaticResource FwCodeCaptionTextStyle}" TextWrapping="Wrap" AutomationProperties.AutomationId="LanEndpointsText"/>
      </StackPanel>
     </StackPanel>
-    <Grid Grid.Row="2" Grid.ColumnSpan="2" Padding="14,12" CornerRadius="8" Background="{ThemeResource FwNavSelectedBackgroundBrush}" Margin="0,16,0,0" RowSpacing="10" ColumnSpacing="12">
+    <Grid x:Name="DeployFooterGrid" Grid.Row="2" Grid.ColumnSpan="2" Padding="14,12" CornerRadius="8" Background="{ThemeResource FwNavSelectedBackgroundBrush}" Margin="0,16,0,0" RowSpacing="0" ColumnSpacing="12">
      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
      <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
      <TextBlock x:Name="ScopeSummary" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.AutomationId="ServerScopeSummary" AutomationProperties.LiveSetting="Polite"/>
-     <StackPanel x:Name="DeployActions" Grid.Column="1" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+     <StackPanel x:Name="DeployActions" Grid.Column="1" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" VerticalAlignment="Center">
       <Button x:Name="DiscardButton" Content="取消更改" Click="Discard_Click" Style="{StaticResource FwSecondaryButtonStyle}" ToolTipService.ToolTip="恢复上一次保存的设置"/>
       <Button x:Name="DeployButton" Content="部署并启动" Click="Deploy_Click" Style="{StaticResource FwPrimaryButtonStyle}" IsEnabled="False" AutomationProperties.Name="部署并启动本地服务端"/>
      </StackPanel>
@@ -160,7 +160,7 @@
   </Border>
 
   <!-- 已部署：本机构建 + 启动与账号；窄窗口改为整宽两行 -->
-  <Grid Grid.Row="3" x:Name="DetailGrid" ColumnSpacing="12" RowSpacing="12" Visibility="Collapsed">
+  <Grid Grid.Row="3" x:Name="DetailGrid" ColumnSpacing="12" RowSpacing="0" Visibility="Collapsed">
    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition x:Name="DetailSecondColumn" Width="*"/></Grid.ColumnDefinitions>
    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
    <Border x:Name="BuildCard" Style="{StaticResource FwFormCardStyle}">
@@ -168,7 +168,7 @@
      <TextBlock Text="本机构建" FontSize="15" FontWeight="SemiBold" Foreground="{ThemeResource FwTextPrimaryBrush}"/>
      <Grid ColumnSpacing="10" RowSpacing="8">
       <Grid.ColumnDefinitions><ColumnDefinition Width="84"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <Grid.RowDefinitions><RowDefinition Height="Auto" MinHeight="30"/><RowDefinition Height="Auto" MinHeight="30"/><RowDefinition Height="Auto" MinHeight="30"/><RowDefinition Height="Auto" MinHeight="30"/><RowDefinition Height="Auto" MinHeight="30"/></Grid.RowDefinitions>
       <TextBlock Text="监听" Style="{StaticResource FwCaptionTextStyle}" VerticalAlignment="Center"/>
       <TextBlock x:Name="AddressValue" Grid.Column="1" Style="{StaticResource FwCodeTextStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" AutomationProperties.AutomationId="AddressValue"/>
       <TextBlock Grid.Row="1" Text="共享范围" Style="{StaticResource FwCaptionTextStyle}" VerticalAlignment="Center"/>
@@ -177,7 +177,7 @@
       <TextBlock x:Name="DataValue" Grid.Row="2" Grid.Column="1" Style="{StaticResource FwCodeCaptionTextStyle}" VerticalAlignment="Center" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
       <TextBlock Grid.Row="3" Text="日志目录" Style="{StaticResource FwCaptionTextStyle}" VerticalAlignment="Center"/>
       <TextBlock x:Name="LogsValue" Grid.Row="3" Grid.Column="1" Style="{StaticResource FwCodeCaptionTextStyle}" VerticalAlignment="Center" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
-      <Button Grid.Row="3" Grid.Column="2" Click="OpenLogs_Click" Style="{StaticResource FwIconButtonStyle}" Width="36" Height="36" VerticalAlignment="Center" ToolTipService.ToolTip="打开日志文件夹" AutomationProperties.Name="打开本地服务端日志文件夹"><ui:LucideIcon IconName="folder-open" Width="18" Height="18"/></Button>
+      <Button Grid.Row="3" Grid.Column="2" Click="OpenLogs_Click" Style="{StaticResource FwIconButtonStyle}" Width="32" Height="32" VerticalAlignment="Center" ToolTipService.ToolTip="打开日志文件夹" AutomationProperties.Name="打开本地服务端日志文件夹"><ui:LucideIcon IconName="folder-open" Width="16" Height="16"/></Button>
       <TextBlock Grid.Row="4" Text="服务端" Style="{StaticResource FwCaptionTextStyle}" VerticalAlignment="Center"/>
       <TextBlock x:Name="VersionValue" Grid.Row="4" Grid.Column="1" Style="{StaticResource FwCodeCaptionTextStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
      </Grid>
@@ -213,7 +213,7 @@
   <Border x:Name="LogsCard" Grid.Row="4" Style="{StaticResource FwFormCardStyle}" Padding="16,12" MinHeight="190" Visibility="Collapsed">
    <Grid RowSpacing="10">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-    <Grid x:Name="LogToolbar" ColumnSpacing="8" RowSpacing="8">
+    <Grid x:Name="LogToolbar" ColumnSpacing="8" RowSpacing="0">
      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
      <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
@@ -221,12 +221,12 @@
       <TextBlock Text="本地部署日志" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{ThemeResource FwTextPrimaryBrush}" AutomationProperties.AutomationId="LocalServerLogsHeading"/>
      </StackPanel>
      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" Margin="12,0,0,0">
-      <ToggleButton x:Name="AllLogsTab" Content="全部" Width="96" IsChecked="True" Click="AllLogs_Click" Style="{StaticResource LayoutChoiceStyle}" HorizontalContentAlignment="Center" AutomationProperties.Name="显示全部日志"/>
-      <ToggleButton x:Name="ErrorLogsTab" Content="仅错误" Width="96" Click="ErrorLogs_Click" Style="{StaticResource LayoutChoiceStyle}" HorizontalContentAlignment="Center" AutomationProperties.Name="只显示错误日志"/>
+      <ToggleButton x:Name="AllLogsTab" Content="全部" MinWidth="68" Padding="14,6" IsChecked="True" Click="AllLogs_Click" Style="{StaticResource LayoutChoiceStyle}" HorizontalContentAlignment="Center" AutomationProperties.Name="显示全部日志"/>
+      <ToggleButton x:Name="ErrorLogsTab" Content="仅错误" MinWidth="68" Padding="14,6" Click="ErrorLogs_Click" Style="{StaticResource LayoutChoiceStyle}" HorizontalContentAlignment="Center" AutomationProperties.Name="只显示错误日志"/>
      </StackPanel>
      <TextBlock x:Name="LogSummary" Grid.Column="2" Style="{StaticResource FwCaptionTextStyle}" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="12,0,0,0"/>
      <StackPanel x:Name="LogFilters" Grid.Column="3" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-      <CheckBox x:Name="FollowCheck" Content="自动跟随" Click="Follow_Click" IsChecked="True" AutomationProperties.Name="自动跟随最新日志"/>
+      <CheckBox x:Name="FollowCheck" Content="自动跟随" MinWidth="0" Click="Follow_Click" IsChecked="True" AutomationProperties.Name="自动跟随最新日志"/>
       <TextBox x:Name="LogQueryBox" Width="180" Height="36" MinHeight="36" PlaceholderText="筛选日志…" TextChanged="Query_Changed" Style="{StaticResource FwTextBoxStyle}" AutomationProperties.Name="按关键字筛选日志"/>
       <Button x:Name="ReloadLogsButton" Click="RefreshLogs_Click" Style="{StaticResource FwIconButtonStyle}" Width="36" Height="36" ToolTipService.ToolTip="重新读取日志" AutomationProperties.Name="重新读取日志"><ui:LucideIcon IconName="arrows-clockwise" Width="18" Height="18"/></Button>
      </StackPanel>

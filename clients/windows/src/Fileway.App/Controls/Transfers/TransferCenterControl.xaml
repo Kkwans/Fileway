@@ -26,14 +26,14 @@
     </ui:FwPageHeader.Actions>
    </ui:FwPageHeader>
    <Grid x:Name="TransferTabs" SizeChanged="Tabs_SizeChanged" ColumnSpacing="12">
-    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <Grid.RowDefinitions><RowDefinition Height="Auto" MinHeight="46"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
     <Border Grid.ColumnSpan="3" Style="{StaticResource FwWorkspaceTabRuleStyle}"/>
     <StackPanel x:Name="Directions" Style="{StaticResource FwWorkspaceTabsStyle}" SizeChanged="Tabs_SizeChanged">
      <ToggleButton x:Name="DownloadsTab" Content="下载" IsChecked="True" Click="Downloads_Click" Style="{StaticResource FwWorkspaceTabStyle}" AutomationProperties.Name="下载记录" ToolTipService.ToolTip="查看下载任务，数量为已加载记录"/>
      <ToggleButton x:Name="UploadsTab" Content="上传" Click="Uploads_Click" Style="{StaticResource FwWorkspaceTabStyle}" AutomationProperties.Name="上传记录" ToolTipService.ToolTip="查看上传任务，数量为已加载记录"/>
     </StackPanel>
-    <ui:ChoiceBox x:Name="StateFilter" Grid.Column="2" HorizontalAlignment="Right" SizeChanged="Tabs_SizeChanged" VerticalAlignment="Center" Margin="0,0,0,8" MinWidth="132" SelectedIndex="0" SelectionChanged="StateFilter_Changed" AutomationProperties.Name="筛选传输状态" ToolTipService.ToolTip="筛选当前已加载的传输记录">
+    <ui:ChoiceBox x:Name="StateFilter" Grid.Column="2" HorizontalAlignment="Right" SizeChanged="Tabs_SizeChanged" VerticalAlignment="Top" Margin="0,0,0,8" MinWidth="132" SelectedIndex="0" SelectionChanged="StateFilter_Changed" AutomationProperties.Name="筛选传输状态" ToolTipService.ToolTip="筛选当前已加载的传输记录">
      <ComboBoxItem Content="全部状态"/><ComboBoxItem Content="进行中"/><ComboBoxItem Content="需要处理"/><ComboBoxItem Content="已暂停"/><ComboBoxItem Content="已完成"/><ComboBoxItem Content="已结束"/>
     </ui:ChoiceBox>
    </Grid>

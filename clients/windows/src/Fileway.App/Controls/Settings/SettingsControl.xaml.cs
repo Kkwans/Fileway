@@ -510,7 +510,7 @@ public sealed partial class SettingsControl : UserControl
         if (TintSearchHeading.Visibility == Visibility.Visible) Tint.Width = Math.Min(360, Math.Max(1, lane - 16));
         var narrow = lane < 660;
         var stacked = lane < 480 || textScale > 1.3;
-        var sliderWidth = Math.Floor(Math.Clamp(lane * .60, 260, 510));
+        var sliderWidth = narrow ? 220d : 264d;
         if (_rowLayout == (stacked, narrow, sliderWidth)) return;
         _rowLayout = (stacked, narrow, sliderWidth);
         SettingsSearch.Width = narrow || stacked ? 178 : 254;
@@ -529,7 +529,7 @@ public sealed partial class SettingsControl : UserControl
             // The switch and its accessible name form one short row even
             // when a large text scale moves the longer controls underneath.
             var below = stacked && value is not ToggleSwitch;
-            var valueWidth = value is ToggleSwitch ? 40 : value is Grid ? sliderWidth : narrow ? 200 : 224;
+            var valueWidth = value is ToggleSwitch ? 40 : value is Grid ? sliderWidth : narrow ? 200 : 264;
             Grid.SetRow(value, below ? 1 : 0);
             Grid.SetColumn(value, below ? 0 : 1);
             row.ColumnDefinitions[1].Width = new GridLength(below ? 0 : valueWidth);

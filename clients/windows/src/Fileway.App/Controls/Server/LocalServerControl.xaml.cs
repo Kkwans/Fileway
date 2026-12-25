@@ -159,6 +159,11 @@ public sealed partial class LocalServerControl : UserControl, IDisposable
         Grid.SetColumnSpan(StartupCard, narrow ? 2 : 1);
         Grid.SetColumnSpan(BuildCard, narrow ? 2 : 1);
         DetailSecondColumn.Width = narrow ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+        ScopeChoices.RowSpacing = compact ? 14 : 0;
+        DeployFooterGrid.RowSpacing = compact ? 10 : 0;
+        StatusCardGrid.RowSpacing = compact ? 10 : 0;
+        LogToolbar.RowSpacing = narrow ? 8 : 0;
+        DetailGrid.RowSpacing = narrow ? 12 : 0;
     }
 
     private void Status_Changed(object? sender, LocalServerStatus status) =>

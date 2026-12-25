@@ -68,7 +68,7 @@
     <Button x:Name="RemoveButton" Click="Remove_Click" Style="{StaticResource FwTextIconButtonStyle}" AutomationProperties.Name="移除"><StackPanel Orientation="Horizontal" Spacing="6"><ui:LucideIcon IconName="trash" Width="16" Height="16"/><TextBlock Text="移除" FontSize="13"/></StackPanel></Button>
    </StackPanel>
   </Grid>
-  <Grid Grid.Row="2" RowSpacing="8"><Grid.RowDefinitions><RowDefinition x:Name="RecordsRow" Height="*"/><RowDefinition x:Name="TagResourcesRow" Height="0"/></Grid.RowDefinitions>
+  <Grid Grid.Row="2"><Grid.RowDefinitions><RowDefinition x:Name="RecordsRow" Height="*"/><RowDefinition x:Name="TagResourcesRow" Height="0"/></Grid.RowDefinitions>
    <Grid.ColumnDefinitions><ColumnDefinition x:Name="RecordsColumn" Width="*"/><ColumnDefinition x:Name="TagResourcesColumn" Width="0"/></Grid.ColumnDefinitions>
    <ListView x:Name="Records" ItemTemplate="{StaticResource CollectionTemplate}" SelectionMode="Single" HorizontalContentAlignment="Stretch" ItemContainerStyle="{StaticResource CollectionsListItem}" SelectionChanged="Record_Changed" DoubleTapped="Records_DoubleTapped" KeyDown="Records_KeyDown" AutomationProperties.Name="收藏或标签列表">
     <ListView.ContextFlyout><MenuFlyout><MenuFlyoutItem x:Name="ContextOpen" Text="打开选中资源" Click="Open_Click"/><MenuFlyoutItem x:Name="ContextEdit" Text="编辑选中记录" Click="Edit_Click"/><MenuFlyoutItem x:Name="ContextRemove" Text="移除选中记录" Click="Remove_Click"/></MenuFlyout></ListView.ContextFlyout>
@@ -76,7 +76,7 @@
    <ui:FwEmptyState x:Name="EmptyHost" IconName="heart" Title="暂无记录">
     <ui:FwEmptyState.Action><Button x:Name="EmptyAction" Content="收藏选中资源" Click="EmptyAction_Click" Style="{StaticResource FwSecondaryButtonStyle}"/></ui:FwEmptyState.Action>
    </ui:FwEmptyState>
-   <Grid x:Name="TagResourcesArea" Grid.Row="1" Visibility="Collapsed">
+   <Grid x:Name="TagResourcesArea" Grid.Row="1" Visibility="Collapsed" Margin="0,8,0,0">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
     <TextBlock x:Name="TagResourceHeading" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="12,4,12,8"/>
     <ListView x:Name="TagResources" Grid.Row="1" ItemTemplate="{StaticResource CollectionTemplate}" SelectionMode="Single" HorizontalContentAlignment="Stretch" ItemContainerStyle="{StaticResource CollectionsListItem}" SelectionChanged="TagResource_Changed" DoubleTapped="TagResources_DoubleTapped" KeyDown="TagResources_KeyDown" AutomationProperties.Name="标签关联资源"/>

@@ -1468,12 +1468,12 @@
         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
         <StackPanel Spacing="6">
          <TextBlock Style="{StaticResource ConnectionFieldLabelStyle}" Text="用户名"/>
-         <TextBox x:Name="UsernameBox" Height="40" CornerRadius="7" Background="{ThemeResource WelcomeInputBrush}" BorderBrush="{ThemeResource WelcomeFieldEdgeBrush}" PlaceholderText="输入用户名" TextChanged="ConnectionDraftChanged"
+         <TextBox x:Name="UsernameBox" Height="40" CornerRadius="8" Background="{ThemeResource WelcomeInputBrush}" BorderBrush="{ThemeResource WelcomeFieldEdgeBrush}" PlaceholderText="输入用户名" TextChanged="ConnectionDraftChanged"
                   KeyDown="ConnectionField_KeyDown" Style="{StaticResource FwTextBoxStyle}" AutomationProperties.Name="用户名" AutomationProperties.AutomationId="UsernameBox"/>
         </StackPanel>
         <StackPanel Grid.Column="1" Spacing="6">
          <TextBlock Style="{StaticResource ConnectionFieldLabelStyle}" Text="密码"/>
-         <PasswordBox x:Name="PasswordBox" Height="40" CornerRadius="7" Background="{ThemeResource WelcomeInputBrush}" BorderBrush="{ThemeResource WelcomeFieldEdgeBrush}" PlaceholderText="输入密码" PasswordRevealMode="Peek" PasswordChanged="ConnectionDraftChanged"
+         <PasswordBox x:Name="PasswordBox" Height="40" CornerRadius="8" Background="{ThemeResource WelcomeInputBrush}" BorderBrush="{ThemeResource WelcomeFieldEdgeBrush}" PlaceholderText="输入密码" PasswordRevealMode="Peek" PasswordChanged="ConnectionDraftChanged"
                       KeyDown="ConnectionField_KeyDown" Style="{StaticResource FwPasswordBoxStyle}" AutomationProperties.Name="密码" AutomationProperties.AutomationId="PasswordBox"/>
         </StackPanel>
        </Grid>
@@ -1533,7 +1533,7 @@
         <StackPanel x:Name="ConnectionFooter" Spacing="4">
          <Border Height="1" Style="{StaticResource FwDividerStyle}" IsHitTestVisible="False"
                  AutomationProperties.AccessibilityView="Raw"/>
-         <Grid x:Name="WelcomeActions" ColumnSpacing="8" RowSpacing="4" Margin="0,4,0,0">
+         <Grid x:Name="WelcomeActions" ColumnSpacing="8" RowSpacing="0" Margin="0,4,0,0">
           <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
           <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
           <Button x:Name="LocalServerFromConnectionButton" Click="LocalServer_Click" Style="{StaticResource FwTextIconButtonStyle}"
