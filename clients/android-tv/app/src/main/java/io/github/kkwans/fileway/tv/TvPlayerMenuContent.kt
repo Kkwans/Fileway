@@ -27,6 +27,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -1078,7 +1079,7 @@ private fun TvSpeedEditor(
             val thumbShape = RoundedCornerShape(6.dp)
             Box(Modifier.width(82.dp).height(42.dp).clip(thumbShape)
                 .then(if (row.selected) Modifier.border(1.25.dp, TvPlayerDesign.accent.copy(alpha = .78f), thumbShape) else Modifier)) {
-                TvThumbnail(model, file, Modifier.fillMaxSize(), shape = thumbShape)
+                TvThumbnail(model, file, Modifier.fillMaxSize(), shape = thumbShape, contentScale = ContentScale.Crop)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(file.name, Modifier.then(if (focused) Modifier.basicMarquee() else Modifier),
@@ -1127,7 +1128,7 @@ private fun TvSpeedEditor(
                     },
                     shape = artworkShape,
                 )) {
-                TvThumbnail(model, file, Modifier.fillMaxSize(), shape = artworkShape)
+                TvThumbnail(model, file, Modifier.fillMaxSize(), shape = artworkShape, contentScale = ContentScale.Crop)
                 Box(Modifier.align(Alignment.TopStart).padding(6.dp)
                     .background(Color(0xB8081114), RoundedCornerShape(5.dp))
                     .padding(horizontal = 5.dp, vertical = 1.dp)) {
@@ -1210,6 +1211,14 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
         }))
     }
     val readoutRows = listOf(
+        SettingRow("timeKind", "时间内容", listOf(
+            Option("timeKind/CLOCK", "系统时间", interfaceState.timeReadoutKind == TvTimeReadoutKind.CLOCK) {
+                model.setTimeReadoutKind(TvTimeReadoutKind.CLOCK)
+            },
+            Option("timeKind/PROGRESS", "播放进度", interfaceState.timeReadoutKind == TvTimeReadoutKind.PLAYBACK_PROGRESS) {
+                model.setTimeReadoutKind(TvTimeReadoutKind.PLAYBACK_PROGRESS)
+            },
+        )),
         SettingRow("clock", "时间显示", TvReadoutMode.entries.map { mode ->
             Option("clock/${mode.name}", mode.shortLabel(), interfaceState.clockDisplay == mode) {
                 model.setClockDisplay(mode)
@@ -1220,24 +1229,15 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
                 model.setSpeedDisplay(mode)
             }
         }),
+        SettingRow("bottomBar", "底部进度", listOf(
+            Option("bottomBar/off", "关闭", !interfaceState.bottomProgressBar) { model.setBottomProgressBar(false) },
+            Option("bottomBar/on", "开启", interfaceState.bottomProgressBar) { model.setBottomProgressBar(true) },
+        )),
     )
     val allRows = pictureRows + readoutRows
     val preferred = focus.initialKey?.takeIf { key ->
         key.startsWith("header/") || allRows.any { row -> row.options.any { it.key == key } }
     } ?: pictureRows.first().options.firstOrNull { it.selected }?.key ?: pictureRows.first().options.first().key
-
-    val leftSummary = buildList {
-        if (interfaceState.clockDisplay == TvReadoutMode.TOP_LEFT) add("时间")
-        if (interfaceState.speedDisplay == TvReadoutMode.TOP_LEFT) add("网速")
-    }.joinToString(" · ")
-    val rightSummary = buildList {
-        if (interfaceState.clockDisplay == TvReadoutMode.TOP_RIGHT) add("时间")
-        if (interfaceState.speedDisplay == TvReadoutMode.TOP_RIGHT) add("网速")
-    }.joinToString(" · ")
-    val followSummary = buildList {
-        if (interfaceState.clockDisplay == TvReadoutMode.CONTROLS) add("时间")
-        if (interfaceState.speedDisplay == TvReadoutMode.CONTROLS) add("网速")
-    }.joinToString(" · ")
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
@@ -1308,27 +1308,6 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
                 readoutRows.forEachIndexed { idx, row ->
                     SegmentedRow(row, isFirstRow = idx == 0, isLastRow = idx == readoutRows.lastIndex,
                         isLeftCard = !split, isRightCard = true)
-                }
-                Row(
-                    Modifier.fillMaxWidth().height(34.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(Color(0x520B1417))
-                        .border(.75.dp, Color.White.copy(alpha = .06f), RoundedCornerShape(9.dp))
-                        .padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    val leftText = when {
-                        leftSummary.isNotEmpty() -> "左上：$leftSummary"
-                        followSummary.isNotEmpty() -> "跟随控件：$followSummary"
-                        else -> "左上：—"
-                    }
-                    Text(leftText, style = tvTextStyle(12.5f, 16f),
-                        color = if (leftSummary.isNotEmpty()) TvPlayerDesign.accent else TvPlayerDesign.secondary,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("右上：${rightSummary.ifEmpty { "—" }}", style = tvTextStyle(12.5f, 16f),
-                        color = if (rightSummary.isNotEmpty()) TvPlayerDesign.accent else TvPlayerDesign.secondary,
-                        maxLines = 1)
                 }
             }
         }

@@ -849,7 +849,7 @@ private fun TvFiles(
                                         directoryCard = true, selected = picked, showPath = state.search,
                                         focusedScale = minOf(1.035f, 1f + (tileFocusInset * 2 / tileWidth)))
                                 } else {
-                                    TvDirectoryRow(file, action, enabled, picked, state.search,
+                                    TvDirectoryRow(model, file, action, enabled, picked, state.search,
                                         showSize, showDate, state.detailsHoldMillis, open, details)
                                 }
                             }
@@ -955,7 +955,7 @@ private fun TvFileCard(
     ) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(Modifier.fillMaxWidth().height(artworkHeight).clip(TvShape)) {
-                TvThumbnail(model, file, Modifier.fillMaxSize(), sourceIdentity)
+                TvThumbnail(model, file, Modifier.fillMaxSize(), sourceIdentity, contentScale = ContentScale.Crop)
                 if (playback != null) TvPlaybackIndicator(playback)
                 if (focused) {
                     Box(Modifier.matchParentSize().border(3.dp, Color.Black.copy(alpha = .55f), TvShape))
@@ -1126,9 +1126,7 @@ internal fun TvVideoFallbackArtwork(
     badge: String? = null,
     compact: Boolean = false,
 ) {
-    val circleSize = if (compact) 26.dp else 36.dp
-    val iconSize = if (compact) 14.dp else 18.dp
-    Box(
+    BoxWithConstraints(
         modifier
             .background(
                 androidx.compose.ui.graphics.Brush.linearGradient(
@@ -1136,6 +1134,17 @@ internal fun TvVideoFallbackArtwork(
                 ),
             ),
     ) {
+        val tiny = maxWidth < 96.dp || maxHeight < 52.dp
+        val circleSize = when {
+            tiny -> 22.dp
+            compact -> 26.dp
+            else -> 36.dp
+        }
+        val iconSize = when {
+            tiny -> 11.dp
+            compact -> 14.dp
+            else -> 18.dp
+        }
         Box(
             Modifier.align(Alignment.Center)
                 .size(circleSize)
@@ -1150,7 +1159,7 @@ internal fun TvVideoFallbackArtwork(
                 tint = Color.White.copy(alpha = .62f),
             )
         }
-        if (!badge.isNullOrBlank()) {
+        if (!tiny && !badge.isNullOrBlank()) {
             Text(
                 badge,
                 modifier = Modifier.align(Alignment.BottomEnd)

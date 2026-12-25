@@ -97,6 +97,8 @@ internal fun TvPreferencesPanel(
                 model.setDetailsHold(defaults.detailsHoldMillis)
                 model.setClockDisplay(defaults.clockDisplay)
                 model.setSpeedDisplay(defaults.speedDisplay)
+                model.setTimeReadoutKind(defaults.timeReadoutKind)
+                model.setBottomProgressBar(defaults.bottomProgressBar)
                 model.setHudTextSize(defaults.hudTextSize)
                 model.setReadoutCorners(defaults.readoutCorners)
                 if (model.media.playbackPreferences.videoDecodePolicy.value != VideoDecodePolicy.AUTO) {
@@ -314,39 +316,53 @@ private fun PauseInfoPreview(model: TvModel, state: TvState, mode: TvPauseInfoMo
         ) }))
         Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)
             .clearAndSetSemantics { }, verticalAlignment = Alignment.CenterVertically) {
-            TvPlayerReadout(true, state.clockDisplay, state.speedDisplay, state.hudTextSize, true, bytesPerSecond, null, overVideo = true)
+            TvPlayerReadout(true, state.clockDisplay, state.speedDisplay, state.hudTextSize, true, bytesPerSecond, null,
+                overVideo = true, timeKind = state.timeReadoutKind, positionMs = 5_025_000L, durationMs = 7_940_000L)
             Spacer(Modifier.weight(1f))
-            TvPlayerReadout(false, state.clockDisplay, state.speedDisplay, state.hudTextSize, true, bytesPerSecond, null, overVideo = true)
+            TvPlayerReadout(false, state.clockDisplay, state.speedDisplay, state.hudTextSize, true, bytesPerSecond, null,
+                overVideo = true, timeKind = state.timeReadoutKind, positionMs = 5_025_000L, durationMs = 7_940_000L)
+        }
+        if (state.bottomProgressBar) {
+            TvPersistentBottomProgressBar(5_025_000L, 7_940_000L, 5_600_000L,
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth())
         }
         Row(Modifier.fillMaxWidth().align(Alignment.BottomStart).padding(start = 20.dp, end = 20.dp,
             top = (state.hudTextSize + 6).dp * LocalDensity.current.fontScale + 12.dp, bottom = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(48.dp).background(if (iconOnly) colors.accent else colors.surface, CircleShape),
+            Box(Modifier.size(44.dp).background(if (iconOnly) colors.accent else colors.surface, CircleShape),
                 contentAlignment = Alignment.Center) {
                 Icon(painterResource(Art.drawable.fileway_ic_play_filled), null,
-                    Modifier.size(26.dp).offset(x = tvPlayOpticalOffset(26.dp)),
+                    Modifier.size(24.dp).offset(x = tvPlayOpticalOffset(24.dp)),
                     tint = if (iconOnly) colors.onAccent else colors.accent)
             }
+            if (!iconOnly) {
+                Box(Modifier.size(34.dp, 51.dp).clip(RoundedCornerShape(6.dp))
+                    .background(colors.raised).border(.75.dp, Color.White.copy(alpha = .18f), RoundedCornerShape(6.dp)),
+                    contentAlignment = Alignment.Center) {
+                    Icon(painterResource(Art.drawable.fileway_ic_movie), null, Modifier.size(18.dp), tint = colors.accent)
+                }
+            }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(title, color = colors.text, style = tvTextStyle(20, 27, FontWeight.Medium))
+                Text(title, color = colors.text, style = tvTextStyle(19, 25, FontWeight.Medium))
                 if (iconOnly) {
-                    Text(description, color = colors.secondary, style = tvTextStyle(15, 21))
+                    Text(description, color = colors.secondary, style = tvTextStyle(14, 20))
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.clip(RoundedCornerShape(4.dp)).background(Color(0x66111F22))
                             .border(.5.dp, Color.White.copy(alpha = .14f), RoundedCornerShape(4.dp))
                             .padding(horizontal = 6.dp, vertical = 2.dp)) {
-                            Text("评分 · 年份 · 类型", color = colors.text, style = tvTextStyle(12, 16))
+                            Text(if (mode == TvPauseInfoMode.COMPACT) "底部浮层 · 评分与简短剧情" else "左侧海报 · 评分与完整剧情",
+                                color = colors.text, style = tvTextStyle(12, 16))
                         }
                         if (mode == TvPauseInfoMode.FULL) {
                             Box(Modifier.clip(RoundedCornerShape(4.dp)).background(Color(0x66111F22))
                                 .border(.5.dp, Color.White.copy(alpha = .14f), RoundedCornerShape(4.dp))
                                 .padding(horizontal = 6.dp, vertical = 2.dp)) {
-                                Text("演职员卡片", color = colors.secondary, style = tvTextStyle(12, 16))
+                                Text("竖版演职员", color = colors.secondary, style = tvTextStyle(12, 16))
                             }
                         }
                     }
-                    Text(description, color = colors.secondary, style = tvTextStyle(14, 20), maxLines = 1)
+                    Text(description, color = colors.secondary, style = tvTextStyle(13.5f, 19f), maxLines = 1)
                 }
             }
         }
@@ -451,13 +467,21 @@ private val readoutLabels = mapOf(
     TvReadoutMode.TOP_LEFT to "常驻左上", TvReadoutMode.TOP_RIGHT to "常驻右上",
 )
 
+private val timeKindLabels = mapOf(
+    TvTimeReadoutKind.CLOCK to "系统时间",
+    TvTimeReadoutKind.PLAYBACK_PROGRESS to "播放进度",
+)
+
 @Composable
 private fun PlaybackIndicators(model: TvModel, state: TvState, done: () -> Unit) {
     Column(Modifier.fillMaxWidth()) {
+        PreferenceChoices(timeKindLabels, state.timeReadoutKind, remember { FocusRequester() },
+            title = "时间内容", divider = true, onSelect = model::setTimeReadoutKind)
         PreferenceChoices(readoutLabels, state.clockDisplay, remember { FocusRequester() },
-            title = "北京时间", divider = true, onSelect = model::setClockDisplay)
+            title = "时间显示", divider = true, onSelect = model::setClockDisplay)
         PreferenceChoices(readoutLabels, state.speedDisplay, remember { FocusRequester() },
             title = "缓冲速度", divider = true, onSelect = model::setSpeedDisplay)
+        PreferenceSwitch("底部常驻进度条", state.bottomProgressBar, change = model::setBottomProgressBar)
         PreferenceSlider("时间与速度字号", state.hudTextSize, tvHudSizes, " sp", done, model::setHudTextSize)
     }
 }

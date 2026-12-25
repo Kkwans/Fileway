@@ -52,7 +52,8 @@ internal fun TvMediaPeopleShelf(people: List<MediaCatalogPerson>, imageLoader: I
                     Modifier.width(270.dp).heightIn(min = 96.dp).tvMediaReturnFocus(id, "person-result")) {
                     Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.spacedBy(16.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        MediaArtwork(portrait(person), imageLoader, Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)), Art.drawable.fileway_ic_person)
+                        MediaArtwork(portrait(person), imageLoader, Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)), Art.drawable.fileway_ic_person,
+                            imageAlignment = androidx.compose.ui.BiasAlignment(0f, -0.45f))
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(person.name, style = MediaType.itemTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text(person.roles.joinToString(" · ").ifBlank { "演职人员" }, style = MediaType.secondary,
@@ -79,7 +80,8 @@ internal fun TvMediaPersonWorksHeader(
         top = LocalTvLayout.current.vertical, bottom = 16.dp).heightIn(min = 72.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         if (profile != null && portrait != null) {
-            MediaArtwork(portrait, imageLoader, Modifier.size(72.dp).clip(RoundedCornerShape(10.dp)), Art.drawable.fileway_ic_person)
+            MediaArtwork(portrait, imageLoader, Modifier.size(72.dp).clip(RoundedCornerShape(10.dp)), Art.drawable.fileway_ic_person,
+                imageAlignment = androidx.compose.ui.BiasAlignment(0f, -0.45f))
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(profile?.name ?: "演职人员", style = MediaType.pageTitle, color = colors.text,

@@ -4,6 +4,10 @@ import android.view.KeyEvent as AndroidKey
 import androidx.media3.common.C
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.*
@@ -554,18 +558,20 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
         val showCatalogSummary = paused && !iconOnly && hudVisible && panel == null && catalog?.detail != null
         val showFileSummary = paused && !iconOnly && hudVisible && panel == null && catalog?.detail == null
         val showSummary = showCatalogSummary || showFileSummary
-        if (showHeader && !side) TvPlayerScrim(hudVisible, showSummary)
+        if (showHeader && !side) TvPlayerScrim(hudVisible, interfaceState.pauseInfoMode.takeIf { showSummary })
         if (showCatalogSummary && catalog != null) {
             val controlsReserve = with(LocalDensity.current) { controlsHeight.toDp() }.takeIf { it > 0.dp }
                 ?: (layout.playerVertical + 102.dp)
-            TvPlayerPauseSummary(model, catalog, interfaceState.pauseInfoMode, controlsReserve)
+            TvPlayerPauseSummary(model, catalog, interfaceState.pauseInfoMode, controlsReserve, state, player)
         } else if (showFileSummary) {
             val controlsReserve = with(LocalDensity.current) { controlsHeight.toDp() }.takeIf { it > 0.dp }
                 ?: (layout.playerVertical + 102.dp)
-            TvPlayerFilePauseSummary(file, state, player, interfaceState.pauseInfoMode, controlsReserve)
+            TvPlayerFilePauseSummary(model, file, state, player, interfaceState.pauseInfoMode, controlsReserve)
         }
         // Keep the playhead and buffer end on the same player tick, including SDR window offsets.
-        val sourceTimeline = if ((hudVisible || side) && state.sourceDurationMs > 0 &&
+        val needsTimeline = hudVisible || side || interfaceState.bottomProgressBar ||
+            (interfaceState.clockDisplay.persistent && interfaceState.timeReadoutKind == TvTimeReadoutKind.PLAYBACK_PROGRESS)
+        val sourceTimeline = if (needsTimeline && state.sourceDurationMs > 0 &&
             state.sourceOffsetMs in 0..state.sourceDurationMs) {
             SourceTimeline(state.sourceDurationMs, state.sourceOffsetMs,
                 player.durationMs.takeIf { it > 0 } ?: state.sourceDurationMs)
@@ -605,7 +611,17 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
             onExit = model.media::close,
             onDetails = { showSheet(TvCatalogSheet.STORY, hud.story) },
             onInfo = { showPanel(TvPlayerPage.INFO, origin = actions.getValue(TvPlayerPage.INFO)) },
+            showTitle = !showSummary,
+            timeKind = interfaceState.timeReadoutKind, positionMs = sourcePosition, durationMs = state.sourceDurationMs,
         )
+        AnimatedVisibility(
+            visible = !audio && !side && !hudVisible && panel == null && interfaceState.bottomProgressBar && state.sourceDurationMs > 0L,
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(120)),
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+        ) {
+            TvPersistentBottomProgressBar(sourcePosition, state.sourceDurationMs, buffered)
+        }
         if (side) TvTimeline(
             sourcePosition, state.sourceDurationMs, buffered,
             requestSeek, Modifier.align(Alignment.BottomStart)

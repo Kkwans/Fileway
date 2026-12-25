@@ -44,7 +44,7 @@ import kotlin.math.roundToInt
 internal enum class TvSkeleton(val title: Rect? = null) {
     HOME,
     LIBRARY(Rect(Offset(0f, 89f), Size(155f, 36f))),
-    DETAIL(Rect(Offset(0f, 78f), Size(199f, 45f))),
+    DETAIL(Rect(Offset(0f, 78f), Size(220f, 44f))),
     EPISODES, FILES, PHOTOS, FAVORITES, MEDIA_FAVORITES, HISTORY, SEARCH,
 }
 
@@ -247,7 +247,8 @@ internal fun TvLoadingSkeleton(layout: TvSkeleton, modifier: Modifier = Modifier
                 if (home.showMetadata) block(0f, bottom - home.titleHeight.value -
                     (if (home.showPlot) 4f + 24f * scale else 0f) - 16f * scale, 182.5f, 11.5f)
                 actions(0f, actionsTop.value + 3f, 138, 118, 42)
-                block(0f, heading.value + 6f * scale, 75f, 15f)
+                block(0f, heading.value + 1f * scale, 248f, 26f, 13f, true)
+                block(764f, heading.value + 1f * scale, 100f, 26f, 13f, true)
                 val width = home.posterWidth * home.columns + CinemaHomeLayout.posterGap * (home.columns - 1)
                 cards(0f, homePosters.value, width.value, home.columns, CinemaHomeLayout.posterGap.value, 2f / 3f)
             }
@@ -257,15 +258,19 @@ internal fun TvLoadingSkeleton(layout: TvSkeleton, modifier: Modifier = Modifier
                 cards(0f, 254f, 864f, 6, 16f, 2f / 3, subtitle = true)
             }
             TvSkeleton.DETAIL -> {
-                block(0f, 138f, 130f, 8.5f)
-                block(0f, 162f, 279f, 11.5f)
-                block(0f, 187f, 242.5f, 17.5f)
-                block(0f, 221f, 358f, 11.5f)
-                block(0f, 246f, 244f, 11.5f)
-                actions(0f, 277f, 192, 109, 42, 42)
-                block(0f, 329f, 151f, 35f, 18f, true)
-                block(687f, 341f, 148f, 11f)
-                cards(0f, 372f, 864f, 4, 15f, 16f / 9)
+                block(0f, 130f, 148f, 12f)
+                block(0f, 150f, 268f, 14f)
+                block(0f, 173f, 74f, 22f, 6f, true)
+                block(82f, 173f, 68f, 22f, 6f, true)
+                block(158f, 173f, 52f, 22f, 6f, true)
+                block(218f, 173f, 50f, 22f, 6f, true)
+                actions(0f, 208f, 152, 102, 76, 94, 76)
+                block(0f, 270f, 78f, 16f)
+                block(788f, 271f, 76f, 14f)
+                block(0f, 296f, 864f, 64f, 10f, true)
+                block(0f, 378f, 78f, 16f)
+                block(788f, 379f, 76f, 14f)
+                cards(0f, 404f, 864f, 7, 15f, 3f / 4f, caption = true, subtitle = true)
             }
             TvSkeleton.EPISODES -> {
                 block(0f, 389f, 260f, 32.5f)
@@ -281,8 +286,8 @@ internal fun TvLoadingSkeleton(layout: TvSkeleton, modifier: Modifier = Modifier
                 val names = floatArrayOf(.23f, .32f, .18f, .49f, .41f, .38f, .27f)
                 repeat(7) { i ->
                     val y = 198f + i * 44f
-                    block(19f, y, 22f, 22f, 6f, true)
-                    block(54f, y + 5f, 535f * names[i], 11f)
+                    block(14f, y - 4f, 48f, 30f, 6f, true)
+                    block(72f, y + 5f, 510f * names[i], 11f)
                     block(399f, y + 6f, 36f, 10f)
                     block(463f, y + 6f, 67.5f, 10f)
                 }

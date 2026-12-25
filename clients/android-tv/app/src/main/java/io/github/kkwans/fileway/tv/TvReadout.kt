@@ -25,5 +25,14 @@ enum class TvReadoutMode {
     }
 }
 
+enum class TvTimeReadoutKind {
+    CLOCK, PLAYBACK_PROGRESS;
+
+    companion object {
+        fun restore(raw: Any?): TvTimeReadoutKind =
+            entries.firstOrNull { it.name == raw } ?: CLOCK
+    }
+}
+
 internal val tvHudSizes = 14..24 step 2
 internal fun tvHudSize(raw: Any?): Int = (raw as? Int)?.takeIf { it in tvHudSizes } ?: 16

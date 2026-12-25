@@ -44,6 +44,8 @@ data class TvState(
     val dark: Boolean = true, val safePercent: Int = 5, val grid: Boolean = true, val gridColumns:Int=4, val sortAscending: Boolean = true,
     val clockDisplay: TvReadoutMode = TvReadoutMode.TOP_LEFT,
     val speedDisplay: TvReadoutMode = TvReadoutMode.TOP_RIGHT,
+    val timeReadoutKind: TvTimeReadoutKind = TvTimeReadoutKind.CLOCK,
+    val bottomProgressBar: Boolean = false,
     val hudTextSize: Int = 16,
     val readoutCorners: TvReadoutCorners = TvReadoutCorners(),
     val search: Boolean = false, val searchQuery: String = "", val searchDone: Boolean = false, val searchScope: SearchScope = SearchScope.CURRENT, val searchBasePath: String = "/",
@@ -72,6 +74,8 @@ class TvModel(application: Application) : AndroidViewModel(application) {
         hideHashFolders = preferences.getBoolean("hide_hash_folders", true),
         clockDisplay = TvReadoutMode.restore(preferences.all["clock_display"], preferences.all["clock_always"], true),
         speedDisplay = TvReadoutMode.restore(preferences.all["speed_display"], preferences.all["speed_always"], false),
+        timeReadoutKind = TvTimeReadoutKind.restore(preferences.all["time_readout_kind"]),
+        bottomProgressBar = preferences.getBoolean("bottom_progress_bar", false),
         hudTextSize = tvHudSize(preferences.all["hud_text_size"]),
         readoutCorners = (preferences.all["readout_corners"] as? String)?.let {
             runCatching { TvReadoutCorners.from(JSONObject(it)) }.getOrNull()
@@ -887,6 +891,14 @@ class TvModel(application: Application) : AndroidViewModel(application) {
         preferences.edit().putString("speed_display", mode.name).putBoolean("speed_always", mode.persistent).apply()
         mutable.update { it.copy(speedDisplay = mode) }
     }
+    fun setTimeReadoutKind(kind: TvTimeReadoutKind) {
+        preferences.edit().putString("time_readout_kind", kind.name).apply()
+        mutable.update { it.copy(timeReadoutKind = kind) }
+    }
+    fun setBottomProgressBar(enabled: Boolean) {
+        preferences.edit().putBoolean("bottom_progress_bar", enabled).apply()
+        mutable.update { it.copy(bottomProgressBar = enabled) }
+    }
     fun setClockAlways(value: Boolean) = setClockDisplay(if (value) TvReadoutMode.TOP_LEFT else TvReadoutMode.CONTROLS)
     fun setSpeedAlways(value: Boolean) = setSpeedDisplay(if (value) TvReadoutMode.TOP_RIGHT else TvReadoutMode.CONTROLS)
     fun setHudTextSize(value: Int) {
@@ -932,6 +944,7 @@ class TvModel(application: Application) : AndroidViewModel(application) {
                 restoring = false, dark = it.dark, safePercent = it.safePercent, display = it.display,
                 grid = it.grid, gridColumns = it.gridColumns, hideHashFolders = it.hideHashFolders,
                 clockDisplay = it.clockDisplay, speedDisplay = it.speedDisplay, hudTextSize = it.hudTextSize,
+                timeReadoutKind = it.timeReadoutKind, bottomProgressBar = it.bottomProgressBar,
                 readoutCorners = it.readoutCorners,
                 seekStepSeconds = it.seekStepSeconds,
                 pauseInfoMode = it.pauseInfoMode,

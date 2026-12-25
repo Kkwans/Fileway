@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.*
 import io.github.kkwans.fileway.design.R as Art
+import io.github.kkwans.nasfilebrowser.data.formatPlaybackProgressReadout
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import java.time.Instant
@@ -61,22 +62,49 @@ internal fun TvLayout.stageWidth() = (width - playerHorizontal * 2 - storyWidth(
 internal fun TvLayout.stageHeight() = minOf(stageWidth() * (9f / 16f), height - playerVertical * 2 - 132.dp).coerceAtLeast(1.dp)
 
 @Composable
-internal fun BoxScope.TvPlayerScrim(showBottom: Boolean, paused: Boolean) {
-    val top = remember {
-        Brush.verticalGradient(0f to Color(0xED020909), .13f to Color(0xC4030B0C), .31f to Color.Transparent)
+internal fun BoxScope.TvPlayerScrim(showBottom: Boolean, pauseMode: TvPauseInfoMode? = null) {
+    val top = remember(pauseMode) {
+        if (pauseMode == TvPauseInfoMode.COMPACT) {
+            Brush.verticalGradient(0f to Color(0x9E020909), .12f to Color(0x4A030B0C), .24f to Color.Transparent)
+        } else {
+            Brush.verticalGradient(0f to Color(0xED020909), .13f to Color(0xC4030B0C), .31f to Color.Transparent)
+        }
     }
-    val bottom = remember {
-        Brush.verticalGradient(.56f to Color.Transparent, .74f to Color(0x80040B0C),
-            .86f to Color(0xD9030A0C), 1f to Color(0xFA02090B))
+    val bottom = remember(pauseMode) {
+        if (pauseMode == TvPauseInfoMode.COMPACT) {
+            // Keep upper/center 70% of paused frame unobstructed; smooth floor gradient for lower-third anchor.
+            Brush.verticalGradient(.44f to Color.Transparent, .68f to Color(0x9E040B0E),
+                .84f to Color(0xDB030A0C), 1f to Color(0xF502090B))
+        } else {
+            Brush.verticalGradient(.56f to Color.Transparent, .74f to Color(0x80040B0C),
+                .86f to Color(0xD9030A0C), 1f to Color(0xFA02090B))
+        }
     }
     val left = remember {
-        // Hold a dark plateau through the final glyph, even over white rolling credits.
-        Brush.horizontalGradient(0f to Color(0xFA061012), .34f to Color(0xF0061012),
-            .56f to Color(0xE0061012), .69f to Color(0x75061012), .86f to Color.Transparent)
+        Brush.horizontalGradient(0f to Color(0xED050C0F), .38f to Color(0xD2060F12),
+            .64f to Color(0x6E060F12), .88f to Color.Transparent)
     }
     Box(Modifier.matchParentSize().background(top)
         .then(if (showBottom) Modifier.background(bottom) else Modifier)
-        .then(if (paused) Modifier.background(left) else Modifier))
+        .then(if (pauseMode == TvPauseInfoMode.FULL) Modifier.background(left) else Modifier))
+}
+
+@Composable
+internal fun TvPersistentBottomProgressBar(
+    positionMs: Long, durationMs: Long, bufferedMs: Long, modifier: Modifier = Modifier,
+) {
+    if (durationMs <= 0L) return
+    val progress = (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    val buffered = (bufferedMs.toFloat() / durationMs.toFloat()).coerceIn(progress, 1f)
+    Box(modifier.fillMaxWidth().height(2.dp).background(Color.Black.copy(alpha = .30f))) {
+        Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = .14f)))
+        if (buffered > 0f) {
+            Box(Modifier.fillMaxHeight().fillMaxWidth(buffered).background(Color.White.copy(alpha = .24f)))
+        }
+        if (progress > 0f) {
+            Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(TvPlayerDesign.accent.copy(alpha = .62f)))
+        }
+    }
 }
 
 private val beijingTimeFormat = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT).withZone(ZoneId.of("Asia/Shanghai"))
@@ -98,26 +126,31 @@ private fun tvBeijingTime(): String {
 internal fun TvPlayerReadout(
     left: Boolean, clock: TvReadoutMode, speed: TvReadoutMode, size: Int, controls: Boolean,
     bytesPerSecond: Long, directSpeed: StateFlow<Long>?, overVideo: Boolean = false,
+    timeKind: TvTimeReadoutKind = TvTimeReadoutKind.CLOCK, positionMs: Long = 0L, durationMs: Long = 0L,
 ) {
-    val showTime = clock.placed(left, controls, naturalLeft = true)
+    val showTimeSlot = clock.placed(left, controls, naturalLeft = true)
     val showSpeed = speed.placed(left, controls, naturalLeft = false)
-    if (!showTime && !showSpeed) return
+    val timeText = if (!showTimeSlot) null else when (timeKind) {
+        TvTimeReadoutKind.CLOCK -> tvBeijingTime()
+        TvTimeReadoutKind.PLAYBACK_PROGRESS -> formatPlaybackProgressReadout(positionMs, durationMs)
+    }
+    if (timeText == null && !showSpeed) return
     val density = LocalDensity.current
     val shadow = remember(density) {
         with(density) { Shadow(Color(0xD9000000), Offset(0f, 1.dp.toPx()), 3.dp.toPx()) }
     }
-    val style = tvTextStyle(size, size + 6, FontWeight.Medium).copy(shadow = shadow)
+    val style = tvTextStyle(size, size + 6, FontWeight.Medium).copy(shadow = shadow, fontFeatureSettings = "tnum")
     Row(verticalAlignment = Alignment.CenterVertically) {
-        if (showTime && left) Text(tvBeijingTime(), style = style, color = TvPlayerDesign.text, maxLines = 1)
+        if (timeText != null && left) Text(timeText, style = style, color = TvPlayerDesign.text, maxLines = 1)
         if (showSpeed) {
             val rate = directSpeed?.collectAsStateWithLifecycle()?.value ?: bytesPerSecond
             Text(remember(rate) { tvSpeed(rate) },
-                Modifier.then(if (showTime) Modifier.padding(
+                Modifier.then(if (timeText != null) Modifier.padding(
                     start = if (left) 14.dp else 0.dp, end = if (left) 0.dp else 14.dp
                 ) else Modifier), textAlign = if (left) TextAlign.Start else TextAlign.End,
                 color = TvPlayerDesign.text, maxLines = 1, softWrap = false, style = style)
         }
-        if (showTime && !left) Text(tvBeijingTime(), style = style, color = TvPlayerDesign.text, maxLines = 1)
+        if (timeText != null && !left) Text(timeText, style = style, color = TvPlayerDesign.text, maxLines = 1)
     }
 }
 
@@ -131,6 +164,8 @@ internal fun BoxScope.TvPlaybackHeader(
     clock: TvReadoutMode, speed: TvReadoutMode, textSize: Int, bytesPerSecond: Long, directSpeed: StateFlow<Long>?,
     corners: TvReadoutCorners,
     onExit: () -> Unit, onDetails: () -> Unit, onInfo: () -> Unit,
+    showTitle: Boolean = true,
+    timeKind: TvTimeReadoutKind = TvTimeReadoutKind.CLOCK, positionMs: Long = 0L, durationMs: Long = 0L,
 ) {
     if (!visible && !clock.persistent && !speed.persistent) return
     val layout = LocalTvLayout.current
@@ -142,7 +177,8 @@ internal fun BoxScope.TvPlaybackHeader(
             val y = tvReadoutInset(layout.height, if (left) corners.leftY else corners.rightY)
             Box(Modifier.align(if (left) Alignment.TopStart else Alignment.TopEnd)
                 .padding(horizontal = x, vertical = y)) {
-                TvPlayerReadout(left, clock, speed, textSize, false, bytesPerSecond, directSpeed, overVideo = true)
+                TvPlayerReadout(left, clock, speed, textSize, false, bytesPerSecond, directSpeed, overVideo = true,
+                    timeKind = timeKind, positionMs = positionMs, durationMs = durationMs)
             }
         }
         return
@@ -157,6 +193,7 @@ internal fun BoxScope.TvPlaybackHeader(
             right = after ?: FocusRequester.Cancel
         }
     val showActions = interactive || holdActions
+    val showCenterTitle = showTitle && details
     // In the 960-unit vectors the back arrow starts at 177 and the info ring ends at 880.
     // Expand the row around the original axis, keeping both complete 48dp focus targets.
     val backOutset = if (showActions) 24.dp - 23.dp * ((480 - 177) / 960f) else 0.dp
@@ -165,10 +202,10 @@ internal fun BoxScope.TvPlaybackHeader(
         backOutset + infoOutset
     val density = LocalDensity.current
     val meter = rememberTextMeasurer()
-    val readoutStyle = tvTextStyle(textSize, textSize + 6, FontWeight.Medium)
-    // Reserve the formatted widths once. A switch between B/s and MB/s must not move the title.
-    val timeWidth = remember(meter, density, readoutStyle) {
-        with(density) { meter.measure("00:00", readoutStyle).size.width.toDp() }
+    val readoutStyle = tvTextStyle(textSize, textSize + 6, FontWeight.Medium).copy(fontFeatureSettings = "tnum")
+    val timeSample = if (timeKind == TvTimeReadoutKind.PLAYBACK_PROGRESS) "0:00:00 / 0:00:00" else "00:00"
+    val timeWidth = remember(meter, density, readoutStyle, timeSample) {
+        with(density) { meter.measure(timeSample, readoutStyle).size.width.toDp() }
     }
     val rateWidth = remember(meter, density, readoutStyle) {
         with(density) { meter.measure("1024.0 MB/s", readoutStyle).size.width.toDp() }
@@ -186,34 +223,40 @@ internal fun BoxScope.TvPlaybackHeader(
         Row(Modifier.widthIn(min = width), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (showActions) TvHudAction("退出播放", Art.drawable.fileway_ic_arrow_back, onExit,
-                nav(focus.back, null, if (details) focus.story else info).width(48.dp),
+                nav(focus.back, null, if (showCenterTitle) focus.story else info).width(48.dp),
                 enabled = interactive, circle = true, header = true, size = 23.dp)
-            TvPlayerReadout(true, clock, speed, textSize, true, bytesPerSecond, directSpeed)
+            TvPlayerReadout(true, clock, speed, textSize, true, bytesPerSecond, directSpeed,
+                timeKind = timeKind, positionMs = positionMs, durationMs = durationMs)
         }
     }
     @Composable fun RightSlot() {
         val width = if (symmetric) reserve + infoOutset else slot(false)
         Row(Modifier.widthIn(min = width), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
-            TvPlayerReadout(false, clock, speed, textSize, true, bytesPerSecond, directSpeed)
+            TvPlayerReadout(false, clock, speed, textSize, true, bytesPerSecond, directSpeed,
+                timeKind = timeKind, positionMs = positionMs, durationMs = durationMs)
             if (showActions) TvHudAction("播放信息", Art.drawable.fileway_ic_info, onInfo,
-                nav(info, if (details) focus.story else focus.back, null).width(48.dp),
+                nav(info, if (showCenterTitle) focus.story else focus.back, null).width(48.dp),
                 enabled = interactive, circle = true, size = 21.dp, header = true)
         }
     }
     Row(Modifier.align(Alignment.TopStart).padding(start = layout.playerHorizontal - backOutset, top = layout.playerVertical)
         .width(area).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
         LeftSlot()
-        Box(Modifier.weight(1f).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-            if (showActions && details) {
-                TvHudAction("作品详情", Art.drawable.fileway_ic_expand_more, onDetails,
-                    nav(focus.story, focus.back, info).widthIn(max = 560.dp),
-                    enabled = interactive, label = title, valueDescription = title, fontSize = if (side) 19f else 21f,
-                    size = 20.dp, header = true, titleAction = true)
-            } else {
-                Text(title, style = tvTextStyle(if (side) 19 else 21, 29, FontWeight.Medium),
-                    color = TvPlayerDesign.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center)
+        if (!showTitle) {
+            Spacer(Modifier.weight(1f))
+        } else {
+            Box(Modifier.weight(1f).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                if (showActions && details) {
+                    TvHudAction("作品详情", Art.drawable.fileway_ic_expand_more, onDetails,
+                        nav(focus.story, focus.back, info).widthIn(max = 560.dp),
+                        enabled = interactive, label = title, valueDescription = title, fontSize = if (side) 19f else 21f,
+                        size = 20.dp, header = true, titleAction = true)
+                } else {
+                    Text(title, style = tvTextStyle(if (side) 19 else 21, 29, FontWeight.Medium),
+                        color = TvPlayerDesign.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center)
+                }
             }
         }
         RightSlot()

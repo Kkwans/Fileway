@@ -279,6 +279,7 @@ internal fun MediaArtwork(
     imageAlpha: (() -> Float)? = null,
     // Film grids know both dimensions before the item enters the viewport.
     fixedWidth: Dp? = null, fixedHeight: Dp? = null,
+    imageAlignment: Alignment = Alignment.Center,
 ) {
     val colors = LocalMediaColors.current
     val density = LocalDensity.current
@@ -311,7 +312,7 @@ internal fun MediaArtwork(
                 if (imageAlpha == null) Modifier else Modifier.graphicsLayer {
                     compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                     alpha = imageAlpha()
-                }), contentScale = ContentScale.Crop,
+                }), contentScale = ContentScale.Crop, alignment = imageAlignment,
             onSuccess = { failed = false }, onError = { failed = true })
     }
     if (fixedWidth != null && fixedHeight != null) {

@@ -17,6 +17,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -125,7 +126,7 @@ internal fun TvDirectoryLabels(count: Int, size: Boolean, date: Boolean, split: 
 
 @Composable
 internal fun TvDirectoryRow(
-    file: ResourceRef, modifier: Modifier, enabled: Boolean, selected: Boolean, search: Boolean,
+    model: TvModel, file: ResourceRef, modifier: Modifier, enabled: Boolean, selected: Boolean, search: Boolean,
     size: Boolean, date: Boolean, hold: Int, open: () -> Unit, details: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -133,7 +134,9 @@ internal fun TvDirectoryRow(
     val palette = if (dark) TvRibbonColors.dark else TvRibbonColors.light
     val foreground = if (focused) palette.onPlay else palette.text
     val secondary = if (focused) foreground.copy(.83f) else palette.secondary
-    val icon = if (file.directory) Art.drawable.fileway_ic_folder else when (file.mediaKind()) {
+    val kind = file.mediaKind()
+    val hasVisualPreview = !file.directory && (kind == MediaKind.VIDEO || kind == MediaKind.IMAGE)
+    val icon = if (file.directory) Art.drawable.fileway_ic_folder else when (kind) {
         MediaKind.VIDEO -> Art.drawable.fileway_ic_video
         MediaKind.AUDIO -> Art.drawable.fileway_ic_audio
         MediaKind.IMAGE -> Art.drawable.fileway_ic_image
@@ -142,26 +145,35 @@ internal fun TvDirectoryRow(
     val tint = when {
         focused || !dark -> foreground
         file.directory -> Color(0xFFE9CA90)
-        file.mediaKind() == MediaKind.AUDIO -> Color(0xFFD0B4FC)
-        file.mediaKind() == MediaKind.VIDEO -> palette.accent
+        kind == MediaKind.AUDIO -> Color(0xFFD0B4FC)
+        kind == MediaKind.VIDEO -> palette.accent
         else -> Color(0xFFBFD0DC)
     }
+    val rowShape = RoundedCornerShape(10.dp)
+    val thumbShape = RoundedCornerShape(6.dp)
     TvBrowseAction(open, modifier.onFocusChanged { focused = it.isFocused }, enabled,
         showFocusFill = false, onHold = details, longPressMillis = hold, directoryRow = true) {
         val fill = when {
             focused && dark -> Modifier.background(remember {
                 Brush.horizontalGradient(listOf(Color(0xFFE2F5ED), Color(0xFFFBFFFD)))
-            }, CircleShape)
-            focused -> Modifier.background(palette.play, CircleShape)
-            selected -> Modifier.background(palette.selected, CircleShape)
+            }, rowShape)
+            focused -> Modifier.background(palette.play, rowShape)
+            selected -> Modifier.background(palette.selected, rowShape)
             else -> Modifier
         }
-        Row(Modifier.fillMaxWidth().then(fill).heightIn(min = 42.dp)
-            .padding(horizontal = 11.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(28.dp).background(tint.copy(.10f), RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
-                Icon(painterResource(icon), null, Modifier.size(19.dp), tint = tint)
+        Row(Modifier.fillMaxWidth().then(fill).heightIn(min = 48.dp)
+            .padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (hasVisualPreview) {
+                Box(Modifier.size(56.dp, 36.dp).clip(thumbShape)
+                    .border(.75.dp, if (focused) Color.Black.copy(alpha = .18f) else Color.White.copy(alpha = .10f), thumbShape)) {
+                    TvThumbnail(model, file, Modifier.fillMaxSize(), shape = thumbShape, contentScale = ContentScale.Crop)
+                }
+            } else {
+                Box(Modifier.size(56.dp, 36.dp).background(tint.copy(.11f), thumbShape), contentAlignment = Alignment.Center) {
+                    Icon(painterResource(icon), null, Modifier.size(20.dp), tint = tint)
+                }
             }
-            Spacer(Modifier.width(9.dp))
+            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(file.name, style = tvTextStyle(15, 22), color = foreground, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                 if (search) Text(file.path.substringBeforeLast('/').ifBlank { "/" }, style = tvTextStyle(14, 20),
@@ -201,7 +213,7 @@ internal fun TvDirectoryPreview(
                         Modifier.align(Alignment.Center).padding(bottom = 22.dp).size(minOf(60.dp, artHeight * .42f)),
                         tint = Color(0xFFE9CA90))
                 } else {
-                    TvThumbnail(model, file, Modifier.fillMaxSize(), shape = RoundedCornerShape(0.dp), large = true)
+                    TvThumbnail(model, file, Modifier.fillMaxSize(), shape = RoundedCornerShape(0.dp), large = true, contentScale = ContentScale.Crop)
                 }
                 Box(Modifier.matchParentSize().background(remember { Brush.verticalGradient(
                     .44f to Color.Transparent, 1f to Color(0xBD060D10)) }))
@@ -254,7 +266,7 @@ internal fun TvDirectorySkeleton(grid: Boolean, columns: Int) {
                     Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (grid) repeat(columns) { Box(Modifier.weight(1f).aspectRatio(1.6f).background(shade, TvShape)) }
                         else {
-                            Box(Modifier.size(28.dp).background(shade, TvShape))
+                            Box(Modifier.size(56.dp, 36.dp).background(shade, RoundedCornerShape(6.dp)))
                             Box(Modifier.weight(1f).height(10.dp).background(shade, CircleShape))
                             Box(Modifier.width(48.dp).height(10.dp).background(shade, CircleShape))
                             Box(Modifier.width(68.dp).height(10.dp).background(shade, CircleShape))
@@ -267,7 +279,7 @@ internal fun TvDirectorySkeleton(grid: Boolean, columns: Int) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Box(Modifier.fillMaxWidth(.68f).height(10.dp).background(shade, CircleShape))
                     Box(Modifier.fillMaxWidth().height(10.dp).background(shade, CircleShape))
-                    Box(Modifier.width(118.dp).height(39.dp).background(shade, CircleShape))
+                    Box(Modifier.width(118.dp).height(39.dp).background(shade, RoundedCornerShape(10.dp)))
                 }
             }
         }
