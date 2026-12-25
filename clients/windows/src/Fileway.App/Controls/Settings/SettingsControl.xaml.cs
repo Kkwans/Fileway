@@ -13,12 +13,12 @@ public sealed partial class SettingsControl : UserControl
 {
     internal FwPageHeader CaptionHeader => SettingsHeader;
     private bool _loading;
-    internal static (double Rail, double Gutter, double Lane) ReadingLayout(double width)
-    {
-        var rail = width < 960 ? 176d : 224d;
-        var gutter = width < 960 ? 22d : 32d;
-        return (rail, gutter, Math.Clamp(width - rail - 2 * gutter, 1, 860));
-    }
+    private int _lastTab;
+    private SettingsAccess? _access;
+    private string? _backLabel;
+    private bool _popupMaterialFallback;
+    private readonly Windows.UI.ViewManagement.UISettings _textSettings = new();
+    private (bool TwoColumns, bool StackedRows, double ControlWidth)? _layoutState;
 
     public event EventHandler? CloseRequested;
     internal event EventHandler? OpenConnectionRequested;
@@ -38,7 +38,7 @@ public sealed partial class SettingsControl : UserControl
     public SettingsControl()
     {
         InitializeComponent();
-        SettingsHeader.BodyHost = SettingsPage;
+        SettingsHeader.BodyHost = CaptionHost;
         ActualThemeChanged += (_, _) =>
         {
             if (LightPreview.Content != null) UpdatePreviews();
@@ -76,7 +76,7 @@ public sealed partial class SettingsControl : UserControl
             PopupMaterials.Changed += RefreshPopupMaterialFallback;
             _textSettings.TextScaleFactorChanged += SettingsTextScaleChanged;
             RefreshPopupMaterialFallback();
-            UpdateReadingLayout(SettingsRoot.ActualWidth, _textSettings.TextScaleFactor);
+            UpdateLayoutForWidth(CaptionHost.ActualWidth, _textSettings.TextScaleFactor);
         };
         Unloaded += (_, _) =>
         {
@@ -109,7 +109,6 @@ public sealed partial class SettingsControl : UserControl
 
     internal void Initialize(ElementTheme theme, bool closeToTray, PopupMaterial popupMaterial)
     {
-        // Build the decorative samples once, when settings first opens, not at app startup.
         LightPreview.Content ??= Preview(ElementTheme.Light);
         DarkPreview.Content ??= Preview(ElementTheme.Dark);
         SystemPreview.Content ??= Preview(ElementTheme.Default);
@@ -183,15 +182,15 @@ public sealed partial class SettingsControl : UserControl
         RefreshPopupMaterialFallback();
     }
 
-    private bool _popupMaterialFallback;
-
     private void RefreshPopupMaterialFallback()
     {
         var usesFallback = PopupMaterialBox.SelectedIndex >= 0
             && PopupMaterialBox.SelectedIndex != (int)PopupMaterial.Solid
             && PopupMaterials.Effective == PopupMaterial.Solid;
         var visibility = usesFallback ? Visibility.Visible : Visibility.Collapsed;
-        var explanation = usesFallback ? $"{PopupMaterials.FallbackReason ?? "系统正在限制透明效果"}。菜单和播放器面板暂用实色，条件恢复后自动使用所选材质。" : "";
+        var explanation = usesFallback
+            ? $"{PopupMaterials.FallbackReason ?? "系统正在限制透明效果"}。菜单和播放器面板暂用实色，条件恢复后自动使用所选材质。"
+            : "";
         if (_popupMaterialFallback == usesFallback && PopupMaterialFallback.Text == explanation) return;
         _popupMaterialFallback = usesFallback;
         PopupMaterialFallback.Visibility = visibility;
@@ -205,19 +204,15 @@ public sealed partial class SettingsControl : UserControl
 
     internal bool FocusServerUsers() => ServerUsersButton.Visibility == Visibility.Visible && ServerUsersButton.Focus(FocusState.Keyboard);
 
-    private static readonly string[] Headings = ["外观与交互", "文件浏览", "播放与预览", "传输与缓存", "连接与安全", "本地服务端", "关于与更新"];
-    private SettingsAccess? _access;
-    private string? _backLabel;
-
-    // Use one current snapshot for the status, commands and gallery. Never infer
-    // a connection from the presence of storage analysis or admin permissions.
     internal void Context(SettingsAccess access, string backLabel)
     {
         if (_access == access && _backLabel == backLabel) return;
         _access = access;
         _backLabel = backLabel;
-        LeaveLabel.Text = backLabel;
-        AutomationProperties.SetName(LeaveSettings, backLabel);
+        LeaveSettings.Content = backLabel;
+        ToolTipService.SetToolTip(LeaveSettings, "离开设置，" + backLabel);
+        AutomationProperties.SetName(LeaveSettings, "离开设置，" + backLabel);
+
         var current = access.Connected && !access.Connecting;
         var storage = current && access.HasStorage;
         var gallery = current && access.CanCache;
@@ -238,6 +233,7 @@ public sealed partial class SettingsControl : UserControl
         Available(ServerSettingsButton, current && access.CanConfigure);
         Available(ServerUsersButton, current && access.CanManageUsers);
         Available(ServerSharesButton, current && access.CanManageShares);
+
         GalleryHint.Text = current ? "当前账号或服务器不支持缓存图库。" : "缓存图库需要连接有下载权限的账号。";
         ToolTipService.SetToolTip(Gallery, gallery ? "管理本机缓存缩略图" : null);
         (ConnectionHeading.Text, ConnectionExplanation.Text) = access.Connecting
@@ -247,7 +243,7 @@ public sealed partial class SettingsControl : UserControl
                     ? ("已连接服务器", "")
                     : ("已连接服务器", "当前账号没有可用的管理工具。")
                 : open
-                    ? ("尚未连接服务器", "")
+                    ? ("尚未连接服务器", "连接后可在这里管理存储、用户与分享。")
                     : ("连接服务暂不可用", "请返回连接页查看连接状态。");
         Show(ConnectionExplanation, ConnectionExplanation.Text.Length != 0);
         UpdateSections(resetScroll: false);
@@ -275,7 +271,6 @@ public sealed partial class SettingsControl : UserControl
         try { update(); PopupMaterialError.IsOpen = false; }
         catch (Exception)
         {
-            // Keep the error visible even for a non-appearance category.
             _loading = true;
             try { ReadPresentationSettings(); }
             finally { _loading = false; }
@@ -290,7 +285,21 @@ public sealed partial class SettingsControl : UserControl
         return true;
     }
 
-    internal void ShowAppearance() { FindPreference.Text = ""; Groups.SelectedIndex = 0; UpdateSections(); }
+    internal void ShowAppearance()
+    {
+        FindPreference.Text = "";
+        _lastTab = 0;
+        UpdateSections();
+    }
+
+    private void Tab_Click(object sender, RoutedEventArgs args)
+    {
+        _lastTab = ReferenceEquals(sender, AppearanceTab) ? 0 : ReferenceEquals(sender, BrowseMediaTab) ? 1 : 2;
+        FindPreference.Text = "";
+        UpdateSections();
+        var active = _lastTab switch { 0 => Section0, 1 => Section1, _ => Section2 };
+        PaneMotion.Reveal(active, compact: true);
+    }
 
     private Viewbox Preview(ElementTheme theme)
     {
@@ -307,7 +316,6 @@ public sealed partial class SettingsControl : UserControl
         layers.Children.Add(scene);
         if (theme == ElementTheme.Default)
         {
-            // Split at the rail boundary so no filename or label is cut.
             var split = scene.ColumnDefinitions[0].Width.Value;
             var dark = Sample(ElementTheme.Dark);
             dark.Clip = new Microsoft.UI.Xaml.Media.RectangleGeometry
@@ -375,60 +383,48 @@ public sealed partial class SettingsControl : UserControl
     private void UpdateMaterialHintVisibility() =>
         Show(MaterialHint, _popupMaterialFallback && PopupMaterialRow.Visibility == Visibility.Visible);
 
-    private int _lastGroup;
-    private bool _updatingGroups;
-
-    private void Group_Changed(object sender, SelectionChangedEventArgs args)
-    {
-        if (_loading || _updatingGroups || FindPreference == null || Groups.SelectedIndex < 0) return;
-        _lastGroup = Groups.SelectedIndex;
-        FindPreference.Text = "";
-        UpdateSections();
-        PaneMotion.Reveal(Body, compact: true);
-    }
-
     private void FindPreference_Changed(object sender, TextChangedEventArgs args)
     {
         if (!_loading) UpdateSections();
     }
 
-    private sealed record SearchRow(int Category, FrameworkElement Row, string Terms, Button? Gate = null);
+    private sealed record SearchRow(int Tab, FrameworkElement Row, string Terms, Button? Gate = null);
 
     private SearchRow[]? _searchRows;
 
     private SearchRow[] SearchRows() => _searchRows ??=
     [
-        new(0, ThemeGallery, $"{ThemeHeading.Text} {LightChoice.Content} {DarkChoice.Content} {SystemChoice.Content}"),
+        new(0, ThemeGallery, $"主题 {LightChoice.Content} {DarkChoice.Content} {SystemChoice.Content}"),
         Setting(0, MaterialRow, $"窗口与材质 任意底色 {ChoiceNames(MaterialBox)}"),
         Setting(0, ToneRow, $"窗口与材质 自定义色 自动取色 {ChoiceNames(ToneBox)}"),
-        new(0, Tint, $"{TintSearchHeading.Text} 自定义取色 颜色选择器"),
+        new(0, Tint, "自定义窗口底色 自定义取色 颜色选择器"),
         Setting(0, PopupMaterialRow, $"窗口与材质 菜单材质 实时模糊 柔和模糊 透明 {ChoiceNames(PopupMaterialBox)}"),
         Setting(0, TrayRow, $"交互 系统托盘 {TraySwitch.OnContent} {TraySwitch.OffContent}"),
         Setting(0, ToastRow, "交互 提示 通知"),
         Setting(0, MotionRow, "交互 动效 动画"),
-        Action(1, FileOpenSettings, "文档 预览应用 外部打开"),
         Setting(1, LineNumberRow, "文档 代码预览 行号"),
-        Setting(2, PlayerSizeRow, $"{PlayerHeading.Text} 再次打开视频保留上次窗口大小 记住上次窗口大小"),
-        Setting(2, PlaybackTimeoutRow, PlayerHeading.Text),
-        Setting(2, ThumbnailRow, ImageHeading.Text),
-        Action(3, LocalCache, "缓存占用 磁盘缓存 默认下载目录 连接后自动继续未完成的下载 自动续传"),
-        Action(3, Gallery, "本机缩略图", restricted: true),
-        new(4, ConnectionCard, $"{OpenConnection.Content} 连接服务器", OpenConnection),
-        Action(4, ServerToolsButton, "容量分析 重复文件 服务器存储", restricted: true),
-        Action(4, ServerUsersButton, "访问范围 权限", restricted: true),
-        Action(4, ServerSettingsButton, "服务器管理 服务器设置 服务端设置 全局策略", restricted: true),
-        Action(4, ServerSharesButton, "分享 链接 到期 撤销", restricted: true),
-        Action(5, LocalService, "本地服务器 共享目录 自启 局域网 部署"),
-        Action(6, AppInfo, "版本 构建 更新 开源许可"),
+        Action(1, FileOpenSettings, "文档 预览应用 外部打开"),
+        Action(1, LocalCache, "缓存占用 磁盘缓存 默认下载目录 自动续传"),
+        Action(1, Gallery, "本机缩略图", restricted: true),
+        Setting(1, PlayerSizeRow, "播放器 再次打开视频保留上次窗口大小 记住上次窗口大小"),
+        Setting(1, PlaybackTimeoutRow, "播放器 自动隐藏"),
+        Setting(1, ThumbnailRow, "图片查看器 缩略图高度"),
+        new(2, ConnectionCard, $"{OpenConnection.Content} 连接服务器", OpenConnection),
+        Action(2, ServerToolsButton, "容量分析 重复文件 服务器存储", restricted: true),
+        Action(2, ServerUsersButton, "访问范围 权限", restricted: true),
+        Action(2, ServerSettingsButton, "服务器管理 服务器设置 服务端设置 全局策略", restricted: true),
+        Action(2, ServerSharesButton, "分享 链接 到期 撤销", restricted: true),
+        Action(2, LocalService, "本地服务器 共享目录 自启 局域网 部署"),
+        Action(2, AppInfo, "版本 构建 更新 开源许可 关于"),
     ];
 
-    private static SearchRow Setting(int category, Grid row, string aliases) =>
-        new(category, row, $"{row.Children.OfType<TextBlock>().FirstOrDefault()?.Text} {aliases}");
+    private static SearchRow Setting(int tab, Grid row, string aliases) =>
+        new(tab, row, $"{row.Children.OfType<TextBlock>().FirstOrDefault()?.Text} {aliases}");
 
     private static string ChoiceNames(ComboBox box) => string.Join(" ", box.Items.OfType<ComboBoxItem>().Select(item => item.Content));
 
-    private static SearchRow Action(int category, Button row, string aliases, bool restricted = false) =>
-        new(category, row, $"{AutomationProperties.GetName(row)} {aliases}", restricted ? row : null);
+    private static SearchRow Action(int tab, Button row, string aliases, bool restricted = false) =>
+        new(tab, row, $"{AutomationProperties.GetName(row)} {aliases}", restricted ? row : null);
 
     private static void Show(FrameworkElement element, bool visible)
     {
@@ -438,28 +434,23 @@ public sealed partial class SettingsControl : UserControl
 
     private void UpdateSections(bool resetScroll = true)
     {
-        if (Section6 == null) return;
-        var sections = new[] { Section0, Section1, Section2, Section3, Section4, Section5, Section6 };
+        if (Section2 == null) return;
+        var sections = new[] { Section0, Section1, Section2 };
         var query = FindPreference.Text.Trim();
         bool searching = query.Length != 0;
-        // A search can span categories. Restore the previous category on clear.
-        if (Groups.SelectedIndex >= 0) _lastGroup = Groups.SelectedIndex;
-        _updatingGroups = true;
-        try { Groups.SelectedIndex = searching ? -1 : _lastGroup; }
-        finally { _updatingGroups = false; }
-        for (var index = 0; index < Groups.Items.Count; index++)
-            if (Groups.Items[index] is ListViewItem item)
-                item.FontWeight = index == Groups.SelectedIndex ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal;
-        SettingsHeader.Title = searching ? "设置搜索" : Headings[_lastGroup];
+
+        AppearanceTab.IsChecked = !searching && _lastTab == 0;
+        BrowseMediaTab.IsChecked = !searching && _lastTab == 1;
+        SystemTab.IsChecked = !searching && _lastTab == 2;
+        SettingsHeader.Title = searching ? "设置搜索" : "设置";
+
         var words = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        var matches = new bool[sections.Length];
+        var tabMatched = new bool[sections.Length];
+        bool AnyVisible(params FrameworkElement[] elements) => elements.Any(e => e.Visibility == Visibility.Visible);
+
         foreach (var item in SearchRows())
         {
-            var matchesQuery = searching &&
-                (Headings[item.Category].Equals(query, StringComparison.OrdinalIgnoreCase) ||
-                 words.All(word => item.Terms.Contains(word, StringComparison.CurrentCultureIgnoreCase)));
-            // Permission-dependent commands stay hidden. The normal category
-            // still explains connection state and presents disabled preferences.
+            var matchesQuery = searching && words.All(word => item.Terms.Contains(word, StringComparison.CurrentCultureIgnoreCase));
             var available = item.Gate is null || item.Gate.IsEnabled;
             var visible = searching
                 ? available && matchesQuery &&
@@ -468,56 +459,63 @@ public sealed partial class SettingsControl : UserControl
                     (item.Row != Tint || HasCustomTint)
                 : (available || item.Row == ConnectionCard) && (item.Row != Tint || HasCustomTint);
             Show(item.Row, visible);
-            matches[item.Category] |= visible;
+            tabMatched[item.Tab] |= visible;
         }
 
         Show(TintSearchHeading, searching && Tint.Visibility == Visibility.Visible);
-        Tint.HorizontalAlignment = searching ? HorizontalAlignment.Left : HorizontalAlignment.Right;
-        Tint.Width = searching && double.IsFinite(SettingsPage.Width) ? Math.Clamp(SettingsPage.Width - 16, 1, 360) : 264;
         Show(OpenConnection, OpenConnection.IsEnabled);
         Show(GalleryHint, !searching && !Gallery.IsEnabled);
         UpdateMaterialHintVisibility();
-        Show(ThemeHeading, ThemeGallery.Visibility == Visibility.Visible);
-        foreach (var decoration in new FrameworkElement[]
-                 { ThemeDivider, MaterialHeading, InteractionDivider, InteractionHeading, PlayerHeading, PlayerDivider, ImageHeading })
-            Show(decoration, !searching);
+
+        // Hide empty cards during search so nothing looks broken or sparse.
+        Show(ThemeCard, ThemeGallery.Visibility == Visibility.Visible);
+        Show(MaterialCard, AnyVisible(MaterialRow, ToneRow, Tint, PopupMaterialRow));
+        Show(InteractionCard, AnyVisible(TrayRow, ToastRow, MotionRow));
+        Show(FilesCacheCard, AnyVisible(LineNumberRow, FileOpenSettings, LocalCache, Gallery));
+        Show(MediaCard, AnyVisible(PlayerSizeRow, PlaybackTimeoutRow, ThumbnailRow));
+        Show(ServerAdminLinks, AnyVisible(ServerToolsButton, ServerUsersButton, ServerSettingsButton, ServerSharesButton));
+        Show(SystemLinksGrid, AnyVisible(LocalService, AppInfo));
 
         for (int i = 0; i < sections.Length; i++)
-            Show(sections[i], searching ? matches[i] : i == _lastGroup);
-        Show(NoSettings, searching && !matches.Any(x => x));
+            Show(sections[i], searching ? tabMatched[i] : i == _lastTab);
+        Show(NoSettings, searching && !tabMatched.Any(x => x));
         if (resetScroll) Body.ChangeView(null, 0, null, true);
     }
-
-    private readonly Windows.UI.ViewManagement.UISettings _textSettings = new();
-    private (bool Stacked, bool Narrow, double SliderWidth)? _rowLayout;
 
     private void SettingsTextScaleChanged(Windows.UI.ViewManagement.UISettings sender, object args) =>
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (IsLoaded) UpdateReadingLayout(SettingsRoot.ActualWidth, _textSettings.TextScaleFactor);
+            if (IsLoaded) UpdateLayoutForWidth(CaptionHost.ActualWidth, _textSettings.TextScaleFactor);
         });
 
     private void SettingsRoot_SizeChanged(object sender, SizeChangedEventArgs args) =>
-        UpdateReadingLayout(args.NewSize.Width, _textSettings.TextScaleFactor);
+        UpdateLayoutForWidth(args.NewSize.Width, _textSettings.TextScaleFactor);
 
-    private void UpdateReadingLayout(double width, double textScale)
+    private void UpdateLayoutForWidth(double width, double textScale)
     {
-        if (width <= 0 || SettingsPage is null || ThumbnailRowValueLane is null) return;
-        var (rail, gutter, lane) = ReadingLayout(width);
-        SettingsRail.Width = new GridLength(rail);
-        SettingsCanvas.Padding = new Thickness(gutter, 14, gutter, 16);
-        SettingsPage.Width = lane;
-        if (TintSearchHeading.Visibility == Visibility.Visible) Tint.Width = Math.Min(360, Math.Max(1, lane - 16));
-        var narrow = lane < 660;
-        var stacked = lane < 480 || textScale > 1.3;
-        var sliderWidth = narrow ? 220d : 264d;
-        if (_rowLayout == (stacked, narrow, sliderWidth)) return;
-        _rowLayout = (stacked, narrow, sliderWidth);
-        SettingsSearch.Width = narrow || stacked ? 178 : 254;
-        ThemeGallery.ColumnSpacing = narrow ? 10 : 16;
-        Section0.Spacing = narrow ? 4 : 6;
-        SettingsPage.RowSpacing = narrow ? 6 : 12;
-        ThemeDivider.Margin = InteractionDivider.Margin = new Thickness(0, narrow ? 4 : 8, 0, narrow ? 4 : 8);
+        if (width <= 0 || AppearanceColumns is null || ThumbnailRowValueLane is null) return;
+        var twoColumns = width >= 840 && textScale <= 1.25;
+        var stackedRows = width < 480 || textScale > 1.3;
+        var controlWidth = stackedRows ? 0d : width < 1020 ? 176d : 196d;
+        if (_layoutState == (twoColumns, stackedRows, controlWidth)) return;
+        _layoutState = (twoColumns, stackedRows, controlWidth);
+
+        SettingsSearch.Width = width < 640 ? 168 : 220;
+
+        void ArrangeColumns(Grid grid, ColumnDefinition secondCol, FrameworkElement first, FrameworkElement second, double rowGap)
+        {
+            secondCol.Width = twoColumns ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+            Grid.SetColumn(second, twoColumns ? 1 : 0);
+            Grid.SetRow(second, twoColumns ? 0 : 1);
+            Grid.SetColumnSpan(first, twoColumns ? 1 : 2);
+            Grid.SetColumnSpan(second, twoColumns ? 1 : 2);
+            grid.RowSpacing = twoColumns ? 0 : rowGap;
+        }
+
+        ArrangeColumns(AppearanceColumns, AppearanceSecondCol, MaterialCard, InteractionCard, 14);
+        ArrangeColumns(BrowseMediaColumns, BrowseMediaSecondCol, FilesCacheCard, MediaCard, 14);
+        ArrangeColumns(SystemLinksGrid, SystemLinksSecondCol, LocalService, AppInfo, 12);
+
         foreach (var (row, value) in new (Grid Row, FrameworkElement Value)[]
         {
             (MaterialRow, MaterialBox), (ToneRow, ToneBox), (PopupMaterialRow, PopupMaterialBox),
@@ -526,14 +524,12 @@ public sealed partial class SettingsControl : UserControl
             (PlaybackTimeoutRow, PlaybackTimeoutRowValueLane), (ThumbnailRow, ThumbnailRowValueLane),
         })
         {
-            // The switch and its accessible name form one short row even
-            // when a large text scale moves the longer controls underneath.
-            var below = stacked && value is not ToggleSwitch;
-            var valueWidth = value is ToggleSwitch ? 40 : value is Grid ? sliderWidth : narrow ? 200 : 264;
+            var below = stackedRows && value is not ToggleSwitch;
+            var valueWidth = value is ToggleSwitch ? 48d : below ? 0d : controlWidth;
             Grid.SetRow(value, below ? 1 : 0);
             Grid.SetColumn(value, below ? 0 : 1);
-            row.ColumnDefinitions[1].Width = new GridLength(below ? 0 : valueWidth);
-            row.ColumnSpacing = below ? 0 : 16;
+            row.ColumnDefinitions[1].Width = new GridLength(valueWidth);
+            row.ColumnSpacing = below ? 0 : 14;
             row.RowSpacing = below ? 4 : 0;
         }
     }

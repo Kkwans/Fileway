@@ -9,15 +9,15 @@
    <Setter Property="Foreground" Value="{ThemeResource FwTextPrimaryBrush}"/>
    <Setter Property="VerticalAlignment" Value="Center"/><Setter Property="TextWrapping" Value="Wrap"/>
   </Style>
-  <Style x:Key="SettingsGroupTitle" TargetType="TextBlock">
-   <Setter Property="FontSize" Value="18"/><Setter Property="LineHeight" Value="26"/>
-   <Setter Property="FontWeight" Value="Bold"/><Setter Property="TextWrapping" Value="Wrap"/>
+  <Style x:Key="SettingsCardTitle" TargetType="TextBlock">
+   <Setter Property="FontSize" Value="15"/><Setter Property="LineHeight" Value="22"/>
+   <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="TextWrapping" Value="Wrap"/>
    <Setter Property="Foreground" Value="{ThemeResource FwTextPrimaryBrush}"/>
    <Setter Property="AutomationProperties.HeadingLevel" Value="Level2"/>
   </Style>
   <Style x:Key="SettingsControlRow" TargetType="Grid">
-   <Setter Property="MinHeight" Value="48"/><Setter Property="Padding" Value="0,6"/>
-   <Setter Property="ColumnSpacing" Value="16"/>
+   <Setter Property="MinHeight" Value="46"/><Setter Property="Padding" Value="0,6"/>
+   <Setter Property="ColumnSpacing" Value="14"/>
    <Setter Property="BorderThickness" Value="0,0,0,1"/><Setter Property="BorderBrush" Value="{ThemeResource FileContentEdgeBrush}"/>
   </Style>
   <Style x:Key="SettingsValue" TargetType="TextBlock" BasedOn="{StaticResource SettingsLabel}">
@@ -25,8 +25,6 @@
    <Setter Property="Foreground" Value="{ThemeResource FwTextSecondaryBrush}"/>
    <Setter Property="Typography.NumeralAlignment" Value="Tabular"/>
   </Style>
-  <!-- Keep native toggle state, names and search terms. The adjacent label
-       describes the enabled behavior, so the track needs no duplicate copy. -->
   <DataTemplate x:Key="SettingsSwitchLabel">
    <Grid Visibility="Collapsed"/>
   </DataTemplate>
@@ -38,16 +36,25 @@
    <Setter Property="OnContentTemplate" Value="{StaticResource SettingsSwitchLabel}"/>
    <Setter Property="OffContentTemplate" Value="{StaticResource SettingsSwitchLabel}"/>
   </Style>
-  <Style x:Key="SettingsActionCardStyle" TargetType="Button" BasedOn="{StaticResource FwNavigationButtonStyle}">
+  <Style x:Key="SettingsRowLinkStyle" TargetType="Button" BasedOn="{StaticResource FwNavigationButtonStyle}">
+   <Setter Property="HorizontalAlignment" Value="Stretch"/>
+   <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+   <Setter Property="MinHeight" Value="46"/>
+   <Setter Property="Height" Value="Auto"/>
+   <Setter Property="Padding" Value="8,8"/>
+   <Setter Property="CornerRadius" Value="8"/>
+  </Style>
+  <Style x:Key="SettingsCardButtonStyle" TargetType="Button" BasedOn="{StaticResource FwNavigationButtonStyle}">
    <Setter Property="Background" Value="{ThemeResource FwSurfaceBrush}"/>
    <Setter Property="BorderBrush" Value="{ThemeResource FwStrokeBrush}"/>
    <Setter Property="BorderThickness" Value="1"/>
-   <Setter Property="CornerRadius" Value="10"/>
-   <Setter Property="Padding" Value="16,12"/>
-   <Setter Property="MinHeight" Value="52"/>
-   <Setter Property="Height" Value="Auto"/>
+   <Setter Property="CornerRadius" Value="12"/>
+   <Setter Property="Padding" Value="18,16"/>
    <Setter Property="HorizontalAlignment" Value="Stretch"/>
    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+   <Setter Property="VerticalAlignment" Value="Stretch"/>
+   <Setter Property="VerticalContentAlignment" Value="Center"/>
+   <Setter Property="Height" Value="Auto"/>
   </Style>
   <!-- All three samples share a single layout; the system sample clips the dark half over the light one. -->
   <DataTemplate x:Key="AppearanceSample">
@@ -69,10 +76,9 @@
     </StackPanel>
     <StackPanel Grid.Column="1" Padding="10,7" Spacing="4">
      <Grid Height="17" Margin="0,0,0,1">
-      <TextBlock Text="旅行影像" FontWeight="SemiBold" FontSize="10" IsTextScaleFactorEnabled="False" VerticalAlignment="Center"/>
-      <ui:LucideIcon IconName="magnifying-glass" Width="11" Height="11" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+      <TextBlock Text="旅行影像" FontSize="9.5" FontWeight="Bold" IsTextScaleFactorEnabled="False" VerticalAlignment="Center"/>
+      <ui:LucideIcon IconName="magnifying-glass" Width="9" Height="9" HorizontalAlignment="Right" VerticalAlignment="Center"/>
      </Grid>
-     <Border Height="1" Background="{ThemeResource FwStrokeBrush}"/>
      <Grid Height="15" Padding="4,0" CornerRadius="3">
       <Image Width="11" Height="11" Source="ms-appx:///Assets/FileTypes/folder.svg" HorizontalAlignment="Left"/>
       <TextBlock Text="原片" FontSize="9" IsTextScaleFactorEnabled="False" VerticalAlignment="Center" Margin="16,0,0,0"/>
@@ -101,275 +107,332 @@
    </Grid>
   </DataTemplate>
  </UserControl.Resources>
- <Grid x:Name="SettingsRoot" SizeChanged="SettingsRoot_SizeChanged">
-  <Grid.ColumnDefinitions><ColumnDefinition x:Name="SettingsRail" Width="224"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-  <Grid Background="{ThemeResource FwRailMaterialBrush}" Padding="12,16,12,20" RowSpacing="12"
-        BorderThickness="0,0,1,0" BorderBrush="{ThemeResource FileContentEdgeBrush}">
-   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-   <Button x:Name="LeaveSettings" Padding="16,0" Height="40" Style="{StaticResource FwNavigationButtonStyle}" Click="Close_Click" AutomationProperties.Name="离开设置">
-    <StackPanel Orientation="Horizontal" Spacing="12"><ui:LucideIcon IconName="arrow-left" Width="18" Height="18" VerticalAlignment="Center"/><TextBlock x:Name="LeaveLabel" Text="返回" VerticalAlignment="Center"/></StackPanel>
-   </Button>
-   <TextBlock Grid.Row="1" Margin="16,4,0,0" Text="设置" FontSize="17" FontWeight="Bold" Foreground="{ThemeResource FwTextPrimaryBrush}"/>
-   <ListView x:Name="Groups" Grid.Row="2" SelectionMode="Single" SelectionChanged="Group_Changed" AutomationProperties.Name="设置分类" Background="Transparent" HorizontalContentAlignment="Stretch">
-    <ListView.Resources>
-     <ResourceDictionary>
-      <ResourceDictionary.ThemeDictionaries>
-       <ResourceDictionary x:Key="Default">
-        <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#3769A8FF"/>
-        <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#4669A8FF"/>
-        <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#5969A8FF"/>
-       </ResourceDictionary>
-       <ResourceDictionary x:Key="Light">
-        <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#1F2563EB"/>
-        <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#302563EB"/>
-        <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#3D2563EB"/>
-       </ResourceDictionary>
-       <ResourceDictionary x:Key="HighContrast">
-        <StaticResource x:Key="ListViewItemBackgroundSelected" ResourceKey="SystemColorHighlightColorBrush"/>
-        <StaticResource x:Key="ListViewItemBackgroundSelectedPointerOver" ResourceKey="SystemColorHighlightColorBrush"/>
-        <StaticResource x:Key="ListViewItemBackgroundSelectedPressed" ResourceKey="SystemColorHighlightColorBrush"/>
-       </ResourceDictionary>
-      </ResourceDictionary.ThemeDictionaries>
-     </ResourceDictionary>
-    </ListView.Resources>
-    <ListViewItem AutomationProperties.Name="外观与交互" MinHeight="42" CornerRadius="8"><StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center"><ui:LucideIcon IconName="gear" Width="18" Height="18" VerticalAlignment="Center"/><TextBlock Text="外观与交互" VerticalAlignment="Center"/></StackPanel></ListViewItem>
-    <ListViewItem AutomationProperties.Name="文件浏览" MinHeight="42" CornerRadius="8"><StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center"><ui:LucideIcon IconName="folder" Width="18" Height="18" VerticalAlignment="Center"/><TextBlock Text="文件浏览" VerticalAlignment="Center"/></StackPanel></ListViewItem>
-    <ListViewItem AutomationProperties.Name="播放与预览" MinHeight="42" CornerRadius="8"><StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center"><ui:LucideIcon IconName="play" Width="18" Height="18" VerticalAlignment="Center"/><TextBlock Text="播放与预览" VerticalAlignment="Center"/></StackPanel></ListViewItem>
-    <ListViewItem AutomationProperties.Name="传输与缓存" MinHeight="42" CornerRadius="8"><StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center"><ui:LucideIcon IconName="arrow-down-up" Width="18" Height="18" VerticalAlignment="Center"/><TextBlock Text="传输与缓存" VerticalAlignment="Center"/></StackPanel></ListViewItem>
-    <ListViewItem AutomationProperties.Name="连接与安全" MinHeight="42" CornerRadius="8"><StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center"><ui:LucideIcon IconName="plug" Width="18" Height="18" VerticalAlignment="Center"/><TextBlock Text="连接与安全" VerticalAlignment="Center"/></StackPanel></ListViewItem>
-    <ListViewItem AutomationProperties.Name="本地服务端" MinHeight="42" CornerRadius="8"><StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center"><ui:LucideIcon IconName="server" Width="18" Height="18" VerticalAlignment="Center"/><TextBlock Text="本地服务端" VerticalAlignment="Center"/></StackPanel></ListViewItem>
-    <ListViewItem AutomationProperties.Name="关于与更新" MinHeight="42" CornerRadius="8"><StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center"><ui:LucideIcon IconName="info" Width="18" Height="18" VerticalAlignment="Center"/><TextBlock Text="关于与更新" VerticalAlignment="Center"/></StackPanel></ListViewItem>
-   </ListView>
-  </Grid>
-  <Border x:Name="SettingsCanvas" Grid.Column="1" Background="{ThemeResource FileContentSurfaceBrush}" Padding="32,14,32,16">
-   <!-- Constrain the whole page, not ScrollViewer.Content: the heading and the
-        viewport must use the same width when a wide window is restored. -->
-   <Grid x:Name="SettingsPage" MaxWidth="860" HorizontalAlignment="Center">
-   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-   <ui:FwPageHeader x:Name="SettingsHeader" Title="外观与交互">
-    <ui:FwPageHeader.Actions>
-     <Grid x:Name="SettingsSearch" Width="220">
-      <TextBox x:Name="FindPreference" PlaceholderText="搜索设置" AutomationProperties.Name="搜索设置" Padding="36,7,12,7"
+
+ <Grid x:Name="CaptionHost" Padding="24,16" SizeChanged="SettingsRoot_SizeChanged">
+  <Grid.RowDefinitions>
+   <RowDefinition Height="Auto"/>
+   <RowDefinition Height="Auto"/>
+   <RowDefinition Height="Auto"/>
+   <RowDefinition Height="*"/>
+  </Grid.RowDefinitions>
+
+  <!-- 复用主应用统一页头：左侧标题与主内容区齐平，右侧搜索与返回按钮 -->
+  <ui:FwPageHeader x:Name="SettingsHeader" Title="设置">
+   <ui:FwPageHeader.Actions>
+    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+     <Grid x:Name="SettingsSearch" Width="220" VerticalAlignment="Center">
+      <TextBox x:Name="FindPreference" PlaceholderText="搜索设置" AutomationProperties.Name="搜索设置" Padding="34,6,12,6" Height="36" MinHeight="36" CornerRadius="8"
                Background="{ThemeResource FwWorkspaceFieldBrush}" BorderBrush="{ThemeResource FwWorkspaceFieldEdgeBrush}"
                ToolTipService.ToolTip="搜索设置 (Ctrl+F)" TextChanged="FindPreference_Changed" Style="{StaticResource FwTextBoxStyle}"/>
-      <ui:LucideIcon IconName="magnifying-glass" Width="16" Height="16" Margin="12,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Left"
+      <ui:LucideIcon IconName="magnifying-glass" Width="16" Height="16" Margin="11,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Left"
                      Foreground="{ThemeResource FwTextSecondaryBrush}" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
      </Grid>
-    </ui:FwPageHeader.Actions>
-   </ui:FwPageHeader>
-   <Grid Grid.Row="1">
-    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-    <InfoBar x:Name="PopupMaterialError" IsOpen="False" IsClosable="True" Severity="Error" Title="设置未保存" Message="请检查本机设置的写入权限。" AutomationProperties.AutomationId="PopupMaterialSaveError"/>
-    <ScrollViewer x:Name="Body" Grid.Row="1" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" HorizontalContentAlignment="Stretch">
-    <StackPanel Spacing="22" Padding="0,0,8,16" HorizontalAlignment="Stretch">
-     <StackPanel x:Name="NoSettings" Spacing="5" Visibility="Collapsed">
-      <TextBlock Text="没有匹配的设置" Style="{StaticResource SettingsGroupTitle}" TextWrapping="Wrap" AutomationProperties.HeadingLevel="Level2"/>
-      <TextBlock Text="请换一个关键词，或清空搜索返回上一分类。" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap"/>
-     </StackPanel>
-     <StackPanel x:Name="Section0" Visibility="Visible" Spacing="6">
-      <TextBlock x:Name="ThemeHeading" Text="主题" Style="{StaticResource SettingsGroupTitle}"/>
-      <Grid x:Name="ThemeGallery" ColumnSpacing="16" RowSpacing="6" Margin="0,8,0,4">
-       <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
-       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-       <Button x:Name="LightPreview" Click="Preview_Click" Tag="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Padding="0" CornerRadius="10" AutomationProperties.Name="预览并使用浅色"/>
-       <Button x:Name="DarkPreview" Grid.Column="1" Click="Preview_Click" Tag="2" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Padding="0" CornerRadius="10" AutomationProperties.Name="预览并使用深色"/>
-       <Button x:Name="SystemPreview" Grid.Column="2" Click="Preview_Click" Tag="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Padding="0" CornerRadius="10" AutomationProperties.Name="预览并跟随系统"/>
-       <RadioButton x:Name="LightChoice" Grid.Column="0" Grid.Row="1" Tag="1" Checked="ThemeChoice_Checked" GroupName="AppTheme" HorizontalAlignment="Center" MinWidth="0" Content="浅色" AutomationProperties.Name="浅色主题"/>
-       <RadioButton x:Name="DarkChoice" Grid.Column="1" Grid.Row="1" Tag="2" Checked="ThemeChoice_Checked" GroupName="AppTheme" HorizontalAlignment="Center" MinWidth="0" Content="深色" AutomationProperties.Name="深色主题"/>
-       <RadioButton x:Name="SystemChoice" Grid.Column="2" Grid.Row="1" Tag="0" Checked="ThemeChoice_Checked" GroupName="AppTheme" HorizontalAlignment="Center" MinWidth="0" Content="跟随系统" AutomationProperties.Name="跟随系统主题"/>
-      </Grid>
-      <Border x:Name="ThemeDivider" Margin="0,8" Height="1" Background="{ThemeResource FwStrokeBrush}"/>
-      <TextBlock x:Name="MaterialHeading" Text="窗口与材质" Style="{StaticResource SettingsGroupTitle}"/>
-      <Grid x:Name="MaterialRow" Style="{StaticResource SettingsControlRow}">
-       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="264"/></Grid.ColumnDefinitions>
-       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-       <TextBlock Text="窗口背景" Style="{StaticResource SettingsLabel}"/>
-       <ui:ChoiceBox VerticalAlignment="Center" Padding="12,5,12,7" x:Name="MaterialBox" Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="窗口背景"><ComboBoxItem Content="中性底色"/><ComboBoxItem Content="实时模糊"/><ComboBoxItem Content="云母（Mica）"/></ui:ChoiceBox>
-      </Grid>
-      <Grid x:Name="ToneRow" Style="{StaticResource SettingsControlRow}">
-       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="264"/></Grid.ColumnDefinitions>
-       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-       <TextBlock Text="底色配色" Style="{StaticResource SettingsLabel}"/>
-       <ui:ChoiceBox VerticalAlignment="Center" Padding="12,5,12,7" x:Name="ToneBox" Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="底色配色"><ComboBoxItem Content="雾灰"/><ComboBoxItem Content="暖灰"/><ComboBoxItem Content="冷灰"/><ComboBoxItem Content="自定义取色"/></ui:ChoiceBox>
-      </Grid>
-      <TextBlock x:Name="TintSearchHeading" Text="自定义窗口底色" Style="{StaticResource SettingsGroupTitle}" TextWrapping="Wrap" Visibility="Collapsed"/>
-      <ColorPicker x:Name="Tint" HorizontalAlignment="Right" Visibility="Collapsed" Width="264" IsAlphaEnabled="False" IsHexInputVisible="True" IsMoreButtonVisible="False" IsColorSliderVisible="True" AutomationProperties.Name="自定义窗口底色"/>
-      <Grid x:Name="PopupMaterialRow" Style="{StaticResource SettingsControlRow}">
-       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="264"/></Grid.ColumnDefinitions>
-       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-       <TextBlock Text="弹窗材质" Style="{StaticResource SettingsLabel}"/>
-       <ui:ChoiceBox VerticalAlignment="Center" Padding="12,5,12,7" x:Name="PopupMaterialBox" AutomationProperties.AutomationId="PopupMaterialChoice" Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="弹窗材质"><ComboBoxItem Content="高级毛玻璃"/><ComboBoxItem Content="柔和模糊"/><ComboBoxItem Content="实色"/></ui:ChoiceBox>
-      </Grid>
-      <StackPanel x:Name="MaterialHint" Visibility="Collapsed" Spacing="4" Margin="0,0,0,8">
-       <TextBlock x:Name="PopupMaterialFallback" TextWrapping="Wrap" Style="{StaticResource FwCaptionTextStyle}"
-                  AutomationProperties.AutomationId="PopupMaterialFallback" AutomationProperties.LiveSetting="Polite"/>
-       <HyperlinkButton Content="打开 Windows 视觉效果设置" NavigateUri="ms-settings:easeofaccess-visualeffects" Padding="0,2"
-                        ToolTipService.ToolTip="在 Windows 设置中查看透明效果和动画效果"/>
+     <Button x:Name="LeaveSettings" Content="返回文件" Click="Close_Click" Style="{StaticResource FwCaptionBackButtonStyle}" AutomationProperties.Name="离开设置，返回文件"/>
+    </StackPanel>
+   </ui:FwPageHeader.Actions>
+  </ui:FwPageHeader>
+
+  <!-- 复用工作区统一顶部页签（无单侧竖条，与本地服务端/传输中心/文件任务完全同源） -->
+  <Grid x:Name="SettingsTabsRow" Grid.Row="1" Margin="0,0,0,16">
+   <Border Style="{StaticResource FwWorkspaceTabRuleStyle}"/>
+   <StackPanel Style="{StaticResource FwWorkspaceTabsStyle}">
+    <ToggleButton x:Name="AppearanceTab" Content="外观与交互" IsChecked="True" Click="Tab_Click" Style="{StaticResource FwWorkspaceTabStyle}" AutomationProperties.Name="外观与交互"/>
+    <ToggleButton x:Name="BrowseMediaTab" Content="浏览与媒体" Click="Tab_Click" Style="{StaticResource FwWorkspaceTabStyle}" AutomationProperties.Name="浏览与媒体"/>
+    <ToggleButton x:Name="SystemTab" Content="连接与系统" Click="Tab_Click" Style="{StaticResource FwWorkspaceTabStyle}" AutomationProperties.Name="连接与系统"/>
+   </StackPanel>
+  </Grid>
+
+  <InfoBar x:Name="PopupMaterialError" Grid.Row="2" IsOpen="False" IsClosable="True" Severity="Error" Margin="0,0,0,12"
+           Title="设置未保存" Message="请检查本机设置的写入权限。" AutomationProperties.AutomationId="PopupMaterialSaveError"/>
+
+  <ScrollViewer x:Name="Body" Grid.Row="3" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
+                VerticalScrollBarVisibility="Auto" HorizontalContentAlignment="Stretch">
+   <StackPanel x:Name="ContentStack" Spacing="14" Padding="0,0,4,16" HorizontalAlignment="Stretch">
+    <ui:FwEmptyState x:Name="NoSettings" Visibility="Collapsed" IconName="magnifying-glass" Title="没有匹配的设置"
+                     Margin="0,48,0,0"/>
+
+    <!-- Tab 0: 外观与交互（主题卡片 + 双栏材质/交互卡片） -->
+    <StackPanel x:Name="Section0" Visibility="Visible" Spacing="14">
+     <Border x:Name="ThemeCard" Style="{StaticResource FwFormCardStyle}">
+      <StackPanel Spacing="12">
+       <TextBlock x:Name="ThemeHeading" Text="主题" Style="{StaticResource SettingsCardTitle}"/>
+       <Grid x:Name="ThemeGallery" ColumnSpacing="16" RowSpacing="8">
+        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <Button x:Name="LightPreview" Click="Preview_Click" Tag="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Padding="0" CornerRadius="10" AutomationProperties.Name="预览并使用浅色"/>
+        <Button x:Name="DarkPreview" Grid.Column="1" Click="Preview_Click" Tag="2" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Padding="0" CornerRadius="10" AutomationProperties.Name="预览并使用深色"/>
+        <Button x:Name="SystemPreview" Grid.Column="2" Click="Preview_Click" Tag="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Padding="0" CornerRadius="10" AutomationProperties.Name="预览并跟随系统"/>
+        <RadioButton x:Name="LightChoice" Grid.Column="0" Grid.Row="1" Tag="1" Checked="ThemeChoice_Checked" GroupName="AppTheme" HorizontalAlignment="Center" MinWidth="0" Content="浅色" AutomationProperties.Name="浅色主题"/>
+        <RadioButton x:Name="DarkChoice" Grid.Column="1" Grid.Row="1" Tag="2" Checked="ThemeChoice_Checked" GroupName="AppTheme" HorizontalAlignment="Center" MinWidth="0" Content="深色" AutomationProperties.Name="深色主题"/>
+        <RadioButton x:Name="SystemChoice" Grid.Column="2" Grid.Row="1" Tag="0" Checked="ThemeChoice_Checked" GroupName="AppTheme" HorizontalAlignment="Center" MinWidth="0" Content="跟随系统" AutomationProperties.Name="跟随系统主题"/>
+       </Grid>
       </StackPanel>
-      <Grid x:Name="TrayRow" Style="{StaticResource SettingsControlRow}" BorderThickness="0">
-       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="264"/></Grid.ColumnDefinitions>
-       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-       <TextBlock Text="关闭窗口后保留在托盘" Style="{StaticResource SettingsLabel}"/>
-       <ToggleSwitch x:Name="TraySwitch" Grid.Column="1" Style="{StaticResource SettingsSwitch}" OnContent="保留在托盘" OffContent="退出应用" AutomationProperties.Name="关闭窗口后保留在托盘"/>
-      </Grid>
-      <Border x:Name="InteractionDivider" Margin="0,8" Height="1" Background="{ThemeResource FwStrokeBrush}"/>
-      <TextBlock x:Name="InteractionHeading" Text="交互" Style="{StaticResource SettingsGroupTitle}"/>
-      <Grid x:Name="ToastRow" Style="{StaticResource SettingsControlRow}">
-       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="264"/></Grid.ColumnDefinitions>
-       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-       <TextBlock Text="提示显示时间" Style="{StaticResource SettingsLabel}"/>
-       <Grid x:Name="ToastRowValueLane" Grid.Column="1" ColumnSpacing="10">
-        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="64"/></Grid.ColumnDefinitions>
-        <Slider x:Name="ToastSlider" MinWidth="68" Minimum="2" Maximum="30" StepFrequency="1" VerticalAlignment="Center" AutomationProperties.Name="提示显示时间秒数"/>
-        <TextBlock x:Name="ToastValue" Grid.Column="1" MinWidth="54" Style="{StaticResource SettingsValue}"/>
-       </Grid>
-      </Grid>
-      <Grid x:Name="MotionRow" Style="{StaticResource SettingsControlRow}">
-       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="264"/></Grid.ColumnDefinitions>
-       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-       <TextBlock Text="减少动态效果" Style="{StaticResource SettingsLabel}"/>
-       <ToggleSwitch x:Name="ReduceMotion" Grid.Column="1" Style="{StaticResource SettingsSwitch}" AutomationProperties.Name="减少动态效果"/>
-      </Grid>
-     </StackPanel>
-     <StackPanel x:Name="Section1" Visibility="Collapsed" Spacing="8">
-      <Button x:Name="FileOpenSettings" Click="OpenWith_Click" Style="{StaticResource SettingsActionCardStyle}" AutomationProperties.Name="打开方式" >
-       <Grid ColumnSpacing="14"><Grid.ColumnDefinitions><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/><ColumnDefinition Width="20"/></Grid.ColumnDefinitions>
-        <ui:LucideIcon IconName="folder-open" Width="20" Height="20" VerticalAlignment="Center"/>
-        <TextBlock Grid.Column="1" Text="打开方式" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
-        <ui:LucideIcon Grid.Column="2" IconName="arrow-left" Width="16" Height="16" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5"><ui:LucideIcon.RenderTransform><RotateTransform Angle="180"/></ui:LucideIcon.RenderTransform></ui:LucideIcon>
-       </Grid>
-      </Button>
-      <Grid x:Name="LineNumberRow" Style="{StaticResource SettingsControlRow}">
-       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="264"/></Grid.ColumnDefinitions>
-       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-       <TextBlock Text="代码预览显示行号" Style="{StaticResource SettingsLabel}"/>
-       <ToggleSwitch x:Name="LineNumbers" Grid.Column="1" Style="{StaticResource SettingsSwitch}" AutomationProperties.Name="代码预览显示行号"/>
-      </Grid>
-     </StackPanel>
-     <StackPanel x:Name="Section2" Visibility="Collapsed" Spacing="8">
-      <TextBlock x:Name="PlayerHeading" Text="播放器" Style="{StaticResource SettingsGroupTitle}"/>
-      <Grid x:Name="PlayerSizeRow" Style="{StaticResource SettingsControlRow}">
-       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="264"/></Grid.ColumnDefinitions>
-       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-       <TextBlock Text="再次打开视频时保留上次窗口大小" Style="{StaticResource SettingsLabel}"/>
-       <ToggleSwitch x:Name="RememberPlayerSwitch" Grid.Column="1" Style="{StaticResource SettingsSwitch}" OnContent="保留上次大小" OffContent="按视频比例" AutomationProperties.Name="再次打开视频保留上次窗口大小"/>
-      </Grid>
-      <Grid x:Name="PlaybackTimeoutRow" Style="{StaticResource SettingsControlRow}" BorderThickness="0">
-       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="264"/></Grid.ColumnDefinitions>
-       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-       <TextBlock Text="播放控件自动隐藏" Style="{StaticResource SettingsLabel}"/>
-       <Grid x:Name="PlaybackTimeoutRowValueLane" Grid.Column="1" ColumnSpacing="10">
-        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="64"/></Grid.ColumnDefinitions>
-        <Slider x:Name="ControlsSlider" MinWidth="68" Minimum="2" Maximum="30" StepFrequency="1" VerticalAlignment="Center" AutomationProperties.Name="播放控件自动隐藏秒数"/>
-        <TextBlock x:Name="ControlsValue" Grid.Column="1" MinWidth="54" Style="{StaticResource SettingsValue}"/>
-       </Grid>
-      </Grid>
-      <Border x:Name="PlayerDivider" Margin="0,8" Height="1" Background="{ThemeResource FwStrokeBrush}"/>
-      <TextBlock x:Name="ImageHeading" Text="图片查看器" Style="{StaticResource SettingsGroupTitle}"/>
-      <Grid x:Name="ThumbnailRow" Style="{StaticResource SettingsControlRow}">
-       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="264"/></Grid.ColumnDefinitions>
-       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-       <TextBlock Text="缩略图高度" Style="{StaticResource SettingsLabel}"/>
-       <Grid x:Name="ThumbnailRowValueLane" Grid.Column="1" ColumnSpacing="10">
-        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="64"/></Grid.ColumnDefinitions>
-        <Slider x:Name="ThumbnailSlider" MinWidth="68" Minimum="56" Maximum="120" StepFrequency="1" VerticalAlignment="Center" AutomationProperties.Name="缩略图高度"/>
-        <TextBlock x:Name="ThumbnailValue" Grid.Column="1" MinWidth="54" Style="{StaticResource SettingsValue}"/>
-       </Grid>
-      </Grid>
-     </StackPanel>
-     <StackPanel x:Name="Section3" Visibility="Collapsed" Spacing="8">
-      <Button x:Name="LocalCache" Click="Storage_Click" Style="{StaticResource SettingsActionCardStyle}" AutomationProperties.Name="缓存与存储" >
-       <Grid ColumnSpacing="14"><Grid.ColumnDefinitions><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/><ColumnDefinition Width="20"/></Grid.ColumnDefinitions>
-        <ui:LucideIcon IconName="hard-drive" Width="20" Height="20" VerticalAlignment="Center"/>
-        <TextBlock Grid.Column="1" Text="缓存与存储" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
-        <ui:LucideIcon Grid.Column="2" IconName="arrow-left" Width="16" Height="16" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5"><ui:LucideIcon.RenderTransform><RotateTransform Angle="180"/></ui:LucideIcon.RenderTransform></ui:LucideIcon>
-       </Grid>
-      </Button>
-      <TextBlock x:Name="GalleryHint" Margin="2,4,0,0" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap"/>
-      <Button x:Name="Gallery" Visibility="Collapsed" IsEnabled="False" Click="CacheGallery_Click" Style="{StaticResource SettingsActionCardStyle}" AutomationProperties.Name="缓存图库" AutomationProperties.AutomationId="OpenCacheGallery">
-       <Grid ColumnSpacing="14"><Grid.ColumnDefinitions><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/><ColumnDefinition Width="20"/></Grid.ColumnDefinitions>
-        <ui:LucideIcon IconName="image" Width="20" Height="20" VerticalAlignment="Center"/>
-        <TextBlock Grid.Column="1" Text="缓存图库" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
-        <ui:LucideIcon Grid.Column="2" IconName="arrow-left" Width="16" Height="16" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5"><ui:LucideIcon.RenderTransform><RotateTransform Angle="180"/></ui:LucideIcon.RenderTransform></ui:LucideIcon>
-       </Grid>
-      </Button>
-     </StackPanel>
-     <StackPanel x:Name="Section4" Visibility="Collapsed" Spacing="4">
-      <Grid x:Name="ConnectionCard" Background="{ThemeResource FwRailGlazeBrush}" CornerRadius="12" Padding="22,18" ColumnSpacing="20" Margin="0,0,0,8">
-       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-       <StackPanel VerticalAlignment="Center" Spacing="6">
-        <TextBlock x:Name="ConnectionHeading" Style="{StaticResource SettingsGroupTitle}"
-                   TextTrimming="CharacterEllipsis" MaxLines="2" AutomationProperties.LiveSetting="Polite"/>
-        <TextBlock x:Name="ConnectionExplanation" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap"/>
-        <Button x:Name="OpenConnection" Click="OpenConnection_Click" Visibility="Collapsed" IsEnabled="False" Margin="0,8,0,0"
-                Style="{StaticResource AccentButtonStyle}" MinHeight="36" Padding="16,6" CornerRadius="8"
-                AutomationProperties.AutomationId="OpenConnectionFromSettings" Content="打开连接页"/>
+     </Border>
+
+     <Grid x:Name="AppearanceColumns" ColumnSpacing="14" RowSpacing="0">
+      <Grid.ColumnDefinitions>
+       <ColumnDefinition Width="*"/>
+       <ColumnDefinition x:Name="AppearanceSecondCol" Width="*"/>
+      </Grid.ColumnDefinitions>
+      <Grid.RowDefinitions>
+       <RowDefinition Height="Auto"/>
+       <RowDefinition Height="Auto"/>
+      </Grid.RowDefinitions>
+
+      <Border x:Name="MaterialCard" Style="{StaticResource FwFormCardStyle}" VerticalAlignment="Stretch">
+       <StackPanel Spacing="2">
+        <TextBlock x:Name="MaterialHeading" Text="窗口与材质" Style="{StaticResource SettingsCardTitle}" Margin="0,0,0,6"/>
+        <Grid x:Name="MaterialRow" Style="{StaticResource SettingsControlRow}">
+         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="196"/></Grid.ColumnDefinitions>
+         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+         <TextBlock Text="窗口背景" Style="{StaticResource SettingsLabel}"/>
+         <ui:ChoiceBox x:Name="MaterialBox" Grid.Column="1" VerticalAlignment="Center" Padding="12,5,12,7" HorizontalAlignment="Stretch" AutomationProperties.Name="窗口背景">
+          <ComboBoxItem Content="中性底色"/><ComboBoxItem Content="实时模糊"/><ComboBoxItem Content="云母（Mica）"/>
+         </ui:ChoiceBox>
+        </Grid>
+        <Grid x:Name="ToneRow" Style="{StaticResource SettingsControlRow}">
+         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="196"/></Grid.ColumnDefinitions>
+         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+         <TextBlock Text="底色配色" Style="{StaticResource SettingsLabel}"/>
+         <ui:ChoiceBox x:Name="ToneBox" Grid.Column="1" VerticalAlignment="Center" Padding="12,5,12,7" HorizontalAlignment="Stretch" AutomationProperties.Name="底色配色">
+          <ComboBoxItem Content="雾灰"/><ComboBoxItem Content="暖灰"/><ComboBoxItem Content="冷灰"/><ComboBoxItem Content="自定义取色"/>
+         </ui:ChoiceBox>
+        </Grid>
+        <TextBlock x:Name="TintSearchHeading" Text="自定义窗口底色" Style="{StaticResource SettingsCardTitle}" Margin="0,6,0,4" Visibility="Collapsed"/>
+        <ColorPicker x:Name="Tint" HorizontalAlignment="Left" Visibility="Collapsed" Margin="0,6,0,8" Width="280" IsAlphaEnabled="False" IsHexInputVisible="True" IsMoreButtonVisible="False" IsColorSliderVisible="True" AutomationProperties.Name="自定义窗口底色"/>
+        <Grid x:Name="PopupMaterialRow" Style="{StaticResource SettingsControlRow}" BorderThickness="0">
+         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="196"/></Grid.ColumnDefinitions>
+         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+         <TextBlock Text="弹窗材质" Style="{StaticResource SettingsLabel}"/>
+         <ui:ChoiceBox x:Name="PopupMaterialBox" Grid.Column="1" VerticalAlignment="Center" Padding="12,5,12,7" AutomationProperties.AutomationId="PopupMaterialChoice" HorizontalAlignment="Stretch" AutomationProperties.Name="弹窗材质">
+          <ComboBoxItem Content="高级毛玻璃"/><ComboBoxItem Content="柔和模糊"/><ComboBoxItem Content="实色"/>
+         </ui:ChoiceBox>
+        </Grid>
+        <StackPanel x:Name="MaterialHint" Visibility="Collapsed" Spacing="4" Margin="0,4,0,0">
+         <TextBlock x:Name="PopupMaterialFallback" TextWrapping="Wrap" Style="{StaticResource FwCaptionTextStyle}"
+                    AutomationProperties.AutomationId="PopupMaterialFallback" AutomationProperties.LiveSetting="Polite"/>
+         <HyperlinkButton Content="打开 Windows 视觉效果设置" NavigateUri="ms-settings:easeofaccess-visualeffects" Padding="0,2"
+                          ToolTipService.ToolTip="在 Windows 设置中查看透明效果和动画效果"/>
+        </StackPanel>
        </StackPanel>
-       <Border Grid.Column="1" Width="56" Height="56" CornerRadius="14" VerticalAlignment="Center"
-               Background="{ThemeResource FwSelectionBrush}" BorderBrush="{ThemeResource FwSelectionStrokeBrush}" BorderThickness="1"
-               IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
-        <ui:LucideIcon IconName="server" Width="26" Height="26" HorizontalAlignment="Center" VerticalAlignment="Center"
-                       Foreground="{ThemeResource FwCurrentRailText}"/>
-       </Border>
-      </Grid>
-      <Button x:Name="ServerToolsButton" Visibility="Collapsed" IsEnabled="False" Click="ServerTools_Click" Style="{StaticResource SettingsActionCardStyle}" AutomationProperties.Name="存储工具" >
-       <Grid ColumnSpacing="14"><Grid.ColumnDefinitions><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/><ColumnDefinition Width="20"/></Grid.ColumnDefinitions>
-        <ui:LucideIcon IconName="hard-drive" Width="20" Height="20" VerticalAlignment="Center"/>
-        <TextBlock Grid.Column="1" Text="存储工具" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
-        <ui:LucideIcon Grid.Column="2" IconName="arrow-left" Width="16" Height="16" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5"><ui:LucideIcon.RenderTransform><RotateTransform Angle="180"/></ui:LucideIcon.RenderTransform></ui:LucideIcon>
+      </Border>
+
+      <Border x:Name="InteractionCard" Grid.Column="1" Style="{StaticResource FwFormCardStyle}" VerticalAlignment="Stretch">
+       <StackPanel Spacing="2">
+        <TextBlock x:Name="InteractionHeading" Text="交互与窗口" Style="{StaticResource SettingsCardTitle}" Margin="0,0,0,6"/>
+        <Grid x:Name="TrayRow" Style="{StaticResource SettingsControlRow}">
+         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="48"/></Grid.ColumnDefinitions>
+         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+         <TextBlock Text="关闭窗口后保留在托盘" Style="{StaticResource SettingsLabel}"/>
+         <ToggleSwitch x:Name="TraySwitch" Grid.Column="1" Style="{StaticResource SettingsSwitch}" OnContent="保留在托盘" OffContent="退出应用" AutomationProperties.Name="关闭窗口后保留在托盘"/>
+        </Grid>
+        <Grid x:Name="ToastRow" Style="{StaticResource SettingsControlRow}">
+         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="196"/></Grid.ColumnDefinitions>
+         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+         <TextBlock Text="提示显示时间" Style="{StaticResource SettingsLabel}"/>
+         <Grid x:Name="ToastRowValueLane" Grid.Column="1" ColumnSpacing="10">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="48"/></Grid.ColumnDefinitions>
+          <Slider x:Name="ToastSlider" MinWidth="68" Minimum="2" Maximum="30" StepFrequency="1" VerticalAlignment="Center" AutomationProperties.Name="提示显示时间秒数"/>
+          <TextBlock x:Name="ToastValue" Grid.Column="1" Style="{StaticResource SettingsValue}"/>
+         </Grid>
+        </Grid>
+        <Grid x:Name="MotionRow" Style="{StaticResource SettingsControlRow}" BorderThickness="0">
+         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="48"/></Grid.ColumnDefinitions>
+         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+         <TextBlock Text="减少动态效果" Style="{StaticResource SettingsLabel}"/>
+         <ToggleSwitch x:Name="ReduceMotion" Grid.Column="1" Style="{StaticResource SettingsSwitch}" AutomationProperties.Name="减少动态效果"/>
+        </Grid>
+       </StackPanel>
+      </Border>
+     </Grid>
+    </StackPanel>
+
+    <!-- Tab 1: 浏览与媒体（文件与缓存 + 播放与预览 双栏均衡卡片） -->
+    <StackPanel x:Name="Section1" Visibility="Collapsed" Spacing="14">
+     <Grid x:Name="BrowseMediaColumns" ColumnSpacing="14" RowSpacing="0">
+      <Grid.ColumnDefinitions>
+       <ColumnDefinition Width="*"/>
+       <ColumnDefinition x:Name="BrowseMediaSecondCol" Width="*"/>
+      </Grid.ColumnDefinitions>
+      <Grid.RowDefinitions>
+       <RowDefinition Height="Auto"/>
+       <RowDefinition Height="Auto"/>
+      </Grid.RowDefinitions>
+
+      <Border x:Name="FilesCacheCard" Style="{StaticResource FwFormCardStyle}" VerticalAlignment="Stretch">
+       <StackPanel Spacing="2">
+        <TextBlock x:Name="FilesCacheHeading" Text="文件与缓存" Style="{StaticResource SettingsCardTitle}" Margin="0,0,0,6"/>
+        <Grid x:Name="LineNumberRow" Style="{StaticResource SettingsControlRow}">
+         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="48"/></Grid.ColumnDefinitions>
+         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+         <TextBlock Text="代码预览显示行号" Style="{StaticResource SettingsLabel}"/>
+         <ToggleSwitch x:Name="LineNumbers" Grid.Column="1" Style="{StaticResource SettingsSwitch}" AutomationProperties.Name="代码预览显示行号"/>
+        </Grid>
+        <Button x:Name="FileOpenSettings" Click="OpenWith_Click" Style="{StaticResource SettingsRowLinkStyle}" Margin="0,6,0,0" AutomationProperties.Name="打开方式">
+         <Grid ColumnSpacing="12"><Grid.ColumnDefinitions><ColumnDefinition Width="20"/><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/></Grid.ColumnDefinitions>
+          <ui:LucideIcon IconName="folder-open" Width="18" Height="18" VerticalAlignment="Center" Foreground="{ThemeResource FwTextSecondaryBrush}"/>
+          <TextBlock Grid.Column="1" Text="打开方式" FontSize="14" VerticalAlignment="Center" TextWrapping="Wrap"/>
+          <ui:LucideIcon Grid.Column="2" IconName="arrow-left" Width="14" Height="14" VerticalAlignment="Center" Foreground="{ThemeResource FwTextSecondaryBrush}" RenderTransformOrigin="0.5,0.5"><ui:LucideIcon.RenderTransform><RotateTransform Angle="180"/></ui:LucideIcon.RenderTransform></ui:LucideIcon>
+         </Grid>
+        </Button>
+        <Button x:Name="LocalCache" Click="Storage_Click" Style="{StaticResource SettingsRowLinkStyle}" AutomationProperties.Name="缓存与存储">
+         <Grid ColumnSpacing="12"><Grid.ColumnDefinitions><ColumnDefinition Width="20"/><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/></Grid.ColumnDefinitions>
+          <ui:LucideIcon IconName="hard-drive" Width="18" Height="18" VerticalAlignment="Center" Foreground="{ThemeResource FwTextSecondaryBrush}"/>
+          <TextBlock Grid.Column="1" Text="缓存与存储" FontSize="14" VerticalAlignment="Center" TextWrapping="Wrap"/>
+          <ui:LucideIcon Grid.Column="2" IconName="arrow-left" Width="14" Height="14" VerticalAlignment="Center" Foreground="{ThemeResource FwTextSecondaryBrush}" RenderTransformOrigin="0.5,0.5"><ui:LucideIcon.RenderTransform><RotateTransform Angle="180"/></ui:LucideIcon.RenderTransform></ui:LucideIcon>
+         </Grid>
+        </Button>
+        <Button x:Name="Gallery" Visibility="Collapsed" IsEnabled="False" Click="CacheGallery_Click" Style="{StaticResource SettingsRowLinkStyle}" AutomationProperties.Name="缓存图库" AutomationProperties.AutomationId="OpenCacheGallery">
+         <Grid ColumnSpacing="12"><Grid.ColumnDefinitions><ColumnDefinition Width="20"/><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/></Grid.ColumnDefinitions>
+          <ui:LucideIcon IconName="image" Width="18" Height="18" VerticalAlignment="Center" Foreground="{ThemeResource FwTextSecondaryBrush}"/>
+          <TextBlock Grid.Column="1" Text="缓存图库" FontSize="14" VerticalAlignment="Center" TextWrapping="Wrap"/>
+          <ui:LucideIcon Grid.Column="2" IconName="arrow-left" Width="14" Height="14" VerticalAlignment="Center" Foreground="{ThemeResource FwTextSecondaryBrush}" RenderTransformOrigin="0.5,0.5"><ui:LucideIcon.RenderTransform><RotateTransform Angle="180"/></ui:LucideIcon.RenderTransform></ui:LucideIcon>
+         </Grid>
+        </Button>
+        <TextBlock x:Name="GalleryHint" Margin="8,4,8,2" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap"/>
+       </StackPanel>
+      </Border>
+
+      <Border x:Name="MediaCard" Grid.Column="1" Style="{StaticResource FwFormCardStyle}" VerticalAlignment="Stretch">
+       <StackPanel Spacing="2">
+        <TextBlock x:Name="PlayerHeading" Text="播放与预览" Style="{StaticResource SettingsCardTitle}" Margin="0,0,0,6"/>
+        <Grid x:Name="PlayerSizeRow" Style="{StaticResource SettingsControlRow}">
+         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="48"/></Grid.ColumnDefinitions>
+         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+         <TextBlock Text="再次打开视频时保留上次窗口大小" Style="{StaticResource SettingsLabel}"/>
+         <ToggleSwitch x:Name="RememberPlayerSwitch" Grid.Column="1" Style="{StaticResource SettingsSwitch}" OnContent="保留上次大小" OffContent="按视频比例" AutomationProperties.Name="再次打开视频保留上次窗口大小"/>
+        </Grid>
+        <Grid x:Name="PlaybackTimeoutRow" Style="{StaticResource SettingsControlRow}">
+         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="196"/></Grid.ColumnDefinitions>
+         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+         <TextBlock Text="播放控件自动隐藏" Style="{StaticResource SettingsLabel}"/>
+         <Grid x:Name="PlaybackTimeoutRowValueLane" Grid.Column="1" ColumnSpacing="10">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="60"/></Grid.ColumnDefinitions>
+          <Slider x:Name="ControlsSlider" MinWidth="68" Minimum="2" Maximum="30" StepFrequency="1" VerticalAlignment="Center" AutomationProperties.Name="播放控件自动隐藏秒数"/>
+          <TextBlock x:Name="ControlsValue" Grid.Column="1" Style="{StaticResource SettingsValue}"/>
+         </Grid>
+        </Grid>
+        <Grid x:Name="ThumbnailRow" Style="{StaticResource SettingsControlRow}" BorderThickness="0">
+         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="196"/></Grid.ColumnDefinitions>
+         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+         <TextBlock Text="图片缩略图高度" Style="{StaticResource SettingsLabel}"/>
+         <Grid x:Name="ThumbnailRowValueLane" Grid.Column="1" ColumnSpacing="10">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="60"/></Grid.ColumnDefinitions>
+          <Slider x:Name="ThumbnailSlider" MinWidth="68" Minimum="56" Maximum="120" StepFrequency="1" VerticalAlignment="Center" AutomationProperties.Name="缩略图高度"/>
+          <TextBlock x:Name="ThumbnailValue" Grid.Column="1" Style="{StaticResource SettingsValue}"/>
+         </Grid>
+        </Grid>
+       </StackPanel>
+      </Border>
+     </Grid>
+    </StackPanel>
+
+    <!-- Tab 2: 连接与系统（连接状态卡 + 按需管理入口 + 本地服务端与关于双栏卡片） -->
+    <StackPanel x:Name="Section2" Visibility="Collapsed" Spacing="14">
+     <Border x:Name="ConnectionCard" Style="{StaticResource FwFormCardStyle}">
+      <StackPanel Spacing="12">
+       <Grid ColumnSpacing="16">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <StackPanel VerticalAlignment="Center" Spacing="4">
+         <TextBlock x:Name="ConnectionHeading" Style="{StaticResource SettingsCardTitle}" FontSize="16"
+                    TextTrimming="CharacterEllipsis" MaxLines="2" AutomationProperties.LiveSetting="Polite"/>
+         <TextBlock x:Name="ConnectionExplanation" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap"/>
+         <Button x:Name="OpenConnection" Click="OpenConnection_Click" Visibility="Collapsed" IsEnabled="False" Margin="0,8,0,0"
+                 Style="{StaticResource FwPrimaryButtonStyle}" MinHeight="36" Padding="16,6" CornerRadius="8"
+                 AutomationProperties.AutomationId="OpenConnectionFromSettings" Content="打开连接页"/>
+        </StackPanel>
+        <Border Grid.Column="1" Width="48" Height="48" CornerRadius="12" VerticalAlignment="Center"
+                Background="{ThemeResource FwSelectionBrush}" BorderBrush="{ThemeResource FwSelectionStrokeBrush}" BorderThickness="1"
+                IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
+         <ui:LucideIcon IconName="server" Width="22" Height="22" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        Foreground="{ThemeResource FwCurrentRailText}"/>
+        </Border>
+       </Grid>
+
+       <StackPanel x:Name="ServerAdminLinks" Visibility="Collapsed" Spacing="4">
+        <Border Height="1" Style="{StaticResource FwDividerStyle}" Margin="0,0,0,6"/>
+        <Grid ColumnSpacing="8">
+         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+         <Button x:Name="ServerToolsButton" Visibility="Collapsed" IsEnabled="False" Click="ServerTools_Click" Style="{StaticResource SettingsRowLinkStyle}" AutomationProperties.Name="存储工具">
+          <Grid ColumnSpacing="12"><Grid.ColumnDefinitions><ColumnDefinition Width="20"/><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/></Grid.ColumnDefinitions>
+           <ui:LucideIcon IconName="hard-drive" Width="18" Height="18" VerticalAlignment="Center" Foreground="{ThemeResource FwTextSecondaryBrush}"/>
+           <TextBlock Grid.Column="1" Text="存储工具" FontSize="14" VerticalAlignment="Center" TextWrapping="Wrap"/>
+           <ui:LucideIcon Grid.Column="2" IconName="arrow-left" Width="14" Height="14" VerticalAlignment="Center" Foreground="{ThemeResource FwTextSecondaryBrush}" RenderTransformOrigin="0.5,0.5"><ui:LucideIcon.RenderTransform><RotateTransform Angle="180"/></ui:LucideIcon.RenderTransform></ui:LucideIcon>
+          </Grid>
+         </Button>
+         <Button x:Name="ServerUsersButton" Grid.Column="1" Visibility="Collapsed" IsEnabled="False" Click="ServerUsers_Click" Style="{StaticResource SettingsRowLinkStyle}" AutomationProperties.Name="用户管理" AutomationProperties.AutomationId="OpenServerUsers">
+          <Grid ColumnSpacing="12"><Grid.ColumnDefinitions><ColumnDefinition Width="20"/><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/></Grid.ColumnDefinitions>
+           <Path Width="18" Height="18" VerticalAlignment="Center" HorizontalAlignment="Center"
+                 Stroke="{ThemeResource FwTextSecondaryBrush}" StrokeThickness="1.7" StrokeLineJoin="Round"
+                 StrokeStartLineCap="Round" StrokeEndLineCap="Round" IsHitTestVisible="False"
+                 Data="M3,17.8 V16.6 C3,13.8 5.3,12 8.2,12 H11.8 C14.7,12 17,13.8 17,16.6 V17.8 M13.7,5.6 A3.7,3.7 0 1 0 6.3,5.6 A3.7,3.7 0 1 0 13.7,5.6 Z"/>
+           <TextBlock Grid.Column="1" Text="用户管理" FontSize="14" VerticalAlignment="Center" TextWrapping="Wrap"/>
+           <ui:LucideIcon Grid.Column="2" IconName="arrow-left" Width="14" Height="14" VerticalAlignment="Center" Foreground="{ThemeResource FwTextSecondaryBrush}" RenderTransformOrigin="0.5,0.5"><ui:LucideIcon.RenderTransform><RotateTransform Angle="180"/></ui:LucideIcon.RenderTransform></ui:LucideIcon>
+          </Grid>
+         </Button>
+         <Button x:Name="ServerSettingsButton" Grid.Row="1" Visibility="Collapsed" IsEnabled="False" Click="ServerSettings_Click" Style="{StaticResource SettingsRowLinkStyle}" AutomationProperties.Name="全局设置" AutomationProperties.AutomationId="OpenServerSettings">
+          <Grid ColumnSpacing="12"><Grid.ColumnDefinitions><ColumnDefinition Width="20"/><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/></Grid.ColumnDefinitions>
+           <ui:LucideIcon IconName="gear" Width="18" Height="18" VerticalAlignment="Center" Foreground="{ThemeResource FwTextSecondaryBrush}"/>
+           <TextBlock Grid.Column="1" Text="全局设置" FontSize="14" VerticalAlignment="Center" TextWrapping="Wrap"/>
+           <ui:LucideIcon Grid.Column="2" IconName="arrow-left" Width="14" Height="14" VerticalAlignment="Center" Foreground="{ThemeResource FwTextSecondaryBrush}" RenderTransformOrigin="0.5,0.5"><ui:LucideIcon.RenderTransform><RotateTransform Angle="180"/></ui:LucideIcon.RenderTransform></ui:LucideIcon>
+          </Grid>
+         </Button>
+         <Button x:Name="ServerSharesButton" Grid.Row="1" Grid.Column="1" Visibility="Collapsed" IsEnabled="False" Click="ServerShares_Click" Style="{StaticResource SettingsRowLinkStyle}" AutomationProperties.Name="分享管理" AutomationProperties.AutomationId="OpenServerShares">
+          <Grid ColumnSpacing="12"><Grid.ColumnDefinitions><ColumnDefinition Width="20"/><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/></Grid.ColumnDefinitions>
+           <Path Width="18" Height="18" VerticalAlignment="Center" HorizontalAlignment="Center"
+                 Stroke="{ThemeResource FwTextSecondaryBrush}" StrokeThickness="1.7" StrokeLineJoin="Round"
+                 StrokeStartLineCap="Round" StrokeEndLineCap="Round" IsHitTestVisible="False"
+                 Data="M6.4,8.8 L13.6,5.1 M6.4,11.2 L13.6,14.9 M6.7,10 A2.5,2.5 0 1 0 1.7,10 A2.5,2.5 0 1 0 6.7,10 Z M18.3,4 A2.5,2.5 0 1 0 13.3,4 A2.5,2.5 0 1 0 18.3,4 Z M18.3,16 A2.5,2.5 0 1 0 13.3,16 A2.5,2.5 0 1 0 18.3,16 Z"/>
+           <TextBlock Grid.Column="1" Text="分享管理" FontSize="14" VerticalAlignment="Center" TextWrapping="Wrap"/>
+           <ui:LucideIcon Grid.Column="2" IconName="arrow-left" Width="14" Height="14" VerticalAlignment="Center" Foreground="{ThemeResource FwTextSecondaryBrush}" RenderTransformOrigin="0.5,0.5"><ui:LucideIcon.RenderTransform><RotateTransform Angle="180"/></ui:LucideIcon.RenderTransform></ui:LucideIcon>
+          </Grid>
+         </Button>
+        </Grid>
+       </StackPanel>
+      </StackPanel>
+     </Border>
+
+     <Grid x:Name="SystemLinksGrid" ColumnSpacing="14" RowSpacing="0">
+      <Grid.ColumnDefinitions>
+       <ColumnDefinition Width="*"/>
+       <ColumnDefinition x:Name="SystemLinksSecondCol" Width="*"/>
+      </Grid.ColumnDefinitions>
+      <Grid.RowDefinitions>
+       <RowDefinition Height="Auto"/>
+       <RowDefinition Height="Auto"/>
+      </Grid.RowDefinitions>
+
+      <Button x:Name="LocalService" Click="LocalServer_Click" Style="{StaticResource SettingsCardButtonStyle}" AutomationProperties.Name="本地服务端">
+       <Grid ColumnSpacing="14">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <Border Width="40" Height="40" CornerRadius="10" Style="{StaticResource FwIconTileStyle}" VerticalAlignment="Center">
+         <ui:LucideIcon IconName="server" Width="19" Height="19" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{ThemeResource FwTextSecondaryBrush}"/>
+        </Border>
+        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+         <TextBlock Text="本地服务端" FontSize="15" FontWeight="SemiBold" Foreground="{ThemeResource FwTextPrimaryBrush}"/>
+         <TextBlock Text="部署、共享目录与本机日志" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap"/>
+        </StackPanel>
+        <ui:LucideIcon Grid.Column="2" IconName="arrow-left" Width="15" Height="15" VerticalAlignment="Center" Foreground="{ThemeResource FwTextSecondaryBrush}" RenderTransformOrigin="0.5,0.5"><ui:LucideIcon.RenderTransform><RotateTransform Angle="180"/></ui:LucideIcon.RenderTransform></ui:LucideIcon>
        </Grid>
       </Button>
 
-      <Button x:Name="ServerUsersButton" Visibility="Collapsed" IsEnabled="False" Click="ServerUsers_Click" Style="{StaticResource SettingsActionCardStyle}" AutomationProperties.Name="用户管理" AutomationProperties.AutomationId="OpenServerUsers">
-       <Grid ColumnSpacing="14"><Grid.ColumnDefinitions><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/><ColumnDefinition Width="20"/></Grid.ColumnDefinitions>
-        <Path Width="20" Height="20" VerticalAlignment="Center" HorizontalAlignment="Center"
-              Stroke="{ThemeResource FwTextPrimaryBrush}" StrokeThickness="1.7" StrokeLineJoin="Round"
-              StrokeStartLineCap="Round" StrokeEndLineCap="Round" IsHitTestVisible="False"
-              Data="M3,17.8 V16.6 C3,13.8 5.3,12 8.2,12 H11.8 C14.7,12 17,13.8 17,16.6 V17.8 M13.7,5.6 A3.7,3.7 0 1 0 6.3,5.6 A3.7,3.7 0 1 0 13.7,5.6 Z"/>
-        <TextBlock Grid.Column="1" Text="用户管理" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
-        <ui:LucideIcon Grid.Column="2" IconName="arrow-left" Width="16" Height="16" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5"><ui:LucideIcon.RenderTransform><RotateTransform Angle="180"/></ui:LucideIcon.RenderTransform></ui:LucideIcon>
+      <Button x:Name="AppInfo" Grid.Column="1" Click="About_Click" Style="{StaticResource SettingsCardButtonStyle}" AutomationProperties.Name="关于与更新" AutomationProperties.AutomationId="OpenAboutAndUpdates">
+       <Grid ColumnSpacing="14">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <Border Width="40" Height="40" CornerRadius="10" Style="{StaticResource FwIconTileStyle}" VerticalAlignment="Center">
+         <ui:LucideIcon IconName="info" Width="19" Height="19" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{ThemeResource FwTextSecondaryBrush}"/>
+        </Border>
+        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+         <TextBlock Text="关于与更新" FontSize="15" FontWeight="SemiBold" Foreground="{ThemeResource FwTextPrimaryBrush}"/>
+         <TextBlock Text="版本信息、检查更新与开源许可" Style="{StaticResource FwCaptionTextStyle}" TextWrapping="Wrap"/>
+        </StackPanel>
+        <ui:LucideIcon Grid.Column="2" IconName="arrow-left" Width="15" Height="15" VerticalAlignment="Center" Foreground="{ThemeResource FwTextSecondaryBrush}" RenderTransformOrigin="0.5,0.5"><ui:LucideIcon.RenderTransform><RotateTransform Angle="180"/></ui:LucideIcon.RenderTransform></ui:LucideIcon>
        </Grid>
       </Button>
-      <Button x:Name="ServerSettingsButton" Visibility="Collapsed" IsEnabled="False" Click="ServerSettings_Click" Style="{StaticResource SettingsActionCardStyle}" AutomationProperties.Name="全局设置" AutomationProperties.AutomationId="OpenServerSettings">
-       <Grid ColumnSpacing="14"><Grid.ColumnDefinitions><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/><ColumnDefinition Width="20"/></Grid.ColumnDefinitions>
-        <ui:LucideIcon IconName="gear" Width="20" Height="20" VerticalAlignment="Center"/>
-        <TextBlock Grid.Column="1" Text="全局设置" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
-        <ui:LucideIcon Grid.Column="2" IconName="arrow-left" Width="16" Height="16" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5"><ui:LucideIcon.RenderTransform><RotateTransform Angle="180"/></ui:LucideIcon.RenderTransform></ui:LucideIcon>
-       </Grid>
-      </Button>
-      <Button x:Name="ServerSharesButton" Visibility="Collapsed" IsEnabled="False" Click="ServerShares_Click" Style="{StaticResource SettingsActionCardStyle}" AutomationProperties.Name="分享管理" AutomationProperties.AutomationId="OpenServerShares">
-       <Grid ColumnSpacing="14"><Grid.ColumnDefinitions><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/><ColumnDefinition Width="20"/></Grid.ColumnDefinitions>
-        <Path Width="20" Height="20" VerticalAlignment="Center" HorizontalAlignment="Center"
-              Stroke="{ThemeResource FwTextPrimaryBrush}" StrokeThickness="1.7" StrokeLineJoin="Round"
-              StrokeStartLineCap="Round" StrokeEndLineCap="Round" IsHitTestVisible="False"
-              Data="M6.4,8.8 L13.6,5.1 M6.4,11.2 L13.6,14.9 M6.7,10 A2.5,2.5 0 1 0 1.7,10 A2.5,2.5 0 1 0 6.7,10 Z M18.3,4 A2.5,2.5 0 1 0 13.3,4 A2.5,2.5 0 1 0 18.3,4 Z M18.3,16 A2.5,2.5 0 1 0 13.3,16 A2.5,2.5 0 1 0 18.3,16 Z"/>
-        <TextBlock Grid.Column="1" Text="分享管理" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
-        <ui:LucideIcon Grid.Column="2" IconName="arrow-left" Width="16" Height="16" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5"><ui:LucideIcon.RenderTransform><RotateTransform Angle="180"/></ui:LucideIcon.RenderTransform></ui:LucideIcon>
-       </Grid>
-      </Button>
-     </StackPanel>
-     <StackPanel x:Name="Section5" Visibility="Collapsed" Spacing="8">
-      <Button x:Name="LocalService" Click="LocalServer_Click" Style="{StaticResource SettingsActionCardStyle}" AutomationProperties.Name="本地服务端" >
-       <Grid ColumnSpacing="14"><Grid.ColumnDefinitions><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/><ColumnDefinition Width="20"/></Grid.ColumnDefinitions>
-        <ui:LucideIcon IconName="server" Width="20" Height="20" VerticalAlignment="Center"/>
-        <TextBlock Grid.Column="1" Text="管理本地服务端" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
-        <ui:LucideIcon Grid.Column="2" IconName="arrow-left" Width="16" Height="16" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5"><ui:LucideIcon.RenderTransform><RotateTransform Angle="180"/></ui:LucideIcon.RenderTransform></ui:LucideIcon>
-       </Grid>
-      </Button>
-     </StackPanel>
-     <StackPanel x:Name="Section6" Visibility="Collapsed" Spacing="8">
-      <Button x:Name="AppInfo" Click="About_Click" Style="{StaticResource SettingsActionCardStyle}" AutomationProperties.Name="关于与更新" AutomationProperties.AutomationId="OpenAboutAndUpdates">
-       <Grid ColumnSpacing="14"><Grid.ColumnDefinitions><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/><ColumnDefinition Width="20"/></Grid.ColumnDefinitions>
-        <ui:LucideIcon IconName="info" Width="20" Height="20" VerticalAlignment="Center"/>
-        <TextBlock Grid.Column="1" Text="版本与更新" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
-        <ui:LucideIcon Grid.Column="2" IconName="arrow-left" Width="16" Height="16" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5"><ui:LucideIcon.RenderTransform><RotateTransform Angle="180"/></ui:LucideIcon.RenderTransform></ui:LucideIcon>
-       </Grid>
-      </Button>
-     </StackPanel>
+     </Grid>
     </StackPanel>
-    </ScrollViewer>
-   </Grid>
-   </Grid>
-  </Border>
+   </StackPanel>
+  </ScrollViewer>
  </Grid>
 </UserControl>

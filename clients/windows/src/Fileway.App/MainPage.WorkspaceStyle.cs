@@ -1,5 +1,4 @@
 using Fileway.App.Controls;
-using Fileway.App.Controls.Settings;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
@@ -68,22 +67,16 @@ public sealed partial class MainPage
         bool welcome = _currentPane is MainPane.Connection or MainPane.StartupFailure;
         var railWidth = rail;
         var inset = 24d;
-        if (_currentPane == MainPane.Settings)
-        {
-            var layout = SettingsControl.ReadingLayout(windowWidth);
-            railWidth = layout.Rail;
-            inset = Math.Max(layout.Gutter, (windowWidth - railWidth - layout.Lane) / 2);
-        }
         bar.SetWorkspaceFrame(!welcome, railWidth);
-        ContentBackdrop.Visibility = _currentPane == MainPane.Settings ? Visibility.Collapsed : Visibility.Visible;
-        var compact = !welcome && _currentPane != MainPane.Settings && rail < 178;
+        ContentBackdrop.Visibility = Visibility.Visible;
+        var compact = !welcome && rail < 178;
         var textScale = Math.Max(1, _browserTextSettings.TextScaleFactor);
         _captionHeader?.UpdateCaption(inset);
         // Keep one control in the leading slot for both compact modes.
         // The brand menu lives at the top of the drawer or the icon rail.
         ApplicationCommandHost.Width = welcome ? 160 : compact ? CompactRailWidth : railWidth;
         ApplicationMenuButton.Visibility = compact || IsStartupFailure ? Visibility.Collapsed : Visibility.Visible;
-        ApplicationMenuButton.Margin = new Thickness(_currentPane == MainPane.Settings ? 13 : 9, 0, 0, 0);
+        ApplicationMenuButton.Margin = new Thickness(9, 0, 0, 0);
         WorkspaceWordmark.Visibility = textScale <= 1.5 ? Visibility.Visible : Visibility.Collapsed;
         PaneButton.Width = compact ? 40 : 36;
         PaneButton.Margin = new Thickness(0, 0, compact ? (CompactRailWidth - PaneButton.Width) / 2 : 8, 0);

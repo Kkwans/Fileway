@@ -71,7 +71,7 @@ public sealed partial class MainPage
         if (pane != MainPane.Collections) CollectionsPanel?.SuspendView();
         if (pane != MainPane.LocalServer) LocalServerPane?.SuspendView();
 
-        if (pane is MainPane.Connection or MainPane.Settings or MainPane.StartupFailure)
+        if (pane is MainPane.Connection or MainPane.StartupFailure)
         {
             ResetSidebarOverlayMode();
             PaneButton.Visibility = Visibility.Collapsed;

@@ -74,7 +74,7 @@ public sealed partial class MainPage
     {
         var back = SettingsReturnTarget() switch
         {
-            MainPane.Connection => "返回连接页", MainPane.Search => "返回搜索", MainPane.Recent => "返回最近访问",
+            MainPane.Connection => "返回连接", MainPane.Search => "返回搜索", MainPane.Recent => "返回最近访问",
             MainPane.Tasks => "返回文件任务", MainPane.Trash => "返回回收站", MainPane.Transfers => "返回传输中心",
             MainPane.Storage => "返回存储工具", MainPane.LocalServer => "返回本地服务端",
             MainPane.Collections => "返回收藏与标签", _ => "返回文件",

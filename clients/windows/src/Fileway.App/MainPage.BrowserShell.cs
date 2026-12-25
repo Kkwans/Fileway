@@ -210,7 +210,7 @@ public sealed partial class MainPage
     {
         if (SidebarColumn is null || Sidebar is null || CinemaLaunchGlyph is null ||
             Shell is null || Workspace is null || WorkspacePreviewPanel is null) return;
-        if (_currentPane is MainPane.Settings or MainPane.StartupFailure || ConnectionPanel is { Visibility: Visibility.Visible })
+        if (_currentPane == MainPane.StartupFailure || ConnectionPanel is { Visibility: Visibility.Visible })
         {
             ResetSidebarOverlayMode();
             SidebarColumn.Width = new GridLength(0);
@@ -270,7 +270,7 @@ public sealed partial class MainPage
 
     private void Pane_Click(object sender, RoutedEventArgs args)
     {
-        if (_disposed || _currentPane is MainPane.Settings or MainPane.StartupFailure || ConnectionPanel is { Visibility: Visibility.Visible }) return;
+        if (_disposed || _currentPane == MainPane.StartupFailure || ConnectionPanel is { Visibility: Visibility.Visible }) return;
         if (_sidebarOverlay)
         {
             var fromButton = ReferenceEquals(sender, PaneButton);
