@@ -983,36 +983,51 @@ public sealed partial class CinemaWindow
             {
                 cachedSeason = seasonHit;
             }
-            if (cachedSeason is null)
-                content.Children.Add(Label("正在读取本季剧集…", 14, muted: true));
-            else
+            if (cachedSeason is not null)
+            {
                 ApplySeasonEpisodes(cachedSeason);
-            try
-            {
-                var pageItems = new List<CinemaCard>();
-                var seen = new HashSet<string>(StringComparer.Ordinal);
-                string? cursor = null;
-                do
-                {
-                    var data = await _service.GetEpisodesAsync(season, cursor, selectedToken);
-                    selectedToken.ThrowIfCancellationRequested();
-                    pageItems.AddRange(data.Items.Where(entry => entry.Ref.Scope == card.Ref.Scope));
-                    cursor = data.NextCursor;
-                } while (cursor != null && seen.Add(cursor));
-                if (!CanPublish()) return;
-                _pageCache.SetSeasonEpisodes(_scope, card.Ref, season.Id, pageItems);
-                if (cachedSeason is not null && CinemaPageCache.AreCardsEquivalent(cachedSeason, pageItems))
-                    return;
-                ApplySeasonEpisodes(pageItems);
+                _ = FetchSeasonAsync(cachedSeason);
+                return;
             }
-            catch (OperationCanceledException) when (selectedToken.IsCancellationRequested) { }
-            catch (Exception error)
+            content.Children.Add(Label("正在读取本季剧集…", 14, muted: true));
+            await FetchSeasonAsync(null);
+
+            async Task FetchSeasonAsync(IReadOnlyList<CinemaCard>? cached)
             {
-                if (!CanPublish()) return;
-                if (cachedSeason is not null) return;
-                content.Children.Clear();
-                content.Children.Add(Label(Explain(error), 14, muted: true, lines: 3));
-                content.Children.Add(Command("重试读取本季", () => _ = ReadSeasonAsync(season)));
+                try
+                {
+                    var pageItems = new List<CinemaCard>();
+                    var seen = new HashSet<string>(StringComparer.Ordinal);
+                    string? cursor = null;
+                    do
+                    {
+                        var data = await _service.GetEpisodesAsync(season, cursor, selectedToken);
+                        selectedToken.ThrowIfCancellationRequested();
+                        pageItems.AddRange(data.Items.Where(entry => entry.Ref.Scope == card.Ref.Scope));
+                        cursor = data.NextCursor;
+                    } while (cursor != null && seen.Add(cursor));
+                    if (!CanPublish()) return;
+                    _pageCache.SetSeasonEpisodes(_scope, card.Ref, season.Id, pageItems);
+                    if (cached is not null && CinemaPageCache.AreCardsEquivalent(cached, pageItems))
+                        return;
+                    var offset = cached is not null ? Scroll.VerticalOffset : 0;
+                    ApplySeasonEpisodes(pageItems);
+                    if (cached is not null && offset > 0)
+                        DispatcherQueue.TryEnqueue(() =>
+                        {
+                            if (!selectedToken.IsCancellationRequested && CanPublish())
+                                Scroll.ChangeView(null, offset, null, true);
+                        });
+                }
+                catch (OperationCanceledException) when (selectedToken.IsCancellationRequested) { }
+                catch (Exception error)
+                {
+                    if (!CanPublish()) return;
+                    if (cached is not null) return;
+                    content.Children.Clear();
+                    content.Children.Add(Label(Explain(error), 14, muted: true, lines: 3));
+                    content.Children.Add(Command("重试读取本季", () => _ = ReadSeasonAsync(season)));
+                }
             }
 
             void ApplySeasonEpisodes(IReadOnlyList<CinemaCard> sourceItems)

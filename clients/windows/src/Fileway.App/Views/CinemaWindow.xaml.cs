@@ -400,7 +400,8 @@ public sealed partial class CinemaWindow : Window, IDisposable
         Search.Text = page.Query ?? "";
         foreach (var item in Navigation.Children.Concat(Utilities.Children).OfType<Button>())
             SelectNavigation(item, page);
-        Scroll.ChangeView(null, 0, null, true);
+        if (!warmCache || page.Offset <= 0)
+            Scroll.ChangeView(null, 0, null, true);
         // Artwork can arrive before the season list has restored the scroll extent.
         // Keep the saved fade until the real scroll position is available.
         bool restoreScene = (_homeScene || _detailScene) && page.Offset > 0;

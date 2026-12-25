@@ -27,7 +27,7 @@ class CinemaCatalogInitialStatus(unittest.TestCase):
         self.assertIn("if (await Task.WhenAny(read, delay) == read) delayCancellation.Cancel();", LOAD)
         self.assertIn("else if (!read.IsCompleted && OwnsInitialStatus())", LOAD)
         self.assertIn("var page = await read;", LOAD)
-        self.assertEqual(LOAD.count("ReadCatalogPageAsync("), 1)
+        self.assertEqual(LOAD.count("ReadCatalogPageAsync("), 2)
         for term in ("ReferenceEquals(route, _page)", "scope == _scope", "Sections.Children.Contains(state)", "CanVisit(route)"):
             self.assertIn(term, CATALOG.split("bool OwnsInitialStatus()", 1)[1].split("async Task LoadPageAsync", 1)[0])
 

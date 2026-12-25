@@ -1036,6 +1036,45 @@ public sealed partial class CinemaWindow
                 header.Count.Text = $"已加载 {loaded} 部";
                 state.Visibility = Visibility.Collapsed;
                 more.Visibility = cursor != null ? Visibility.Visible : Visibility.Collapsed;
+                loading = false;
+                _ = RevalidateCatalogFirstPageAsync(hit);
+                return;
+            }
+            async Task RevalidateCatalogFirstPageAsync(CinemaPageCache.CatalogSnapshot previous)
+            {
+                try
+                {
+                    var page = await ReadCatalogPageAsync(route, () => CatalogPageAsync(route, null, token), token);
+                    if (_closed || token.IsCancellationRequested || !ReferenceEquals(route, _page) || scope != _scope) return;
+                    _pageCache.SetCatalog(scope, cacheKey, page.Items, page.NextCursor);
+                    if (CinemaPageCache.AreCardsEquivalent(previous.Items, page.Items) &&
+                        string.Equals(previous.NextCursor, page.NextCursor, StringComparison.Ordinal))
+                        return;
+                    // Only swap in place if the user has not already appended extra pages.
+                    if (loaded != previous.Items.Count) return;
+                    var offset = Scroll.VerticalOffset;
+                    grid.Children.Clear();
+                    loaded = 0;
+                    var cards = page.Items.Select(card => Tile(card, false, token, catalog: true,
+                        continueGallery: route.Row == "continue")).ToArray();
+                    foreach (var card in cards) grid.Children.Add(card);
+                    Arrange(ContentWidth);
+                    loaded = grid.Children.Count;
+                    cursor = page.NextCursor;
+                    grid.Visibility = loaded > 0 ? Visibility.Visible : Visibility.Collapsed;
+                    header.Count.Visibility = grid.Visibility;
+                    header.Count.Text = $"已加载 {loaded} 部";
+                    more.Visibility = cursor != null ? Visibility.Visible : Visibility.Collapsed;
+                    if (offset > 0)
+                        DispatcherQueue.TryEnqueue(() =>
+                        {
+                            if (!token.IsCancellationRequested) Scroll.ChangeView(null, offset, null, true);
+                        });
+                }
+                catch (Exception)
+                {
+                    // Keep cached catalog visible on transient background failures.
+                }
             }
             // This synchronous first-page path replaces only the centered visual,
             // not RenderAsync's window-wide Busy.IsActive or cleanup.
