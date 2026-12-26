@@ -465,7 +465,9 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
         val decoderKinds = java.util.concurrent.ConcurrentHashMap<String, String>()
         val decoderRequests = java.util.concurrent.ConcurrentHashMap<String, Pair<Boolean, Boolean>>()
         var playingFromPosition: Long? = null
+        val recoverBypassDolbyVision = java.util.concurrent.atomic.AtomicBoolean(false)
         val recoverWithSoftware = java.util.concurrent.atomic.AtomicBoolean(false)
+        var dolbyFallbackCompleted = false
         var softwareDecoderReadyAt = Long.MAX_VALUE
         var recoveryCompleted = false
         lateinit var videoOutputProbe: VideoOutputProbe
@@ -532,6 +534,9 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
             }
         }.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON).setEnableDecoderFallback(true)
             .setMediaCodecSelector { mime, secure, tunneling ->
+                if (recoverBypassDolbyVision.get() && mime == MimeTypes.VIDEO_DOLBY_VISION) {
+                    return@setMediaCodecSelector emptyList()
+                }
                 val decoders = MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneling)
                 if (MimeTypes.isVideo(mime)) decoders.forEach {
                     decoderKinds[it.name] = when { it.hardwareAccelerated -> "硬件"; it.softwareOnly -> "软件"; else -> "未知" }
@@ -725,6 +730,27 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
                     recoverPicture(player, epoch, "画面处理不可用，正在恢复原画")
                     return
                 }
+                if (videoDecodePolicy == VideoDecodePolicy.AUTO && !recoverBypassDolbyVision.get() &&
+                    error is androidx.media3.exoplayer.ExoPlaybackException &&
+                    isHevcCompatibleDolbyVision(error.rendererFormat) &&
+                    error.errorCode in setOf(
+                        PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+                        PlaybackException.ERROR_CODE_DECODING_FAILED,
+                        PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+                    ) && recoverBypassDolbyVision.compareAndSet(false, true)) {
+                    recoverWithSoftware.set(false)
+                    mutable.value = mutable.value.copy(playing = false, firstFrameRendered = false, videoOutput = null,
+                        decoderRecovery = "杜比视界解码失败，正在切换 HDR10/HEVC 兼容解码")
+                    handler.post {
+                        if (current() && player.playerError === error) {
+                            loadControl?.resetProgress()
+                            mutable.value = mutable.value.copy(firstFrameRendered = false)
+                            player.playWhenReady = session.wantsPlay
+                            player.prepare()
+                        }
+                    }
+                    return
+                }
                 val failedCodec = generateSequence(error.cause) { it.cause }.take(8)
                     .filterIsInstance<MediaCodecDecoderException>().firstOrNull()?.codecInfo
                 if (videoDecodePolicy == VideoDecodePolicy.AUTO && !recoverWithSoftware.get() &&
@@ -771,6 +797,11 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
                 }
             }
             override fun onRenderedFirstFrame(eventTime: AnalyticsListener.EventTime, output: Any, renderTimeMs: Long) {
+                if (current() && player.playerError == null && recoverBypassDolbyVision.get() && !dolbyFallbackCompleted &&
+                    !recoverWithSoftware.get()) {
+                    dolbyFallbackCompleted = true
+                    mutable.value = mutable.value.copy(decoderRecovery = "已自动切换 HDR10/HEVC 兼容解码")
+                }
                 if (current() && player.playerError == null && recoverWithSoftware.get() && renderTimeMs >= softwareDecoderReadyAt) {
                     recoveryCompleted = true
                     mutable.value = mutable.value.copy(decoderRecovery = "已使用软件解码恢复画面；HDR 输出尚未确认")
@@ -1734,4 +1765,20 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
         if (released) return
         stop(); released = true; viewport = null; picturePipelineFailure = null; sdrToneMappingFallback = null; scope.cancel(); trace.record(PlaybackTraceAction.RELEASE)
     }
+}
+
+/** True for Dolby Vision streams that carry a backward-compatible HEVC/HDR10 base layer (Profiles 8/7/4). */
+@androidx.annotation.OptIn(UnstableApi::class)
+internal fun isHevcCompatibleDolbyVision(format: Format?): Boolean =
+    format != null && isHevcCompatibleDolbyVision(format.sampleMimeType, format.codecs)
+
+internal fun isHevcCompatibleDolbyVision(mimeType: String?, codecs: String?): Boolean {
+    if (mimeType != MimeTypes.VIDEO_DOLBY_VISION) return false
+    val normalized = codecs?.trim()?.lowercase(Locale.ROOT).orEmpty()
+    if (normalized.isEmpty()) return true
+    if (normalized.startsWith("dvhe.05") || normalized.startsWith("dvh1.05")) return false
+    return normalized.startsWith("dvhe.08") || normalized.startsWith("dvh1.08") ||
+        normalized.startsWith("dvhe.07") || normalized.startsWith("dvh1.07") ||
+        normalized.startsWith("dvhe.04") || normalized.startsWith("dvh1.04") ||
+        normalized.startsWith("dvhe.09") || normalized.startsWith("dvh1.09")
 }

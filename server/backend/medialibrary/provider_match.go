@@ -16,6 +16,7 @@ type ProviderMatchRequest struct {
 	ExternalID, ItemRevision, StructureRevision int64
 	CandidateSetID                              string `json:",omitempty"`
 	Automatic                                   bool   `json:",omitempty"`
+	RefreshEpisodes                             bool   `json:",omitempty"`
 	job                                         *MetadataJob
 	refreshJob                                  *MetadataRefreshJob
 	refreshOperationID                          string
@@ -180,7 +181,7 @@ WHERE pm.library_id=? AND pm.item_id=? AND pm.provider='tmdb'`, request.LibraryI
 				return nil, ErrRevisionConflict
 			}
 		}
-		if request.Automatic {
+		if request.Automatic && !request.RefreshEpisodes {
 			var existing bool
 			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
 SELECT 1 FROM item_provider_match WHERE library_id=?1 AND item_id=?2
@@ -188,6 +189,21 @@ UNION ALL SELECT 1 FROM provider_match_manual_review WHERE library_id=?1 AND ite
 				return nil, err
 			}
 			if existing {
+				return nil, ErrRevisionConflict
+			}
+		}
+		if request.RefreshEpisodes {
+			var priorKind string
+			var priorID int64
+			err := tx.QueryRowContext(ctx, `SELECT entity_kind,external_id FROM item_provider_match WHERE library_id=? AND item_id=? AND provider='tmdb'`,
+				request.LibraryID, request.ItemID).Scan(&priorKind, &priorID)
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, ErrRevisionConflict
+			}
+			if err != nil {
+				return nil, err
+			}
+			if priorKind != "series" || request.Kind != "series" || priorID != request.ExternalID {
 				return nil, ErrRevisionConflict
 			}
 		}

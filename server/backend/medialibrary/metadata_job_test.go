@@ -332,3 +332,70 @@ func TestMetadataJobResumesAfterDatabaseReopen(t *testing.T) {
 		t.Fatal(pending, err)
 	}
 }
+
+func TestMetadataJobEnqueuesMatchedSeriesMissingNewSeasonEpisodes(t *testing.T) {
+	store := openTestStore(t)
+	ctx := t.Context()
+	library := createLibrary(t, store, 7, "Series Backfill")
+	connection := fixtureProvider(t, store, 7, false, "user", "series-backfill-conn")
+	if _, err := store.SetLibraryMetadataPolicy(ctx, 7, library.ID, "series-backfill-policy", 0,
+		LibraryMetadataPolicy{Mode: MetadataLocalFirst, ConnectionID: connection.ID}); err != nil {
+		t.Fatal(err)
+	}
+	series := catalogItem(t, store, 7, library.ID, "Loki")
+	if _, err := store.db.ExecContext(ctx, `UPDATE library_item SET kind='series' WHERE library_id=? AND id=?`, library.ID, series.ID); err != nil {
+		t.Fatal(err)
+	}
+	docOnlyS1 := `{"seasons":[{"seasonNumber":1,"title":"第一季"}],"episodes":[{"seasonNumber":1,"episodeNumber":1,"title":"光荣使命"}]}`
+	if _, err := store.db.ExecContext(ctx, `INSERT INTO item_provider_match(library_id,item_id,connection_id,provider,entity_kind,external_id,language,document_json,fetched_at,revision) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+		library.ID, series.ID, connection.ID, "tmdb", "series", "84958", "zh-CN", docOnlyS1, 1000, 1); err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []struct {
+		query string
+		args  []any
+	}{
+		{`INSERT INTO library_item(library_id,id,kind,parent_id,title,revision,created_at) VALUES(?,?,?,?,?,?,?)`,
+			[]any{library.ID, "season-1", "season", series.ID, "Season 1", 1, 1000}},
+		{`INSERT INTO library_item(library_id,id,kind,parent_id,title,revision,created_at) VALUES(?,?,?,?,?,?,?)`,
+			[]any{library.ID, "season-2", "season", series.ID, "Season 2", 1, 1000}},
+		{`INSERT INTO library_item(library_id,id,kind,parent_id,title,revision,created_at) VALUES(?,?,?,?,?,?,?)`,
+			[]any{library.ID, "ep-s1e1", "episode", "season-1", "S01E01", 1, 1000}},
+		{`INSERT INTO library_item(library_id,id,kind,parent_id,title,revision,created_at) VALUES(?,?,?,?,?,?,?)`,
+			[]any{library.ID, "ep-s2e1", "episode", "season-2", "S02E01", 1, 1000}},
+		{`INSERT INTO episode_order(id,library_id,series_id,scheme,revision) VALUES(?,?,?,?,?)`,
+			[]any{"order-local", library.ID, series.ID, "local", 1}},
+		{`INSERT INTO season_position(library_id,order_id,season_id,season_number) VALUES(?,?,?,?)`,
+			[]any{library.ID, "order-local", "season-1", 1}},
+		{`INSERT INTO season_position(library_id,order_id,season_id,season_number) VALUES(?,?,?,?)`,
+			[]any{library.ID, "order-local", "season-2", 2}},
+		{`INSERT INTO episode_position(library_id,order_id,season_number,episode_number,episode_id) VALUES(?,?,?,?,?)`,
+			[]any{library.ID, "order-local", 1, 1, "ep-s1e1"}},
+		{`INSERT INTO episode_position(library_id,order_id,season_number,episode_number,episode_id) VALUES(?,?,?,?,?)`,
+			[]any{library.ID, "order-local", 2, 1, "ep-s2e1"}},
+	} {
+		if _, err := store.db.ExecContext(ctx, stmt.query, stmt.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	needs, err := store.SeriesNeedsEpisodeMetadata(ctx, 7, library.ID, series.ID)
+	if err != nil {
+		t.Fatalf("SeriesNeedsEpisodeMetadata error: %v", err)
+	}
+	if !needs {
+		t.Fatalf("expected matched series with missing season 2 episode metadata to require backfill")
+	}
+
+	docWithS2 := `{"seasons":[{"seasonNumber":1,"title":"第一季"},{"seasonNumber":2,"title":"第二季"}],"episodes":[{"seasonNumber":1,"episodeNumber":1,"title":"光荣使命"},{"seasonNumber":2,"episodeNumber":1,"title":"衔尾蛇"}]}`
+	if _, err := store.db.ExecContext(ctx, `UPDATE item_provider_match SET document_json=? WHERE library_id=? AND item_id=?`, docWithS2, library.ID, series.ID); err != nil {
+		t.Fatal(err)
+	}
+	needs, err = store.SeriesNeedsEpisodeMetadata(ctx, 7, library.ID, series.ID)
+	if err != nil {
+		t.Fatalf("SeriesNeedsEpisodeMetadata after backfill error: %v", err)
+	}
+	if needs {
+		t.Fatalf("expected series with complete season 2 metadata not to require backfill")
+	}
+}

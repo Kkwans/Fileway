@@ -138,7 +138,14 @@ INSERT INTO metadata_job_target(job_id,library_id,item_id)
 SELECT ?,st.library_id,t.item_id FROM targets t JOIN item_structure st ON st.library_id=? AND st.item_id=t.item_id AND st.superseded_by IS NULL
 JOIN library_item target ON target.library_id=st.library_id AND target.id=t.item_id
 JOIN library lib ON lib.id=st.library_id
-WHERE NOT EXISTS (SELECT 1 FROM item_provider_match m WHERE m.library_id=st.library_id AND m.item_id=t.item_id)
+WHERE (
+    NOT EXISTS (SELECT 1 FROM item_provider_match m WHERE m.library_id=st.library_id AND m.item_id=t.item_id)
+    OR (target.kind='series' AND EXISTS (
+        SELECT 1 FROM item_provider_match pm
+        WHERE pm.library_id=st.library_id AND pm.item_id=t.item_id AND pm.entity_kind='series'
+        AND (`+metadataRefreshSeasonMissing+` OR `+metadataRefreshEpisodeMissing+`)
+    ))
+)
 AND NOT EXISTS (SELECT 1 FROM provider_match_manual_review r WHERE r.library_id=st.library_id AND r.item_id=t.item_id)
 AND (lib.content_kind='mixed' OR (lib.content_kind='movie' AND target.kind IN ('movie','video')) OR (lib.content_kind='series' AND target.kind='series'))`,
 		scan.Binding.BindingID, scan.LibraryID, scan.ID, scan.Generation, scan.LibraryID, scan.LibraryID, id, scan.LibraryID)

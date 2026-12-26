@@ -161,3 +161,18 @@ func (store *Store) MetadataRefreshFieldStates(ctx context.Context, actor uint, 
 	}
 	return states, rows.Err()
 }
+
+// SeriesNeedsEpisodeMetadata reports whether an already-matched series has local seasons or episodes
+// that are missing from its stored provider match document.
+func (store *Store) SeriesNeedsEpisodeMetadata(ctx context.Context, actor uint, libraryID, itemID string) (bool, error) {
+	if _, err := activeCatalogLibrary(ctx, store.db, actor, libraryID); err != nil {
+		return false, err
+	}
+	var missing bool
+	err := store.db.QueryRowContext(ctx, `SELECT EXISTS(
+		SELECT 1 FROM item_provider_match pm
+		WHERE pm.library_id=? AND pm.item_id=? AND pm.entity_kind='series'
+		AND (`+metadataRefreshSeasonMissing+` OR `+metadataRefreshEpisodeMissing+`)
+	)`, libraryID, itemID).Scan(&missing)
+	return missing, err
+}

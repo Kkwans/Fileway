@@ -166,6 +166,15 @@ func fillCatalogMatch(ctx context.Context, d *data, library *medialibrary.Librar
 		return fillMatchResult{}, medialibrary.ErrRevisionConflict
 	}
 	if !dryRun && item.MatchState == "provider_confirmed" {
+		if input.Kind == mediaprovider.Series {
+			needsEpisodes, err := store.SeriesNeedsEpisodeMetadata(ctx, d.user.ID, library.ID, itemID)
+			if err != nil {
+				return fillMatchResult{}, err
+			}
+			if needsEpisodes {
+				return backfillSeriesEpisodes(ctx, d, store, library, snapshot, view, item, policy, itemID, operationID, itemRevision, structureRevision, starts, lease)
+			}
+		}
 		return fillMatchResult{State: "already_matched"}, nil
 	}
 	held, err := store.ProviderMatchRequiresManualReview(ctx, d.user.ID, library.ID, itemID)
@@ -337,6 +346,93 @@ func automaticMatchSkipReason(input mediaprovider.AutomaticMatchInput) string {
 		return "episode_requires_parent"
 	}
 	return ""
+}
+
+func backfillSeriesEpisodes(
+	ctx context.Context, d *data, store *medialibrary.Store, library *medialibrary.Library,
+	snapshot catalogSnapshot, view *catalogView, item mediaIdentificationResponse,
+	policy *medialibrary.LibraryMetadataPolicy, itemID, operationID string,
+	itemRevision, structureRevision int64, starts <-chan time.Time, lease *metadataFillLease,
+) (fillMatchResult, error) {
+	existing, err := store.VisibleProviderMatch(ctx, d.user.ID, library.ID, itemID, item.ItemRevision)
+	if err != nil {
+		return fillMatchResult{}, err
+	}
+	if existing == nil || existing.Kind != "series" || existing.ExternalID <= 0 {
+		return fillMatchResult{State: "already_matched"}, nil
+	}
+	fence, sealed, err := store.GetProviderCredentialForUse(ctx, d.user.ID, library.ID, policy.ConnectionID)
+	if err != nil {
+		return fillMatchResult{}, err
+	}
+	if fence.PolicyRevision != policy.Revision || lease != nil && *fence != lease.job.Authority {
+		return fillMatchResult{}, medialibrary.ErrRevisionConflict
+	}
+	check := func(ctx context.Context) error {
+		if lease != nil {
+			if err := lease.coordinator.CheckMetadataJob(ctx, lease.job); err != nil {
+				return err
+			}
+		}
+		if err := verifyCatalogSnapshot(ctx, d, snapshot); err != nil {
+			return err
+		}
+		if err := view.revalidateSources(ctx); err != nil {
+			return err
+		}
+		current, err := store.CheckProviderUse(ctx, d.user.ID, library.ID, fence.ConnectionID)
+		if err == nil && *current != *fence {
+			return medialibrary.ErrRevisionConflict
+		}
+		return err
+	}
+	scope, err := medialibrary.ProviderCredentialContext(fence.ConnectionID)
+	if err != nil {
+		return fillMatchResult{}, err
+	}
+	client := mediaprovider.NewTMDBClient(d.store.TMDBHTTPClient, func(context.Context) (string, error) {
+		return d.store.MediaProviderVault.Open(scope, sealed)
+	})
+	select {
+	case <-ctx.Done():
+		return fillMatchResult{}, ctx.Err()
+	case <-starts:
+	}
+	if err := check(ctx); err != nil {
+		return fillMatchResult{}, err
+	}
+	language := existing.Audit.Language
+	if language == "" {
+		language = policy.Language
+	}
+	updated, err := withProviderEpisodeDocuments(ctx, store, d.user.ID, library.ID, itemID, existing.ExternalID, client, language, existing.Document)
+	if err != nil {
+		return fillMatchResult{}, err
+	}
+	if err := check(ctx); err != nil {
+		return fillMatchResult{}, err
+	}
+	request := medialibrary.ProviderMatchRequest{
+		LibraryID: library.ID, ItemID: itemID, Kind: "series", ExternalID: existing.ExternalID,
+		ItemRevision: itemRevision, StructureRevision: structureRevision,
+		Automatic: true, RefreshEpisodes: true,
+	}
+	audit := existing.Audit
+	audit.Evidence = append(append([]string(nil), audit.Evidence...), "episode_metadata_backfill")
+	fetchedAt := time.Now().UnixMilli()
+	var receipt *medialibrary.ProviderMatchResult
+	if lease == nil {
+		receipt, err = store.ConfirmProviderMatch(ctx, d.user.ID, operationID, request, *fence, language, fetchedAt, updated, audit)
+	} else {
+		receipt, err = lease.coordinator.CommitMetadataJobMatch(ctx, lease.job, operationID, request, language, fetchedAt, updated, audit)
+	}
+	if err != nil {
+		return fillMatchResult{}, err
+	}
+	if err := check(ctx); err != nil {
+		return fillMatchResult{}, errProviderResultUnknown
+	}
+	return fillMatchResult{State: "matched", Match: receipt}, nil
 }
 
 func genericMediaDirectoryTitle(value string) bool {
