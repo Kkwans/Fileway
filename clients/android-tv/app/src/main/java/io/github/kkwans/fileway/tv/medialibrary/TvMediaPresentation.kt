@@ -310,6 +310,7 @@ data class TvMediaDetailState(
     val episodesPageVersion: Int = 0,
     val jump: TvEpisodeJumpState? = null,
     val offlineReady: Boolean = false,
+    val fileInfoSummary: TvUnmatchedFileInfo? = null,
 )
 
 /** On the full grid the tile itself opens sources. In the detail strip a

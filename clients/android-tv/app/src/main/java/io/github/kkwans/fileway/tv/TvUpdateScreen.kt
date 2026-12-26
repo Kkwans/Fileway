@@ -200,31 +200,10 @@ internal fun TvUpdatePane(
                             TvUpdateVersion("安装包", tvSize(manifest.size), alignment = Alignment.Start)
                         }
                     }
-                    if (manifest.notes.isNotBlank()) {
-                        Box(Modifier.fillMaxWidth().height(.75.dp).background(LocalTvSurfaces.current.outline.copy(alpha = .35f)))
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                "更新日志",
-                                style = tvTextStyle(12.5f, 17f, FontWeight.Medium),
-                                color = LocalTvSurfaces.current.secondaryText,
-                            )
-                            val notesShape = RoundedCornerShape(10.dp)
-                            val notesBg = if (LocalTvRibbonDark.current) Color(0x450A1316) else LocalTvSurfaces.current.raised.copy(alpha = .5f)
-                            Box(
-                                Modifier.fillMaxWidth()
-                                    .clip(notesShape)
-                                    .background(notesBg)
-                                    .border(.75.dp, LocalTvSurfaces.current.outline.copy(alpha = .4f), notesShape)
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                            ) {
-                                TvUpdateNotesInline(manifest.notes)
-                            }
-                        }
-                    }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Text("${manifest.channel.title} · ${tvSize(manifest.size)}",
-                            style = MaterialTheme.typography.bodySmall, color = LocalTvSurfaces.current.secondaryText)
+                            style = MaterialTheme.typography.bodyMedium, color = LocalTvSurfaces.current.secondaryText)
                         Box(Modifier.weight(1f))
                         TvButton(action, {
                             when {
@@ -240,6 +219,28 @@ internal fun TvUpdatePane(
                                 }
                             }
                         }, enabled = selected && state.transferring || !state.busy && (selected || state.phase != TvUpdatePhase.WAITING_INSTALL))
+                    }
+                    if (manifest.notes.isNotBlank()) {
+                        Box(Modifier.fillMaxWidth().height(.75.dp).background(LocalTvSurfaces.current.outline.copy(alpha = .35f)))
+                        Column(Modifier.weight(1f, fill = false).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                "更新日志",
+                                style = tvTextStyle(12.5f, 17f, FontWeight.Medium),
+                                color = LocalTvSurfaces.current.secondaryText,
+                            )
+                            val notesShape = RoundedCornerShape(10.dp)
+                            val notesBg = if (LocalTvRibbonDark.current) Color(0x450A1316) else LocalTvSurfaces.current.raised.copy(alpha = .5f)
+                            Box(
+                                Modifier.fillMaxWidth()
+                                    .heightIn(min = 180.dp, max = 560.dp)
+                                    .clip(notesShape)
+                                    .background(notesBg)
+                                    .border(.75.dp, LocalTvSurfaces.current.outline.copy(alpha = .4f), notesShape)
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                            ) {
+                                TvUpdateNotesInline(manifest.notes)
+                            }
+                        }
                     }
                 }
             }
@@ -341,7 +342,7 @@ private fun TvUpdateNotesInline(notes: String) {
     val step = with(LocalDensity.current) { 72.dp.toPx() * fontScale }
     Column(
         Modifier.fillMaxWidth()
-            .heightIn(max = 175.dp)
+            .heightIn(max = 520.dp)
             .clip(RoundedCornerShape(10.dp))
             .then(if (scrollable && focused) Modifier.border(1.5.dp, accent, RoundedCornerShape(10.dp)) else Modifier)
             .onFocusChanged { focused = it.isFocused }

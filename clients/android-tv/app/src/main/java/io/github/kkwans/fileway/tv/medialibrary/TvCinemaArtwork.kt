@@ -107,12 +107,28 @@ internal fun cinemaPreview(current: TvMediaCard, authorized: List<TvMediaCard>, 
 
 // Only light and shade are rasterized. Artwork and typography stay at display resolution.
 private fun cinemaShade(library: Boolean): ImageBitmap {
-    val shade = if (library) Brush.verticalGradient(0f to Color(0xC0041316), .21f to Color.Transparent,
-        .35f to Color(0x85071012), .47f to Color(0xDE0B1415), .69f to Color(0xFF0B1415))
-        else Brush.verticalGradient(0f to Color(0xF0050A0B), .17f to Color(0x33080E14),
-            .36f to Color.Transparent, .63f to Color(0x87071012), .94f to Color(0xFF090F11))
-    val side = if (library) Brush.horizontalGradient(0f to Color(0xED071114), .32f to Color(0xA6091316), .69f to Color.Transparent)
-        else Brush.horizontalGradient(0f to Color(0xD0070C10), .64f to Color.Transparent)
+    val shade = if (library) Brush.verticalGradient(
+        0f to Color(0x5A041316),
+        .16f to Color.Transparent,
+        .42f to Color(0x18071012),
+        .58f to Color(0xB80B1415),
+        .78f to Color(0xFF0B1415),
+    ) else Brush.verticalGradient(
+        0f to Color(0x55050A0B),
+        .14f to Color.Transparent,
+        .48f to Color.Transparent,
+        .72f to Color(0x8A071012),
+        .95f to Color(0xFF090F11),
+    )
+    val side = if (library) Brush.horizontalGradient(
+        0f to Color(0xCC071114),
+        .26f to Color(0x6E091316),
+        .52f to Color.Transparent,
+    ) else Brush.horizontalGradient(
+        0f to Color(0xBC070C10),
+        .30f to Color(0x58070C10),
+        .52f to Color.Transparent,
+    )
     val bitmap = ImageBitmap(384, 216)
     CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(bitmap), Size(384f, 216f)) {
         drawRect(side)
@@ -155,12 +171,12 @@ internal fun CinemaBackdrop(
     val background = remember { Brush.linearGradient(listOf(Color(0xFF081114), Color(0xFF244247))) }
     Box(Modifier.fillMaxSize().background(background)) {
         if (artwork != null && request != null && !failed) {
-            Box(Modifier.fillMaxWidth().fillMaxHeight(if (library) .70f else .94f).clipToBounds()) {
+            Box(Modifier.fillMaxWidth().fillMaxHeight(if (library) .82f else .96f).clipToBounds()) {
                 key(request) {
                     AsyncImage(model = request, imageLoader = loader, contentDescription = null,
                         placeholder = placeholder, contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxWidth().wrapContentHeight(Alignment.Top, unbounded = true)
-                            .height(layout.height).offset(y = -layout.height * if (library) .176f else .061f),
+                            .height(layout.height).offset(y = -layout.height * if (library) .09f else .04f),
                         onSuccess = {
                             if (!library) previous = CinemaImage(artwork, it.result.image.asPainter(context))
                         },

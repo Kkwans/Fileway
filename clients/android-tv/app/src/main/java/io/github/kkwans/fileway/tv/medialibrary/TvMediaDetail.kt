@@ -111,6 +111,9 @@ fun TvMediaDetail(
     onCollection: ((String) -> Unit)? = null,
     onRetrySeasons: (() -> Unit)? = null,
     onCancelJump: (() -> Unit)? = null,
+    onAutoMatch: (() -> Unit)? = null,
+    onManualMatch: (() -> Unit)? = null,
+    fallbackBackdrop: androidx.compose.ui.graphics.ImageBitmap? = null,
 ) {
     val colors = LocalMediaColors.current
     val focus = LocalTvMediaFocusBinding.current
@@ -216,7 +219,17 @@ fun TvMediaDetail(
             return@Box
         }
         if (scrollState.firstVisibleItemIndex == 0) {
-            DetailBackdrop(item, imageLoader, Modifier.matchParentSize().offset { androidx.compose.ui.unit.IntOffset(0, -scrollState.firstVisibleItemScrollOffset) })
+            val framePreview: (@Composable BoxScope.() -> Unit)? = if (item.backdrop == null && item.poster == null && fallbackBackdrop != null) {
+                {
+                    androidx.compose.foundation.Image(
+                        bitmap = fallbackBackdrop,
+                        contentDescription = null,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier.matchParentSize(),
+                    )
+                }
+            } else null
+            DetailBackdrop(item, imageLoader, Modifier.matchParentSize().offset { androidx.compose.ui.unit.IntOffset(0, -scrollState.firstVisibleItemScrollOffset) }, preview = framePreview)
         }
         LazyColumn(state = scrollState, modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = safe.vertical + MediaLayout.focusGutter)) {
@@ -330,6 +343,12 @@ fun TvMediaDetail(
                         if (onDownloadSeries != null) key("download-series") {
                             MediaAction("下载整剧", onDownloadSeries, actionFocus("detail-download-series"), icon = Art.drawable.fileway_ic_download)
                         }
+                        if (onAutoMatch != null) key("auto-match") {
+                            MediaAction("自动匹配", onAutoMatch, actionFocus("detail-auto-match"), icon = Art.drawable.fileway_ic_refresh)
+                        }
+                        if (onManualMatch != null) key("manual-match") {
+                            MediaAction("手动匹配", onManualMatch, actionFocus("detail-manual-match"), icon = Art.drawable.fileway_ic_search)
+                        }
                     }
                     if (state.error != null) MediaStatus(state.error, onRetry, compact = true)
                     if (state.userStateError != null) MediaStatus(state.userStateError, onRetryUserState, compact = true)
@@ -409,6 +428,49 @@ fun TvMediaDetail(
                                     onRetryEpisodes, onMoreEpisodes, {
                                         if (!episodeFocus.restore() && !seasonFocus.restore()) returnToAction()
                                     }, Modifier.width(width).heightIn(min = width * (9f / 16f)))
+                        }
+                    }
+                }
+            }
+            if (overview == null && state.people.isEmpty() && !hasEpisodes && state.fileInfoSummary != null) {
+                val fileInfo = state.fileInfoSummary
+                item("unmatched-file-info", contentType = "unmatched-file-info") {
+                    Column(Modifier.padding(horizontal = safe.horizontal).padding(top = 18.dp)) {
+                        Text("文件与片源信息", style = MediaType.sectionTitle, color = colors.text,
+                            modifier = Modifier.padding(bottom = 10.dp))
+                        Column(
+                            Modifier.fillMaxWidth()
+                                .widthIn(max = 760.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xA6101B20))
+                                .border(.75.dp, Color.White.copy(alpha = .12f), RoundedCornerShape(14.dp))
+                                .padding(horizontal = 18.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(fileInfo.fileName, style = tvTextStyle(15, 22, FontWeight.Medium), color = colors.text,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            if (fileInfo.specTags.isNotEmpty()) {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    fileInfo.specTags.forEach { tag ->
+                                        Box(
+                                            Modifier.clip(RoundedCornerShape(6.dp))
+                                                .background(Color(0x2860C6B2))
+                                                .border(.75.dp, Color(0x5560C6B2), RoundedCornerShape(6.dp))
+                                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                                        ) {
+                                            Text(tag, style = tvTextStyle(12, 16, FontWeight.Medium), color = colors.accent)
+                                        }
+                                    }
+                                }
+                            }
+                            val metaLine = listOfNotNull(fileInfo.sizeLabel, fileInfo.durationLabel, fileInfo.sourceLabel)
+                                .filter(String::isNotBlank)
+                                .joinToString(" · ")
+                            if (metaLine.isNotBlank()) {
+                                Text(metaLine, style = tvTextStyle(13.5f, 19f), color = colors.secondary)
+                            }
+                            Text("暂未匹配到在线影视资料，可使用上方「自动匹配」或「手动匹配」完善海报与简介。",
+                                style = tvTextStyle(12.5f, 18f), color = colors.secondary.copy(alpha = .8f))
                         }
                     }
                 }
@@ -594,10 +656,10 @@ fun TvMediaCredits(
             return@Column
         }
         val circleAvatar = LocalTvDisplay.current.castAvatarCircle
-        LazyVerticalGrid(columns = GridCells.Adaptive(minSize = if (circleAvatar) 94.dp else 98.dp), state = gridState,
+        LazyVerticalGrid(columns = GridCells.Adaptive(minSize = if (circleAvatar) 148.dp else 152.dp), state = gridState,
             contentPadding = PaddingValues(start = MediaLayout.pageInset, end = MediaLayout.pageInset,
-                bottom = LocalTvLayout.current.vertical + 12.dp), horizontalArrangement = Arrangement.spacedBy(MediaLayout.itemGap),
-            verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                bottom = LocalTvLayout.current.vertical + 16.dp), horizontalArrangement = Arrangement.spacedBy(18.dp),
+            verticalArrangement = Arrangement.spacedBy(22.dp)) {
             items(people, key = { it.id }, contentType = { "person" }) { person -> TvCreditCard(person, imageLoader, circleAvatar, { onPerson(person.id) }, Modifier.fillMaxWidth()) }
             if (loading) item(key = "loading", span = { GridItemSpan(maxLineSpan) }) {
                 MediaLoadingStatus("正在加载演职人员", compact = true)
@@ -622,22 +684,52 @@ fun TvMediaCredits(
 private fun TvCreditCard(person: TvMediaPerson, imageLoader: ImageLoader, circleAvatar: Boolean, onClick: () -> Unit, modifier: Modifier) {
     val colors = LocalMediaColors.current
     val focus = LocalTvMediaFocusBinding.current
-    val shape = if (circleAvatar) CircleShape else RoundedCornerShape(10.dp)
+    val shape = if (circleAvatar) CircleShape else RoundedCornerShape(12.dp)
     val align = if (circleAvatar) TextAlign.Center else TextAlign.Start
-    Column(modifier, horizontalAlignment = if (circleAvatar) Alignment.CenterHorizontally else Alignment.Start,
-        verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        MediaSurface({ focus?.onOpen?.invoke(person.id, "person"); onClick() },
-            Modifier.fillMaxWidth().aspectRatio(if (circleAvatar) 1f else 3f / 4f).clip(shape)
+    var cardFocused by remember { mutableStateOf(false) }
+    val tileShape = RoundedCornerShape(14.dp)
+    Column(
+        modifier
+            .clip(tileShape)
+            .background(if (cardFocused) Color(0x28F6FBFA) else Color.Transparent)
+            .border(if (cardFocused) 2.dp else 0.dp, if (cardFocused) colors.focus else Color.Transparent, tileShape)
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+        horizontalAlignment = if (circleAvatar) Alignment.CenterHorizontally else Alignment.Start,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        MediaSurface(
+            { focus?.onOpen?.invoke(person.id, "person"); onClick() },
+            Modifier.fillMaxWidth(.86f).aspectRatio(if (circleAvatar) 1f else 3f / 4f)
+                .onFocusChanged { cardFocused = it.isFocused }
                 .tvMediaReturnFocus(person.id, "person")
-                .semantics { contentDescription = "${person.name} ${person.roleLabel}" }, artworkStyle = MediaArtworkStyle.Detail) {
-            MediaArtwork(person.portrait, imageLoader, Modifier.fillMaxSize().clip(shape), Art.drawable.fileway_ic_person,
-                imageAlignment = androidx.compose.ui.BiasAlignment(0f, -0.45f))
+                .semantics { contentDescription = "${person.name} ${person.roleLabel}" },
+            artworkStyle = MediaArtworkStyle.Detail,
+        ) {
+            Box(Modifier.fillMaxSize().clip(shape)
+                .border(if (cardFocused) 2.5.dp else 1.dp,
+                    if (cardFocused) colors.focus else Color.White.copy(alpha = .12f), shape)) {
+                MediaArtwork(person.portrait, imageLoader, Modifier.fillMaxSize(), Art.drawable.fileway_ic_person,
+                    imageAlignment = androidx.compose.ui.BiasAlignment(0f, -0.45f))
+            }
         }
-        Text(person.name, Modifier.fillMaxWidth(), style = tvTextStyle(14f, 19f, FontWeight.Medium),
-            color = colors.text, textAlign = align, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (person.roleLabel.isNotBlank()) Text(person.roleLabel, Modifier.fillMaxWidth(),
-            style = tvTextStyle(12f, 16f), color = colors.secondary,
-            textAlign = align, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            person.name,
+            Modifier.fillMaxWidth(),
+            style = tvTextStyle(14.5f, 20f, FontWeight.Medium),
+            color = if (cardFocused) colors.accent else colors.text,
+            textAlign = align,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (person.roleLabel.isNotBlank()) Text(
+            person.roleLabel,
+            Modifier.fillMaxWidth(),
+            style = tvTextStyle(12.5f, 17f),
+            color = if (cardFocused) colors.text.copy(alpha = .85f) else colors.secondary,
+            textAlign = align,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

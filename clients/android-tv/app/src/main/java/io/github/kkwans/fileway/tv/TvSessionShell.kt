@@ -133,6 +133,9 @@ internal fun TvSessionShell(model: TvModel, session: SessionContext, playing: Bo
                     onUGreenPlayback = { video, file, resumeMs ->
                         if (model.context === session) model.media.openUGreen(repository, video, file, resumeMs)
                     },
+                    onLibraryColumns = { next ->
+                        model.setDisplayPreferences(model.state.value.display.copy(libraryColumns = next))
+                    },
                     downloads = model.downloads,
                     onOpenDownload = { record ->
                         if (model.context === session) model.openDownload(record)

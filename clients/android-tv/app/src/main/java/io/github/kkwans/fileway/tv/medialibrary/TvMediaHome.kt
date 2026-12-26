@@ -68,6 +68,10 @@ fun TvMediaHome(
     sortOptions: List<TvMediaCategory> = emptyList(),
     selectedSort: String? = null,
     onSort: ((String) -> Unit)? = null,
+    filtersActive: Boolean = false,
+    onFilters: (() -> Unit)? = null,
+    libraryColumns: Int = 0,
+    onLibraryColumns: ((Int) -> Unit)? = null,
     navigation: @Composable () -> Unit = {},
 ) {
     val catalog = state.shelves.firstOrNull { it.id == "catalog" }
@@ -81,7 +85,8 @@ fun TvMediaHome(
         Box(modifier.fillMaxSize().background(LocalMediaColors.current.canvas)) {
             if (cold && (!libraryOnly || state.categories.isEmpty() || state.loading)) TvLoadingSkeleton(skeleton)
             else if (libraryOnly) CinemaLibrary(state, catalog, imageLoader, onItem, onCategory, scrollState,
-                totalCount, sortOptions, selectedSort, onSort, onMoreShelf, onRetryShelf, navigation) { retryShelf ->
+                totalCount, sortOptions, selectedSort, onSort, filtersActive, onFilters, libraryColumns,
+                onLibraryColumns, onMoreShelf, onRetryShelf, navigation) { retryShelf ->
                 val category = state.categories.firstOrNull { it.id == state.selectedCategory && it.id != "all" }
                 val description = if (category != null && state.error == null) state.copy(
                     emptyTitle = "这个分类还没有内容。", emptyMessage = "当前分类为“${category.label}”，可切换分类或调整筛选条件。"
@@ -231,7 +236,8 @@ private fun CinemaHome(
     val resume = band.resume.getOrNull(index)
     val count = shelf.items.size
     val textScale = LocalDensity.current.fontScale
-    val geometry = remember(layout, textScale) { cinemaHomeLayout(layout, textScale) }
+    val homeColsPref = LocalTvDisplay.current.homeColumns
+    val geometry = remember(layout, textScale, homeColsPref) { cinemaHomeLayout(layout, textScale, homeColsPref) }
     val columns = geometry.columns
     val cardWidth = geometry.posterWidth
     val first = cinemaWindow(windows[band.id] ?: 0, index, count, columns)

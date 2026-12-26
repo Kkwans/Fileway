@@ -77,9 +77,14 @@ import java.util.Locale
     onOpenDownload: ((io.github.kkwans.nasfilebrowser.download.DownloadRecord) -> Unit)? = null,
     onAllDownloads: (() -> Unit)? = null,
     openDownloadsToken: Long = 0L,
+    onLibraryColumns: ((Int) -> Unit)? = null,
 ) {
     val ribbon = LocalTvRibbon.current
     val interactive = LocalTvInteractive.current && ribbon.bodyActive
+    var ugreenAvailable by remember(repository) { mutableStateOf(false) }
+    LaunchedEffect(repository) {
+        ugreenAvailable = repository.ugreenLibraries() is MediaReadResult.Success
+    }
     val health by session.api.sessionHealth.collectAsState()
     val account = MediaAccountScope(session.profile.id, session.profile.sourceRevision, session.account.key, session.account.userId)
     if (repository.scope != MediaSessionScope(account, session.owner, session.generation) ||
@@ -786,20 +791,23 @@ import java.util.Locale
                             onFiles = onFiles, onFavorite = { id, desired -> byRef[id]?.let { route.setHomeFavorite(it, desired) } },
                             sortOptions = tvSortOptions(route.home?.queryCapabilities),
                             selectedSort = route.sort.name, onSort = route::selectSort,
+                            filtersActive = route.facetFilter.active,
+                            onFilters = if (libraryOnly) ({ filtersOpen = true }) else null,
+                            libraryColumns = LocalTvDisplay.current.libraryColumns,
+                            onLibraryColumns = onLibraryColumns,
                             totalCount = entries.size.takeIf { route.catalogCursor == null && route.catalogError == null && !route.catalogLoading },
                             scrollState = if (libraryOnly) libraryScroll else homeScroll,
                             libraryOnly = libraryOnly,
                             navigation = {
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    CinemaChip("筛选", { filtersOpen = true },
-                                        Modifier.tvMediaReturnFocus("filters", "navigation").focusProperties { up = ribbon.up },
-                                        selected = route.facetFilter.active)
                                     if (route.home?.capabilities?.get("collections") == true) {
                                         CinemaChip("合集", { push(TvMediaPage.Discovery) },
                                             Modifier.tvMediaReturnFocus("collections", "navigation").focusProperties { up = ribbon.up })
                                     }
-                                    CinemaChip("绿联影视", { push(TvMediaPage.UGreen) },
-                                        Modifier.tvMediaReturnFocus("ugreen", "navigation").focusProperties { up = ribbon.up })
+                                    if (ugreenAvailable) {
+                                        CinemaChip("绿联影视", { push(TvMediaPage.UGreen) },
+                                            Modifier.tvMediaReturnFocus("ugreen", "navigation").focusProperties { up = ribbon.up })
+                                    }
                                     if (downloads != null && onOpenDownload != null) {
                                         CinemaChip(
                                             if (offlineMediaCount > 0) "已下载 ($offlineMediaCount)" else "已下载",
@@ -922,7 +930,56 @@ import java.util.Locale
                                 if (route.sourcesLoading && reference != null && route.hasSourcesFor(reference)) "正在读取片源…" else null,
                             ).joinToString(" · ").takeIf(String::isNotBlank),
                             technical = route.technical,
-                            loading = route.detailLoading, error = route.detailError)
+                            loading = route.detailLoading, error = route.detailError,
+                            fileInfoSummary = defaultAvailableCatalogVariant(detailSources)?.let { variant ->
+                                val badges = route.technical?.let(MediaTechnicalFormatter::badges).orEmpty()
+                                val specs = (listOfNotNull(variant.resolution) + tvDetailTechTags(badges)).distinct().take(6)
+                                TvUnmatchedFileInfo(
+                                    fileName = variant.displayName.ifBlank { card?.title.orEmpty() },
+                                    sizeLabel = variant.size.takeIf { it > 0 }?.let(::tvSize),
+                                    durationLabel = variant.durationSeconds?.takeIf { it > 0 }?.let { secs ->
+                                        val mins = (secs / 60).toInt()
+                                        if (mins >= 60) "${mins / 60} 小时 ${mins % 60} 分" else "$mins 分钟"
+                                    },
+                                    sourceLabel = variant.sourceLabel.takeIf(String::isNotBlank),
+                                    specTags = specs,
+                                )
+                            })
+                        val canMatch = reference != null && card != null && (
+                            card.matchState == MediaCatalogMatchState.UNMATCHED ||
+                                card.matchState == MediaCatalogMatchState.NEEDS_REVIEW ||
+                                card.actions.can(MediaCatalogAction.EDIT_METADATA)
+                            )
+                        var matchDialogAuto by remember(reference) { mutableStateOf<Boolean?>(null) }
+                        val defaultVariant = remember(detailSources) { defaultAvailableCatalogVariant(detailSources) }
+                        val fallbackBackdrop by produceState<androidx.compose.ui.graphics.ImageBitmap?>(
+                            initialValue = defaultVariant?.let { TvVideoFrameCache.get(tvVariantKey(it)) },
+                            key1 = card?.ref,
+                            key2 = defaultVariant?.variantId,
+                            key3 = state.item.backdrop != null || state.item.poster != null,
+                        ) {
+                            if (state.item.backdrop != null || state.item.poster != null || defaultVariant == null) {
+                                value = null
+                                return@produceState
+                            }
+                            value = TvVideoFrameCache.load(tvVariantKey(defaultVariant), repository, defaultVariant)
+                        }
+                        if (matchDialogAuto != null && reference != null && interactive) {
+                            TvMediaMatchDialog(
+                                repository = repository,
+                                ref = reference,
+                                art = art,
+                                imageLoader = imageLoader,
+                                autoMode = matchDialogAuto == true,
+                                initialTitle = card?.title ?: detail?.item?.title.orEmpty(),
+                                onDismiss = { matchDialogAuto = null },
+                                onMatched = {
+                                    matchDialogAuto = null
+                                    route.loadDetail()
+                                    route.refreshHome()
+                                },
+                            )
+                        }
                         fun openEpisode(id: String, intent: TvMediaSourceIntent) {
                             route.episodes.firstOrNull { tvMediaKey(it.ref) == id }?.let { openSources(it.ref, intent) }
                         }
@@ -994,7 +1051,10 @@ import java.util.Locale
                             onJumpEpisode = { route.jumpToEpisode(it) },
                             onRetry = route::loadDetail, onRetryUserState = route::retryUserState,
                             onRetryEpisodes = route::retryEpisodes, scrollState = rememberLazyListState(),
-                            onCancelJump = route::cancelJump)
+                            onCancelJump = route::cancelJump,
+                            onAutoMatch = if (canMatch) ({ matchDialogAuto = true }) else null,
+                            onManualMatch = if (canMatch) ({ matchDialogAuto = false }) else null,
+                            fallbackBackdrop = fallbackBackdrop)
                         }
                         }
                     }

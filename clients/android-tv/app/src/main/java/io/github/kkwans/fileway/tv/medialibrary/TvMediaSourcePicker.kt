@@ -104,7 +104,7 @@ fun TvMediaSourcePicker(
             }
         }
     }
-    TvMediaPopup("选择片源", 730.dp, onDismiss, actions, initialFocus = first.takeIf { preferred != null },
+    TvMediaPopup("选择片源", 740.dp, onDismiss, actions, initialFocus = first.takeIf { preferred != null },
         closeLabel = "关闭片源选择") {
         // Initial focus is a preview only. A late page never moves focus after any manual input.
         LaunchedEffect(preferred?.id, listState, state.applying, interactive, moved) {
@@ -122,108 +122,98 @@ fun TvMediaSourcePicker(
             }
             sendFocus = false
         }
-        Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-            if (split) {
-                Column(Modifier.fillMaxWidth(.405f).fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)) {
-                    if (imageLoader != null && artwork != null) MediaArtwork(artwork, imageLoader,
-                        Modifier.weight(1f, fill = false).fillMaxWidth().aspectRatio(16f / 9f).clip(MediaLayout.shape),
+        Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // Compact header strip (no wasted 40%-width empty column when artwork is missing)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                if (imageLoader != null && artwork != null) {
+                    MediaArtwork(artwork, imageLoader,
+                        Modifier.width(96.dp).aspectRatio(16f / 9f).clip(MediaLayout.shape),
                         decorative = true)
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(state.title, style = MediaType.sectionTitle, color = colors.text, maxLines = 2,
                         overflow = TextOverflow.Ellipsis)
-                    val summary = listOfNotNull(edition?.title, edition?.runtimeLabel, selectedSource?.qualityLabel)
+                    val summary = listOfNotNull(edition?.title, edition?.runtimeLabel, state.confirmHint)
                         .filter(String::isNotBlank).distinct().joinToString(" · ")
-                    if (summary.isNotEmpty()) Text(summary, style = MediaType.itemTitle, color = colors.accent,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(state.confirmHint, style = MediaType.secondary, color = colors.secondary)
-                    if (preview != null) MediaQuietAction("片源详情", openDetails, Modifier.offset(x = (-9).dp),
-                        icon = Art.drawable.fileway_ic_info)
+                    Text(summary, style = MediaType.secondary, color = colors.secondary, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                }
+                if (preview != null) MediaIconAction("片源详情", openDetails, Art.drawable.fileway_ic_info)
+            }
+            if (state.editions.size > 1 || edition == null && state.editions.isNotEmpty()) {
+                val editionList = rememberLazyListState(
+                    state.editions.indexOfFirst { it.id == edition?.id }.coerceAtLeast(0))
+                LazyRow(Modifier.fillMaxWidth().focusGroup(), state = editionList, verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(state.editions, key = { it.id }, contentType = { "edition" }) { choice ->
+                        MediaQuietAction(choice.title, {
+                            if (choice.id != edition?.id) {
+                                editionId = choice.id
+                                sendFocus = false
+                                selectedSourceId = state.currentSourceId?.takeIf { id ->
+                                    choice.sources.any { it.id == id && it.available }
+                                }
+                            }
+                        }, selected = edition?.id == choice.id, enabled = !state.applying)
+                    }
                 }
             }
-            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!split) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(state.title, style = MediaType.itemTitle, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(state.confirmHint, style = MediaType.secondary, color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            LazyColumn(state = listState, modifier = Modifier.weight(1f, fill = false).fillMaxWidth().focusGroup(),
+                contentPadding = PaddingValues(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(sources, key = { "source/${it.id}" }, contentType = { "source" }) { source ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val staged = source.id == selectedSource?.id
+                        MediaSourceRow(source, current = source.id == state.currentSourceId,
+                            selected = staged, applying = state.applying, enlarged = enlarged,
+                            onSelect = {
+                                editionId = edition?.id
+                                selectedSourceId = source.id
+                                inspectedId = source.id
+                                sendFocus = true
+                            }, onRecover = onRecover?.let { { it(source.id) } },
+                            modifier = Modifier.weight(1f)
+                                .then(if (source.id == preferred?.id) Modifier.focusRequester(first) else Modifier)
+                                .onFocusChanged { if (it.hasFocus) inspectedId = source.id })
+                        if (source.available && onDownload != null) MediaIconAction("下载此版本 · ${source.locationLabel}", {
+                            edition?.id?.let { onDownload(it, source.id) }
+                        }, Art.drawable.fileway_ic_download, enabled = !state.applying)
                     }
-                    if (preview != null) MediaIconAction("片源详情", openDetails, Art.drawable.fileway_ic_info)
                 }
-                if (state.editions.size > 1 || edition == null && state.editions.isNotEmpty()) {
-                    val editionList = rememberLazyListState(
-                        state.editions.indexOfFirst { it.id == edition?.id }.coerceAtLeast(0))
-                    LazyRow(Modifier.fillMaxWidth().focusGroup(), state = editionList, verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        items(state.editions, key = { it.id }, contentType = { "edition" }) { choice ->
-                            MediaQuietAction(choice.title, {
-                                if (choice.id != edition?.id) {
-                                    editionId = choice.id
-                                    sendFocus = false
-                                    selectedSourceId = state.currentSourceId?.takeIf { id ->
-                                        choice.sources.any { it.id == id && it.available }
-                                    }
-                                }
-                            }, selected = edition?.id == choice.id, enabled = !state.applying)
-                        }
-                    }
-                } else if (!split && edition != null) {
-                    Text(edition.title, style = MediaType.itemTitle, color = colors.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth().focusGroup(),
-                    contentPadding = PaddingValues(4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(sources, key = { "source/${it.id}" }, contentType = { "source" }) { source ->
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            val staged = source.id == selectedSource?.id
-                            MediaSourceRow(source, current = source.id == state.currentSourceId,
-                                selected = staged, applying = state.applying, enlarged = enlarged,
-                                onSelect = {
-                                    editionId = edition?.id
-                                    selectedSourceId = source.id
-                                    inspectedId = source.id
-                                    sendFocus = true
-                                }, onRecover = onRecover?.let { { it(source.id) } },
-                                modifier = Modifier.weight(1f)
-                                    .then(if (source.id == preferred?.id) Modifier.focusRequester(first) else Modifier)
-                                    .onFocusChanged { if (it.hasFocus) inspectedId = source.id })
-                            if (source.available && onDownload != null) MediaIconAction("下载此版本 · ${source.locationLabel}", {
-                                edition?.id?.let { onDownload(it, source.id) }
-                            }, Art.drawable.fileway_ic_download, enabled = !state.applying)
-                        }
-                    }
-                    if (state.loading && sources.isEmpty()) item("loading", contentType = "loading") {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            repeat(3) { index ->
-                                Box(Modifier.fillMaxWidth().height(70.dp).background(colors.raised.copy(alpha = .6f), MediaLayout.shape),
-                                    contentAlignment = Alignment.Center) {
-                                    if (index == 0 && delayedBusy(true)) TvLoadingLabel("正在读取片源")
-                                }
+                if (state.loading && sources.isEmpty()) item("loading", contentType = "loading") {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        repeat(2) { index ->
+                            Box(Modifier.fillMaxWidth().height(72.dp).background(colors.raised.copy(alpha = .6f), MediaLayout.shape),
+                                contentAlignment = Alignment.Center) {
+                                if (index == 0 && delayedBusy(true)) TvLoadingLabel("正在读取片源")
                             }
                         }
                     }
-                    if (state.error != null) item("error", contentType = "status") {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(state.error, style = MediaType.body, color = colors.secondary)
-                            if (onRetry != null) MediaAction("重试", onRetry, icon = Art.drawable.fileway_ic_refresh)
-                        }
-                    }
-                    if (state.loading && sources.isNotEmpty()) item("loading-more", contentType = "loading") {
-                        MediaLoadingStatus("正在加载更多片源", compact = true)
-                    }
-                    if (onMore != null && state.error == null && !state.loading && !state.applying)
-                        item("more", contentType = "action") { MediaAction("加载更多片源", onMore) }
-                    if (!state.loading && state.error == null && sources.isEmpty() && onMore == null)
-                        item("empty", contentType = "status") {
-                            Text(if (editionId != null && edition == null) "所选版本已失效，请重新选择。" else "当前没有可访问的片源。",
-                                style = MediaType.body, color = colors.secondary)
-                        }
                 }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    MediaAction(if (state.applying) "正在准备片源…" else state.confirmLabel, {
-                        if (edition != null && selectedSource != null && ready) onConfirm(edition.id, selectedSource.id)
-                    }, Modifier.weight(1f).focusRequester(confirm), primary = true, enabled = ready)
-                    MediaAction("取消", onDismiss)
+                if (state.error != null) item("error", contentType = "status") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(state.error, style = MediaType.body, color = colors.secondary)
+                        if (onRetry != null) MediaAction("重试", onRetry, icon = Art.drawable.fileway_ic_refresh)
+                    }
                 }
+                if (state.loading && sources.isNotEmpty()) item("loading-more", contentType = "loading") {
+                    MediaLoadingStatus("正在加载更多片源", compact = true)
+                }
+                if (onMore != null && state.error == null && !state.loading && !state.applying)
+                    item("more", contentType = "action") { MediaAction("加载更多片源", onMore) }
+                if (!state.loading && state.error == null && sources.isEmpty() && onMore == null)
+                    item("empty", contentType = "status") {
+                        Text(if (editionId != null && edition == null) "所选版本已失效，请重新选择。" else "当前没有可访问的片源。",
+                            style = MediaType.body, color = colors.secondary)
+                    }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
+                MediaAction("取消", onDismiss)
+                MediaAction(if (state.applying) "正在准备片源…" else state.confirmLabel, {
+                    if (edition != null && selectedSource != null && ready) onConfirm(edition.id, selectedSource.id)
+                }, Modifier.focusRequester(confirm), primary = true, enabled = ready)
             }
         }
     }
@@ -278,20 +268,66 @@ private fun MediaSourceRow(
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(title, Modifier.weight(1f, fill = false).then(marquee), style = tvTextStyle(17, 24),
-                                color = if (source.available) colors.text else colors.secondary, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis)
-                            if (current) Text("当前", style = MediaType.badge, color = colors.accent)
-                        }
-                        if (!enlarged && detail != null) Text(detail, style = MediaType.secondary, color = colors.secondary,
+                        Text(source.locationLabel.ifBlank { title },
+                            Modifier.weight(1f, fill = false).then(marquee),
+                            style = tvTextStyle(15.5f, 21f, androidx.compose.ui.text.font.FontWeight.Medium),
+                            color = if (source.available) colors.text else colors.secondary,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (current) Box(Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(5.dp))
+                            .background(colors.accent.copy(alpha = .18f))
+                            .padding(horizontal = 6.dp, vertical = 1.dp)) {
+                            Text("当前", style = tvTextStyle(11f, 14f, androidx.compose.ui.text.font.FontWeight.Medium),
+                                color = colors.accent)
+                        }
+                        if (detail != null) {
+                            val normalizedSize = Regex("""(\d+(?:\.\d+)?)\s*MiB""", RegexOption.IGNORE_CASE).replace(detail) { m ->
+                                val mib = m.groupValues[1].toDoubleOrNull() ?: return@replace m.value
+                                if (mib >= 1024) "%.2f GB".format(java.util.Locale.ROOT, mib / 1024.0)
+                                else "%.0f MB".format(java.util.Locale.ROOT, mib)
+                            }
+                            Text(normalizedSize,
+                                style = tvTextStyle(13f, 17f, androidx.compose.ui.text.font.FontWeight.Medium).copy(fontFeatureSettings = "tnum"),
+                                color = colors.accent.copy(alpha = .92f), maxLines = 1)
+                        }
+                        Spacer(Modifier.weight(1f))
                     }
-                    val meta = if (!enlarged || detail == null) subtitle
-                        else listOf(detail, subtitle).filter(String::isNotBlank).joinToString(" · ")
-                    if (meta.isNotBlank()) Text(meta, Modifier.fillMaxWidth().then(marquee), style = MediaType.secondary,
-                        color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val specText = listOfNotNull(source.qualityLabel, source.fileName).joinToString(" ")
+                    val badges = buildList {
+                        when {
+                            specText.contains("2160", true) || specText.contains("4K", true) -> add("4K" to Color(0xFF42A5F5))
+                            specText.contains("1080", true) -> add("1080P" to Color(0xFF26A69A))
+                            specText.contains("720", true) -> add("720P" to Color(0xFF78909C))
+                        }
+                        when {
+                            specText.contains("DV", true) || specText.contains("杜比视界", true) || specText.contains("Dolby Vision", true) ->
+                                add("Dolby Vision" to Color(0xFFE5B85C))
+                            specText.contains("HDR10+", true) -> add("HDR10+" to Color(0xFFE5B85C))
+                            specText.contains("HDR", true) -> add("HDR" to Color(0xFFE5B85C))
+                        }
+                        when {
+                            specText.contains("x265", true) || specText.contains("hevc", true) || specText.contains("h265", true) ->
+                                add("HEVC" to Color(0xFF90A4AE))
+                            specText.contains("x264", true) || specText.contains("h264", true) || specText.contains("avc", true) ->
+                                add("H.264" to Color(0xFF90A4AE))
+                        }
+                        if (specText.contains("atmos", true)) add("Atmos" to Color(0xFFAB47BC))
+                    }.distinctBy { it.first }
+                    if (badges.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        badges.forEach { (label, tint) ->
+                            Box(Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(5.dp))
+                                .background(tint.copy(alpha = .18f))
+                                .border(.75.dp, tint.copy(alpha = .5f), androidx.compose.foundation.shape.RoundedCornerShape(5.dp))
+                                .padding(horizontal = 6.dp, vertical = 1.dp)) {
+                                Text(label, style = tvTextStyle(11f, 14f, androidx.compose.ui.text.font.FontWeight.SemiBold),
+                                    color = tint, maxLines = 1)
+                            }
+                        }
+                    }
+                    source.fileName?.takeIf { it.isNotBlank() }?.let { file ->
+                        Text(file, Modifier.fillMaxWidth().then(marquee), style = tvTextStyle(12.5f, 17f),
+                            color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                     if (reason != null) Text(reason, style = MediaType.secondary, color = colors.secondary)
                 }
             }

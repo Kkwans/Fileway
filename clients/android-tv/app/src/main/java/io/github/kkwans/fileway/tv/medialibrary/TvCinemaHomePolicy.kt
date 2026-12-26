@@ -17,7 +17,7 @@ internal data class CinemaHomeLayout(
     }
 }
 
-internal fun cinemaHomeLayout(layout: TvLayout, fontScale: Float): CinemaHomeLayout {
+internal fun cinemaHomeLayout(layout: TvLayout, fontScale: Float, homeColumnsOverride: Int = 0): CinemaHomeLayout {
     val scale = fontScale.coerceAtLeast(.9f)
     val width = layout.contentWidth
     val available = layout.height - layout.vertical * 2 - CinemaHomeLayout.navigation
@@ -31,7 +31,8 @@ internal fun cinemaHomeLayout(layout: TvLayout, fontScale: Float): CinemaHomeLay
     val maxPoster = ((space - minimumTitle) * (2f / 3f)).coerceAtLeast(32.dp)
     val gap = CinemaHomeLayout.posterGap
     val fitting = ((width + gap) / (107.dp * scale.coerceAtLeast(1f) + gap)).toInt().coerceIn(1, 8)
-    val columns = maxOf(fitting, ceil((width + gap) / (maxPoster + gap)).toInt()).coerceAtMost(12)
+    val columns = if (homeColumnsOverride in 5..9) homeColumnsOverride
+        else maxOf(fitting, ceil((width + gap) / (maxPoster + gap)).toInt()).coerceAtMost(12)
     val posterWidth = minOf(maxPoster, (width - gap * (columns - 1)) / columns).coerceAtLeast(1.dp)
     val summary = space - posterWidth * 1.5f
     val metadata = 21.dp * scale

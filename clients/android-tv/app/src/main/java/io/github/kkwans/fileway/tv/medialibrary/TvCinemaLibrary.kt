@@ -388,6 +388,8 @@ internal fun CinemaLibrary(
     state: TvMediaHomeState, catalog: TvMediaShelf?, loader: ImageLoader,
     onItem: (String) -> Unit, onCategory: ((String) -> Unit)?, scroll: LazyListState,
     totalCount: Int?, sort: List<TvMediaCategory>, selectedSort: String?, onSort: ((String) -> Unit)?,
+    filtersActive: Boolean = false, onFilters: (() -> Unit)? = null, libraryColumnsOverride: Int = 0,
+    onLibraryColumns: ((Int) -> Unit)? = null,
     onMore: ((String) -> Unit)?, onRetry: ((String) -> Unit)?, navigation: @Composable () -> Unit,
     empty: @Composable (retryShelf: (() -> Unit)?) -> Unit,
 ) {
@@ -400,15 +402,15 @@ internal fun CinemaLibrary(
     val colors = LocalMediaColors.current
     val scale = LocalDensity.current.fontScale
     val category = state.selectedCategory ?: "all"
-    var dense by rememberSaveable { mutableStateOf(false) }
+    var localColumns by rememberSaveable(libraryColumnsOverride) { mutableIntStateOf(libraryColumnsOverride) }
     val savedIds = rememberSaveable { hashMapOf<String, String>() }
     val savedPositions = rememberSaveable { hashMapOf<String, Int>() }
     val works = catalog?.items.orEmpty()
-    val columns = ((layout.contentWidth + 16.dp) / (if (dense) 108.dp else 123.dp)).toInt()
-        .coerceIn(2, if (dense) 7 else 6)
+    val autoColumns = ((layout.contentWidth + 16.dp) / 123.dp).toInt().coerceIn(4, 7)
+    val columns = if (localColumns in 4..8) localColumns else autoColumns
     val width = (layout.contentWidth - 16.dp * (columns - 1)) / columns
-    val previewHeight = (layout.height - layout.vertical * 2 - width * 1.5f - 48.dp * scale - 72.dp)
-        .coerceIn(76.dp, 123.dp)
+    val previewHeight = (layout.height - layout.vertical * 2 - width * 1.5f - 48.dp * scale - 42.dp)
+        .coerceIn(132.dp, 188.dp)
     val cursor = remember(category) { LibraryCursor(savedIds[category]) }
     val input = cursor.input
     val bridge = remember { FocusRequester() }
@@ -592,15 +594,31 @@ internal fun CinemaLibrary(
                     Text("$totalCount 部", style = MediaType.secondary, color = colors.secondary)
                     Spacer(Modifier.padding(start = 10.dp).width(1.dp).height(16.dp).background(colors.secondary.copy(alpha = .3f)))
                 }
+                if (onFilters != null) {
+                    MediaIconAction(
+                        if (filtersActive) "筛选（已启用）" else "筛选",
+                        onFilters,
+                        Art.drawable.fileway_ic_sliders,
+                        up.tvMediaReturnFocus("filters", "navigation"),
+                    )
+                }
                 if (sort.isNotEmpty() && onSort != null) TvRibbonAction({ sorting = true },
                     up.focusRequester(sortButton).tvMediaReturnFocus("sort", "navigation"), quiet = true) {
                     Icon(painterResource(Art.drawable.fileway_ic_sort), null, Modifier.size(18.dp))
                     Spacer(Modifier.width(5.dp))
                     Text(sort.firstOrNull { it.id == selectedSort }?.label ?: "排序", style = MediaType.itemTitle)
                 }
-                MediaIconAction(if (dense) "标准海报" else "紧凑海报", { dense = !dense },
-                    if (dense) Art.drawable.fileway_ic_layout_large else Art.drawable.fileway_ic_layout_cover,
-                    up.tvMediaReturnFocus("density", "navigation"))
+                val cycleOrder = remember { listOf(0, 5, 6, 7, 8) }
+                TvRibbonAction({
+                    val idx = cycleOrder.indexOf(localColumns)
+                    val next = cycleOrder[(idx + 1) % cycleOrder.size]
+                    localColumns = next
+                    onLibraryColumns?.invoke(next)
+                }, up.tvMediaReturnFocus("density", "navigation"), quiet = true) {
+                    Icon(painterResource(Art.drawable.fileway_ic_layout_compact), null, Modifier.size(17.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (localColumns == 0) "自动" else "${localColumns}列", style = tvTextStyle(13.5f, 18f, FontWeight.Medium))
+                }
             }
             if (works.isEmpty()) {
                 if (paused && catalog != null) {
