@@ -22,6 +22,7 @@ class MediaLibraryRepository(
     private val catalogDeviceSession: String = context.api.identity.deviceSessionId
     @Volatile private var catalogQueryCapabilities: MediaCatalogQueryCapabilities? = null
     @Volatile private var catalogQueryCapabilitiesLoaded = false
+    @Volatile private var watchProgressCapable: Boolean? = null
 
     fun newOperation(): MediaOperation = MediaOperation.new(scope.account)
 
@@ -332,6 +333,7 @@ class MediaLibraryRepository(
     private suspend fun supportsWatchProgress(): Boolean {
         checkCurrent()
         checkCatalogCredential()
+        watchProgressCapable?.let { if (it) return true }
         // Older preview servers strictly reject new fields in the admission request.
         val supported = withTimeoutOrNull(3_000) {
             try { context.api.request("GET", "/api/client-capabilities").opt("catalogWatchProgressV1") == true }
@@ -340,6 +342,7 @@ class MediaLibraryRepository(
         } ?: false
         checkCurrent()
         checkCatalogCredential()
+        if (supported) watchProgressCapable = true
         return supported
     }
 

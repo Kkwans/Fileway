@@ -1,5 +1,6 @@
 package io.github.kkwans.nasfilebrowser.data
 
+import io.github.kkwans.nasfilebrowser.core.TransportException
 import org.json.JSONException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -44,6 +45,29 @@ class UserErrorMessagesTest {
         assertEquals(
             "无法连接",
             sanitizeUserErrorMessage(IllegalStateException("无法连接 100.64.0.1:8443"), "无法连接"),
+        )
+    }
+
+    @Test fun mapsTransportExceptionsWithoutLeakingRawMessagesOrAddresses() {
+        assertEquals(
+            "连接服务器超时，请检查网络或线路后重试",
+            sanitizeUserErrorMessage(TransportException("context deadline exceeded waiting for 10.0.0.1:8888"), "失败"),
+        )
+        assertEquals(
+            "Tailscale 节点未连接或路由不可达，请检查内嵌网络",
+            sanitizeUserErrorMessage(TransportException("destination is not an approved tailnet route"), "失败"),
+        )
+        assertEquals(
+            "当前网络无法访问服务器，请切换 Wi-Fi 或开启 Tailscale",
+            sanitizeUserErrorMessage(TransportException("dial tcp 10.0.0.1:8888: connect: network is unreachable"), "失败"),
+        )
+        assertEquals(
+            "服务器拒绝连接，请确认服务已启动",
+            sanitizeUserErrorMessage(TransportException("dial tcp 10.0.0.1:8888: connect: connection refused"), "失败"),
+        )
+        assertEquals(
+            "登录已失效，请重新登录",
+            sanitizeUserErrorMessage(TransportException("session expired; sign in again"), "失败"),
         )
     }
 }

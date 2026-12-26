@@ -1,6 +1,8 @@
 package io.github.kkwans.nasfilebrowser.data
 
+import io.github.kkwans.nasfilebrowser.core.TransportException
 import org.json.JSONException
+import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.ConnectException
 import java.net.NoRouteToHostException
@@ -63,10 +65,29 @@ fun sanitizeUserErrorDetail(error: Throwable): String? {
             is JSONException -> return null
             is SecurityException -> return "缺少访问权限，请重新授权后重试"
         }
+        if (cause is TransportException || cause is IOException) {
+            classifyTransportMessage(cause.message)?.let { return it }
+        }
     }
 
     return chain.firstNotNullOfOrNull { cause ->
         val msg = cause.message?.trim()
         if (isSafeUserMessage(msg)) msg else null
+    }
+}
+
+private fun classifyTransportMessage(raw: String?): String? {
+    val lower = raw?.trim()?.lowercase() ?: return null
+    if (lower.isEmpty()) return null
+    return when {
+        "session expired" in lower || "sign in again" in lower -> "登录已失效，请重新登录"
+        "timeout" in lower || "timed out" in lower || "deadline exceeded" in lower -> "连接服务器超时，请检查网络或线路后重试"
+        "not an approved tailnet route" in lower || "tailnet" in lower || "embedded network" in lower -> "Tailscale 节点未连接或路由不可达，请检查内嵌网络"
+        "network is unreachable" in lower || "no route to host" in lower || "host is unreachable" in lower -> "当前网络无法访问服务器，请切换 Wi-Fi 或开启 Tailscale"
+        "connection refused" in lower -> "服务器拒绝连接，请确认服务已启动"
+        "no such host" in lower || "unable to resolve host" in lower -> "无法解析服务器地址，请检查网络设置"
+        "connection reset" in lower || "broken pipe" in lower || "unexpected eof" in lower || lower == "eof" -> "网络连接中断，请重试"
+        "tls" in lower || "x509" in lower || "certificate" in lower -> "安全连接失败，请检查证书或系统时间"
+        else -> null
     }
 }

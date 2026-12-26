@@ -95,8 +95,9 @@ class UploadRuntime private constructor(private val context: Context) {
         check(profile.sourceRevision == record.sourceRevision) { "原服务器来源已变化，未向其他服务器发送清理请求" }
         val account = store.account(record.accountKey) ?: error("原账号已移除，未删除服务器文件")
         check(account.profileId == profile.id && account.sourceRevision == record.sourceRevision) { "原账号与服务器来源不匹配" }
-        if (profile.network == ConnectionMode.TAILNET) check(network.start().connected) { "请先连接原内嵌网络，再重试清理" }
-        val api = restoreSavedSession(store, profile, account, "/api/resources/").api
+        val effectiveNetwork = TransferTransportResolver.resolveTransferTransport(context, profile, network)
+        if (effectiveNetwork == ConnectionMode.TAILNET) TransferTransportResolver.ensureTailnetReadyForTransfer(network)
+        val api = restoreSavedSession(store, profile, account, "/api/resources/", transportNetwork = effectiveNetwork).api
         var lease: PreviewLease? = null
         val operation = "cleanup-${record.id}-${java.util.UUID.randomUUID()}"
         try {
@@ -223,8 +224,9 @@ class UploadRuntime private constructor(private val context: Context) {
             val profile = store.profile(record.profileId) ?: error("原服务器档案已移除，本机原文件仍保留")
             check(profile.sourceRevision == record.sourceRevision) { "原服务器地址或模式已修改，不能续传到其他来源" }
             val account = store.account(record.accountKey) ?: error("原账号已移除，本机原文件仍保留")
-            if (profile.network == ConnectionMode.TAILNET) check(network.start().connected) { "请先完成原内嵌网络登录后继续" }
-            api = restoreSavedSession(store, profile, account, "/api/resources${record.parentWire}?metadata=1").api
+            val effectiveNetwork = TransferTransportResolver.resolveTransferTransport(context, profile, network)
+            if (effectiveNetwork == ConnectionMode.TAILNET) TransferTransportResolver.ensureTailnetReadyForTransfer(network)
+            api = restoreSavedSession(store, profile, account, "/api/resources${record.parentWire}?metadata=1", transportNetwork = effectiveNetwork).api
             api.persistTokens { token -> store.refreshToken(profile, account, token); Unit }
             check(api.permissions().create && (!record.overwrite || api.permissions().modify)) { "原账号没有上传或覆盖权限" }
             if (!record.remoteCreated) {

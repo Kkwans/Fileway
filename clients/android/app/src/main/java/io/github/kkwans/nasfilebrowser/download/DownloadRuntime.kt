@@ -49,15 +49,15 @@ class DownloadRuntime private constructor(private val context: Context) {
         check(profile.sourceRevision == record.sourceRevision) { "下载来源已修改，不能追加旧文件，请创建新的下载" }
         val account = store.account(record.accountKey) ?: error("原账号已移除，已下载文件仍保留")
         check(store.token(profile, account) != null) { "原账号登录已失效，请重新登录后恢复下载" }
-        if (profile.network == ConnectionMode.TAILNET) {
-            val state = network.start()
-            check(state.connected) { "内嵌网络尚未连接，请先完成登录或批准后恢复下载" }
+        val effectiveNetwork = TransferTransportResolver.resolveTransferTransport(context, profile, network)
+        if (effectiveNetwork == ConnectionMode.TAILNET) {
+            TransferTransportResolver.ensureTailnetReadyForTransfer(network)
         }
         configureTransportFromStoredSettings(context)
         val wire = record.wirePath.ifEmpty { SearchResult.encodePath(record.path) }
         val verification = if (record.mediaDownload) "/api/media-library/v1/libraries/${record.mediaLibraryId}"
         else "/api/resources$wire?metadata=1"
-        val saved = restoreSavedSession(store, profile, account, verification)
+        val saved = restoreSavedSession(store, profile, account, verification, transportNetwork = effectiveNetwork)
         val api = saved.api
         try {
             api.persistTokens { renewed -> store.refreshToken(profile, account, renewed); Unit }
@@ -186,7 +186,7 @@ class DownloadRuntime private constructor(private val context: Context) {
                     check(dao.progress(id, record.generation, start, System.currentTimeMillis()) == 1)
                     if (start < record.expectedSize) {
                         currentCoroutineContext().ensureActive()
-                        input = DefaultHttpDataSource.Factory().setConnectTimeoutMs(15_000).setReadTimeoutMs(30_000).createDataSource()
+                        input = DefaultHttpDataSource.Factory().setConnectTimeoutMs(15_000).setReadTimeoutMs(60_000).createDataSource()
                         inputs[id] = input!!
                         val length = input!!.open(DataSpec.Builder().setUri(access!!.url).setPosition(start).build())
                         synchronizeHeaders(access!!.api)
@@ -221,6 +221,9 @@ class DownloadRuntime private constructor(private val context: Context) {
             throw cancelled
         } catch (failure: Exception) {
             val cancelled = !currentCoroutineContext().isActive
+            if (!cancelled) {
+                android.util.Log.w("FilewayDownload", "failed id=${record.id} media=${record.mediaDownload} type=${failure.javaClass.simpleName}")
+            }
             withContext(NonCancellable) { dao.finish(id, record.generation,
                 if (cancelled) "interrupted" else "failed", sanitizeUserErrorMessage(failure, "下载失败，已保存的部分保留"), System.currentTimeMillis()) }
         } finally {

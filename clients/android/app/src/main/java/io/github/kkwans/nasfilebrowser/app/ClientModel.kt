@@ -603,32 +603,11 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun isPrivateLanAddress(address: String): Boolean {
-        val host = runCatching { java.net.URI(address.trim()).host?.lowercase() }.getOrNull() ?: return false
-        if (host == "localhost" || host.endsWith(".local") || host.endsWith(".lan") || host.startsWith("127.")) return true
-        if (host.startsWith("192.168.") || host.startsWith("10.")) return true
-        if (host.startsWith("172.")) {
-            val second = host.split('.').getOrNull(1)?.toIntOrNull() ?: return false
-            if (second in 16..31) return true
-        }
-        return false
-    }
+    private fun isPrivateLanAddress(address: String): Boolean =
+        TransferTransportResolver.isPrivateLanAddress(address)
 
-    private suspend fun isTcpReachable(address: String, timeoutMs: Int): Boolean = withContext(Dispatchers.IO) {
-        runCatching {
-            val uri = java.net.URI(address.trim())
-            val host = uri.host ?: return@runCatching false
-            val port = when {
-                uri.port > 0 -> uri.port
-                uri.scheme.equals("https", ignoreCase = true) -> 443
-                else -> 80
-            }
-            java.net.Socket().use { socket ->
-                socket.connect(java.net.InetSocketAddress(host, port), timeoutMs)
-            }
-            true
-        }.getOrDefault(false)
-    }
+    private suspend fun isTcpReachable(address: String, timeoutMs: Int): Boolean =
+        TransferTransportResolver.isTcpReachable(address, timeoutMs)
 
     // Account keys include the profile revision: an edited endpoint must establish
     // a fresh binding. No credentials or server addresses belong in this index.
@@ -654,11 +633,16 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         return null
     }
 
-    private fun isOnWifiNetwork(): Boolean {
-        val cm = getApplication<Application>().getSystemService(android.net.ConnectivityManager::class.java) ?: return false
-        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
-        return caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
-            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)
+    private fun isOnWifiNetwork(): Boolean =
+        TransferTransportResolver.isOnWifiOrEthernet(getApplication())
+
+    private fun hasSystemVpn(): Boolean =
+        TransferTransportResolver.hasSystemVpn(getApplication())
+
+    private suspend fun hasEmbeddedTailnetCandidate(): Boolean {
+        if (embeddedNetwork.hasSavedAccount()) return true
+        val status = runCatching { embeddedNetwork.status() }.getOrNull() ?: return false
+        return status.authenticated || status.connected || status.state in setOf("Starting", "Running")
     }
 
     private data class SmartRouteResolution(
@@ -677,8 +661,10 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         return when (profile.network) {
             ConnectionMode.DIRECT -> {
                 if (!isPrivateLanAddress(profile.address)) return null
-                // On cellular (not Wi-Fi), private LAN is immediately unreachable — switch to Tailscale with zero wait.
+                // On Wi-Fi/Ethernet, stay direct only when the LAN address actually responds.
                 if (onWifi && isTcpReachable(profile.address, timeoutMs = 280)) return null
+                // On cellular with a system VPN active, allow direct only when the LAN address responds through that VPN.
+                if (!onWifi && hasSystemVpn() && isTcpReachable(profile.address, timeoutMs = 500)) return null
                 val tailnet = findAlternateProfile(profile, ConnectionMode.TAILNET, account)
                 if (tailnet != null) {
                     return SmartRouteResolution(
@@ -690,8 +676,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 // Same-address LAN ↔ Tailscale fallback when user has only one saved LAN profile.
-                val nodeStatus = runCatching { embeddedNetwork.status() }.getOrNull()
-                if (embeddedNetwork.hasSavedAccount() || nodeStatus?.authenticated == true || nodeStatus?.connected == true) {
+                if (hasEmbeddedTailnetCandidate()) {
                     SmartRouteResolution(
                         profile = profile,
                         account = account,
@@ -737,7 +722,30 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             network = if (network == "tailnet") ConnectionMode.TAILNET else ConnectionMode.DIRECT)
         connectTo(draft, username, password, null, rememberPassword = rememberPassword)
     }
-    fun restore(account: AccountRecord) { mutable.value.profile?.let { connectTo(it, account.username, "", account) } }
+    fun restore(account: AccountRecord) {
+        val profile = mutable.value.profile ?: return
+        startupJob?.cancel()
+        operation?.cancel()
+        val expected = generation
+        mutable.value = mutable.value.copy(busy = true, stage = "正在选择连接线路", error = null, activeTransport = null)
+        startupJob = viewModelScope.launch {
+            val resolved = try { resolveSmartNetworkProfile(profile, account) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { null }
+            if (generation != expected) return@launch
+            if (resolved == null) connectTo(profile, account.username, "", account, automatic = false)
+            else connectTo(
+                resolved.profile,
+                resolved.account.username,
+                "",
+                resolved.account,
+                automatic = false,
+                initialNotice = resolved.notice,
+                original = resolved.original,
+                transportOverride = resolved.transport,
+            )
+        }
+    }
     private fun connectTo(draft: ServerProfile, username: String, password: String, restored: AccountRecord?, automatic: Boolean = false, rememberPassword: Boolean = false, initialNotice: String? = null,
                           original: Pair<ServerProfile, AccountRecord>? = null,
                           transportOverride: ConnectionMode? = null) {
@@ -764,7 +772,19 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                     }
                     current
                 }
-                val effectiveNetwork = transportOverride ?: profile.network
+                var effectiveNetwork = transportOverride ?: profile.network
+                var effectiveNotice = initialNotice
+                if (effectiveNetwork == ConnectionMode.DIRECT && isPrivateLanAddress(profile.address) && !isOnWifiNetwork()) {
+                    val lanReachable = isTcpReachable(profile.address, timeoutMs = if (hasSystemVpn()) 1000 else 600)
+                    if (!lanReachable) {
+                        if (restored != null && transportOverride == null && hasEmbeddedTailnetCandidate()) {
+                            effectiveNetwork = ConnectionMode.TAILNET
+                            effectiveNotice = "当前使用移动网络，已自动切换至 Tailscale 通道"
+                        } else {
+                            throw IllegalStateException("当前使用移动网络，无法直连内网地址，请连接 Wi-Fi 或启用 Tailscale")
+                        }
+                    }
+                }
                 mutable.value = mutable.value.copy(activeTransport = effectiveNetwork)
                 currentCoroutineContext().ensureActive()
                 if (effectiveNetwork == ConnectionMode.TAILNET) {
@@ -833,6 +853,10 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                                 val retryable = if (err is ServiceException) err.status in setOf(408, 502, 503, 504)
                                     else loginFailureFeedback(err, LoginPhase.RESTORE, true).reason == "NETWORK"
                                 if (!retryable || attempt >= backoffs.size) throw err
+                                if (effectiveNetwork == ConnectionMode.DIRECT && isPrivateLanAddress(profile.address) &&
+                                    (!isOnWifiNetwork() || !isTcpReachable(profile.address, 400))) {
+                                    throw err
+                                }
                                 lastError = err
                                 val label = if (effectiveNetwork == ConnectionMode.TAILNET) {
                                     "正在等待 Tailscale 加密隧道就绪 (${attempt + 1}/${backoffs.size})…"
@@ -874,6 +898,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                 if (generation != expected) return@launch
                 context = bound
                 activeTransportNetwork = effectiveNetwork
+                TransferTransportResolver.setActiveTransport(profile.id, effectiveNetwork)
                 phase = LoginPhase.DIRECTORY
                 favorites.bind(bound)
                 tags.bind(bound)
@@ -897,7 +922,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                 recentJob = viewModelScope.launch { history.recent(account).collect { entries ->
                     if (context === bound) { recentLocalEntries = entries.distinctBy { it.resourceKey }; publishRecentPlayback() }
                 } }
-                mutable.value = mutable.value.copy(connected = true, profile = profile, accounts = accounts, serverLabel = "${profile.name} · ${account.username}", busy = true, stage = "正在读取目录", notice = initialNotice,
+                mutable.value = mutable.value.copy(connected = true, profile = profile, accounts = accounts, serverLabel = "${profile.name} · ${account.username}", busy = true, stage = "正在读取目录", notice = effectiveNotice,
                     health = bound.api.sessionHealth.value, recoveryInProgress = false, recoveryNeedsPassword = false, recoveryError = null,
                     previewScope = opened.id, accountName = account.username, fileLayout = directory?.fileLayout ?: FileLayout.COVER, permissions = opened.identity.permissions)
                 if (foreground) startSessionSync(bound)
@@ -936,8 +961,12 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                 if (error !is CancellationException && generation == expected) {
                     if (original != null && context == null && phase < LoginPhase.ACTIVATE) {
                         val (previous, account) = original
-                        connectTo(previous, account.username, "", account, automatic = true)
-                        return@launch
+                        val originalDeadLan = previous.network == ConnectionMode.DIRECT &&
+                            isPrivateLanAddress(previous.address) && !isOnWifiNetwork()
+                        if (!originalDeadLan) {
+                            connectTo(previous, account.username, "", account, automatic = true)
+                            return@launch
+                        }
                     }
                     val feedback = loginFailureFeedback(error, phase, restoring = restored != null)
                     if (restored != null && context == null && phase < LoginPhase.ACTIVATE &&
@@ -1207,8 +1236,16 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         fromStart: Boolean, checkpoint: MediaCatalogContinue?, workTitle: String?,
         existingQueue: MediaQueue?, decoderRestore: DecoderReopen?, bypassDerpGuard: Boolean = false) {
         val bound = context ?: return
+        val canRebindSameAccount = selected.ref.scope.account == MediaAccountScope(
+            bound.profile.id,
+            bound.profile.sourceRevision,
+            bound.account.key,
+            bound.api.identity.id,
+        )
         if (catalogRepository?.first !== bound || catalogRepository?.second !== repository ||
-            selected.ref.scope != repository.scope) return
+            selected.ref.scope != repository.scope) {
+            if (!canRebindSameAccount) return
+        }
         if (decoderRestore == null && !bypassDerpGuard) {
             if (!guardHeavyTailscaleTransfer("播放视频") {
                 openCatalogVideo(repository, selected, fromStart, checkpoint, workTitle, existingQueue, decoderRestore = null, bypassDerpGuard = true)
@@ -1234,6 +1271,24 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             var acquired: CatalogPlaybackLease? = null
             try {
                 mediaClosing?.join()
+                val activeRepo = if (catalogRepository?.first === bound && catalogRepository?.second === repository &&
+                    selected.ref.scope == repository.scope) repository else mediaLibraryRepository(bound)
+                var activeVariant = selected
+                var activeCheckpoint = checkpoint
+                if (activeRepo !== repository || activeVariant.ref.scope != activeRepo.scope) {
+                    val freshRef = activeRepo.catalogRef(selected.ref.libraryId, selected.ref.itemId)
+                    val refreshed = (activeRepo.playbackVariants(freshRef) as? MediaReadResult.Success)?.value?.items.orEmpty()
+                    activeVariant = refreshed.firstOrNull {
+                        it.available && it.editionId == selected.editionId &&
+                            it.variantId == selected.variantId && it.bindingId == selected.bindingId
+                    } ?: defaultAvailableCatalogVariant(refreshed) ?: run {
+                        if (sessionCurrent(bound) && mediaRequest == request) {
+                            mutable.value = mutable.value.copy(busy = false, stage = "", error = "片源暂不可用，请刷新影视详情后重试")
+                        }
+                        return@launch
+                    }
+                    activeCheckpoint = null
+                }
                 val cacheReady = try {
                     cache.awaitReady()
                     true
@@ -1245,18 +1300,32 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                 }
                 currentCoroutineContext().ensureActive()
                 if (!sessionCurrent(bound) || mediaRequest != request) return@launch
-                if (BuildConfig.DEBUG) android.util.Log.i("FilewayCatalogOpen", "req=$request stage=resolvePlayback_start weak=${selected.weakIdentity}")
-                val resolved = when (val result = repository.resolvePlayback(selected, trackProgress = true,
-                    fromStart = fromStart, checkpoint = checkpoint)) {
-                    is MediaReadResult.Success -> result.value
+                if (BuildConfig.DEBUG) android.util.Log.i("FilewayCatalogOpen", "req=$request stage=resolvePlayback_start weak=${activeVariant.weakIdentity}")
+                var resolutionResult = activeRepo.resolvePlayback(activeVariant, trackProgress = true,
+                    fromStart = fromStart, checkpoint = activeCheckpoint)
+                if (resolutionResult is MediaReadResult.Failure && activeCheckpoint != null &&
+                    (resolutionResult.error.kind == MediaFailureKind.CONFLICT ||
+                        resolutionResult.error.status == 409 ||
+                        resolutionResult.error.kind == MediaFailureKind.INVALID_RESPONSE)) {
+                    android.util.Log.w("FilewayCatalogOpen", "req=$request stale checkpoint, retrying without continueRevision")
+                    activeCheckpoint = null
+                    resolutionResult = activeRepo.resolvePlayback(activeVariant, trackProgress = true,
+                        fromStart = fromStart, checkpoint = null)
+                }
+                var resolved = when (resolutionResult) {
+                    is MediaReadResult.Success -> resolutionResult.value
                     is MediaReadResult.Failure -> {
-                        if (BuildConfig.DEBUG) android.util.Log.w("FilewayCatalogOpen",
-                            "req=$request stage=resolvePlayback_fail kind=${result.error.kind} status=${result.error.status} unknown=${result.error.mutationMayHaveCommitted}")
+                        android.util.Log.w("FilewayCatalogOpen",
+                            "req=$request stage=resolvePlayback_fail kind=${resolutionResult.error.kind} status=${resolutionResult.error.status} unknown=${resolutionResult.error.mutationMayHaveCommitted}")
                         if (sessionCurrent(bound) && mediaRequest == request) {
                             mutable.value = mutable.value.copy(busy = false, stage = "",
                                 error = when {
-                                    checkpoint != null && result.error.kind == MediaFailureKind.CONFLICT -> "续播进度已更新，请返回影视首页刷新后再试"
-                                    result.error.mutationMayHaveCommitted -> "未收到片源确认，请重试"
+                                    activeCheckpoint != null && resolutionResult.error.kind == MediaFailureKind.CONFLICT -> "续播进度已更新，请返回影视首页刷新后再试"
+                                    resolutionResult.error.mutationMayHaveCommitted -> "未收到片源确认，请重试"
+                                    resolutionResult.error.kind == MediaFailureKind.AUTHENTICATION -> "登录状态已失效，请重新登录"
+                                    resolutionResult.error.kind == MediaFailureKind.FORBIDDEN -> "当前账号无权播放此片源"
+                                    resolutionResult.error.kind == MediaFailureKind.NOT_FOUND -> "片源不存在或已被移动，请刷新影视库"
+                                    resolutionResult.error.kind == MediaFailureKind.NETWORK -> "网络连接不稳定，请检查网络或线路后重试"
                                     else -> "片源暂不可用，请重试或选择其他片源"
                                 })
                         }
@@ -1265,24 +1334,39 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (BuildConfig.DEBUG) android.util.Log.i("FilewayCatalogOpen",
                     "req=$request stage=openPlaybackLease_start size=${resolved.size} weak=${resolved.weakIdentity}")
-                val connection = repository.openPlaybackLease(resolved)
+                val connection = try {
+                    activeRepo.openPlaybackLease(resolved)
+                } catch (transient: Exception) {
+                    if (transient is CancellationException ||
+                        !(transient is io.github.kkwans.nasfilebrowser.core.TransportException || transient is java.io.IOException)) {
+                        throw transient
+                    }
+                    android.util.Log.w("FilewayCatalogOpen", "req=$request openPlaybackLease transient retry type=${transient.javaClass.simpleName}")
+                    delay(350L)
+                    currentCoroutineContext().ensureActive()
+                    if (!sessionCurrent(bound) || mediaRequest != request) return@launch
+                    val retried = activeRepo.resolvePlayback(activeVariant, trackProgress = true,
+                        fromStart = fromStart, checkpoint = null)
+                    resolved = (retried as? MediaReadResult.Success)?.value ?: throw transient
+                    activeRepo.openPlaybackLease(resolved)
+                }
                 acquired = connection
                 currentCoroutineContext().ensureActive()
                 if (!sessionCurrent(bound) || mediaRequest != request) return@launch
-                val verified = selected.takeIf { it.matchesAdmission(resolved) }
+                val verified = activeVariant.takeIf { it.matchesAdmission(resolved) }
                 if (BuildConfig.DEBUG) android.util.Log.i("FilewayCatalogOpen",
                     "req=$request stage=cache_prepare_start verified=${verified != null} size=${resolved.size}")
-                val cacheIdentity = resolved.pictureVersion().cacheIdentity(selected.mappingRevision, verified != null)
+                val cacheIdentity = resolved.pictureVersion().cacheIdentity(activeVariant.mappingRevision, verified != null)
                 val sourceFactory = if (cacheReady) videoStreamCache.prepare(
                     bound.owner, cacheIdentity,
-                    "${selected.ref.libraryId}/${selected.ref.itemId}/${selected.editionId}/${selected.variantId}/${selected.bindingId}",
+                    "${activeVariant.ref.libraryId}/${activeVariant.ref.itemId}/${activeVariant.editionId}/${activeVariant.variantId}/${activeVariant.bindingId}",
                     connection.url, resolved.size, null, 0L, 0L,
                     ready = { sessionCurrent(bound) && mediaRequest == request && player.state.value.firstFrameRendered },
                     playbackPosition = { player.state.value.positionMs }) else null
                 if (!sessionCurrent(bound) || mediaRequest != request) return@launch
                 // Cache preparation can suspend. Recheck the account and device before using this admission.
                 if (BuildConfig.DEBUG) android.util.Log.i("FilewayCatalogOpen", "req=$request stage=playbackEndpoint_check")
-                checkNotNull(repository.playbackEndpoint(resolved))
+                checkNotNull(activeRepo.playbackEndpoint(resolved))
                 // A fresh lease owns its timeline. Never seek it to a position from the old session.
                 val restore = decoderRestore?.takeIf {
                     verified != null && it.catalogVariant === verified && it.matchesCurrentSelection()
@@ -1297,7 +1381,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                         videoDecodePolicy = playbackPreferences.videoDecodePolicy.value, dataSourceFactory = sourceFactory)
                     false
                 }
-                catalogSelection = CatalogSelection(repository, selected, fromStart = false, checkpoint = null,
+                catalogSelection = CatalogSelection(activeRepo, activeVariant, fromStart = false, checkpoint = null,
                     displayTitle = catalogSelection?.displayTitle ?: displayTitle)
                 val progress = CatalogWatchReporter(connection, player.state.value.mediaGeneration)
                 val maintenance = launch {
@@ -1323,12 +1407,12 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                 finishDecoderOpen(restore, setupFailed)
                 if (existingQueue == null) {
                     launch {
-                        populateCatalogEpisodeQueue(bound, repository, selected, request)
+                        populateCatalogEpisodeQueue(bound, activeRepo, activeVariant, request)
                     }
                 }
             } catch (error: Exception) {
                 if (error is CancellationException) {
-                    if (BuildConfig.DEBUG) android.util.Log.w("FilewayCatalogOpen",
+                    android.util.Log.w("FilewayCatalogOpen",
                         "req=$request stage=cancelled active=${currentCoroutineContext().isActive} session=${sessionCurrent(bound)} busy=${mutable.value.busy}")
                     // The repository also uses cancellation to reject an obsolete device session.
                     if (currentCoroutineContext().isActive && sessionCurrent(bound) && mediaRequest == request && mutable.value.busy)
@@ -1336,14 +1420,15 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
                             error = "片源确认已中断，请返回影视详情重新选择片源")
                     throw error
                 }
-                if (BuildConfig.DEBUG) android.util.Log.e("FilewayCatalogOpen",
-                    "req=$request stage=exception type=${error.javaClass.name} cause=${error.cause?.javaClass?.name}")
+                android.util.Log.w("FilewayCatalogOpen",
+                    "req=$request stage=exception type=${error.javaClass.simpleName} status=${(error as? ServiceException)?.status}")
                 if (sessionCurrent(bound) && mediaRequest == request) {
                     val userError = when {
                         error is ServiceException && error.status in setOf(401, 403) -> "登录状态已失效或无片源权限，请重新登录"
                         error is ServiceException && error.status == 404 -> "片源不存在或已被移动，请刷新影视库"
-                        error is java.io.IOException -> "网络连接失败，无法打开片源，请检查网络后重试"
-                        else -> "无法打开片源，请重试或选择其他片源"
+                        error is io.github.kkwans.nasfilebrowser.core.TransportException || error is java.io.IOException ->
+                            sanitizeUserErrorMessage(error, "网络连接失败，无法打开片源，请检查网络后重试")
+                        else -> sanitizeUserErrorMessage(error, "无法打开片源，请重试或选择其他片源")
                     }
                     mutable.value = mutable.value.copy(busy = false, stage = "", error = userError)
                 }
@@ -1686,8 +1771,45 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             decoderRetry ?: pictureSource(player.state.value.mediaGeneration)?.let(::pictureRestore)
         } else null
         catalogSelection?.let { selection ->
-            openCatalogVideo(selection.repository, selection.variant, selection.fromStart, selection.checkpoint, selection.displayTitle,
-                existingQueue = queue?.takeIf { it.owner == "catalog-episodes" }, decoderRestore = restore)
+            val bound = context ?: return
+            val expectedRequest = mediaRequest
+            mutable.value = mutable.value.copy(busy = true, stage = "正在重新加载片源", error = null)
+            operation?.cancel()
+            operation = viewModelScope.launch {
+                try {
+                    val liveRepo = mediaLibraryRepository(bound)
+                    val freshRef = liveRepo.catalogRef(selection.variant.ref.libraryId, selection.variant.ref.itemId)
+                    val fetched = (liveRepo.playbackVariants(freshRef) as? MediaReadResult.Success)?.value?.items.orEmpty()
+                    val freshVariant = fetched.firstOrNull {
+                        it.available && it.editionId == selection.variant.editionId &&
+                            it.variantId == selection.variant.variantId && it.bindingId == selection.variant.bindingId
+                    } ?: defaultAvailableCatalogVariant(fetched) ?: if (selection.repository === liveRepo) selection.variant else null
+                    if (!sessionCurrent(bound) || mediaRequest != expectedRequest) return@launch
+                    if (freshVariant == null) {
+                        mutable.value = mutable.value.copy(busy = false, stage = "", error = "片源暂不可用，请返回影视详情刷新后再试")
+                        return@launch
+                    }
+                    openCatalogVideo(
+                        repository = liveRepo,
+                        selected = freshVariant,
+                        fromStart = selection.fromStart,
+                        checkpoint = null,
+                        workTitle = selection.displayTitle,
+                        existingQueue = queue?.takeIf { it.owner == "catalog-episodes" },
+                        decoderRestore = if (freshVariant === selection.variant) restore else null,
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    if (sessionCurrent(bound) && mediaRequest == expectedRequest) {
+                        mutable.value = mutable.value.copy(
+                            busy = false,
+                            stage = "",
+                            error = sanitizeUserErrorMessage(error, "无法重新加载片源，请检查网络后重试"),
+                        )
+                    }
+                }
+            }
             return
         }
         deviceVideo?.let { openDeviceVideo(it, autoplay = true, decoderRestore = restore, queue = queue); return }
@@ -3570,6 +3692,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         uploads.cancelSelection(quiet = true)
         storageTools.bind(null)
         endPlayback(); val old = context; context = null; activeTransportNetwork = null
+        if (old != null) TransferTransportResolver.clearActiveTransport(old.profile.id)
         recentJob?.cancel(); recentCloudJob?.cancel(); recentCloudOwner = ""; recentCloudUnavailable = false
         recentLocalEntries = emptyList(); recentCloudEntries = null; recentMutable.value = emptyList()
         directoryCache.evictAll()
