@@ -346,7 +346,7 @@ internal fun TvLoadingSkeleton(layout: TvSkeleton, modifier: Modifier = Modifier
         val ghost = if (dark) Color(0xFFCFEDE6) else Color(0xFF173F44)
         val fill = Brush.linearGradient(listOf(vein.copy(alpha = .18f), ghost.copy(alpha = .105f)))
         val shimmerTint = if (dark) Color(0xFFE8FBF5) else Color(0xFF174548)
-        val shimmerAlpha = if (dark) .22f else .14f
+        val shimmerAlpha = if (dark) .30f else .18f
         val edge = Stroke(.75.dp.toPx())
         onDrawBehind {
             clipRect {
@@ -361,7 +361,9 @@ internal fun TvLoadingSkeleton(layout: TvSkeleton, modifier: Modifier = Modifier
                     val shimmerBrush = Brush.linearGradient(
                         colors = listOf(
                             shimmerTint.copy(alpha = 0f),
+                            shimmerTint.copy(alpha = shimmerAlpha * 0.45f),
                             shimmerTint.copy(alpha = shimmerAlpha),
+                            shimmerTint.copy(alpha = shimmerAlpha * 0.45f),
                             shimmerTint.copy(alpha = 0f),
                         ),
                         start = Offset(startX, 0f),

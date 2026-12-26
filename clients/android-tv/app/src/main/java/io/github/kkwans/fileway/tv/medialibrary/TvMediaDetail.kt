@@ -235,8 +235,8 @@ fun TvMediaDetail(
                     }
                     .focusGroup()) {
                     // Generous upper backdrop breathing room calibrated against real projector shots.
-                    val heroTop = (safe.height * if (hasEpisodes) .19f else .27f)
-                        .coerceIn(if (hasEpisodes) 100.dp else 140.dp, if (hasEpisodes) 168.dp else 236.dp)
+                    val heroTop = (safe.height * if (hasEpisodes) .19f else .22f)
+                        .coerceIn(if (hasEpisodes) 100.dp else 124.dp, if (hasEpisodes) 168.dp else 190.dp)
                     Box(Modifier.fillMaxWidth()) {
                         if (delayedBusy(state.userStateBusy || (state.loading && !episodeSkeleton))) {
                             Box(Modifier.align(Alignment.TopEnd).padding(top = safe.vertical, end = safe.horizontal)) {

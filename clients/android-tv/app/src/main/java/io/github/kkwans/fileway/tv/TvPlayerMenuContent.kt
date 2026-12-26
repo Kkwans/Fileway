@@ -465,15 +465,19 @@ internal fun tvSubtitleTime(delayMs: Long): String {
 @Composable
 private fun TvPlayerPair(
     leftWidth: Dp?, gap: Dp = 16.dp, alignment: Alignment.Vertical = Alignment.CenterVertically,
+    equalHeight: Boolean = false,
     start: @Composable () -> Unit, end: @Composable () -> Unit,
 ) {
     if (leftWidth == null) {
         start()
         end()
-    } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap),
-        verticalAlignment = alignment) {
-        Box(Modifier.width(leftWidth)) { start() }
-        Box(Modifier.weight(1f)) { end() }
+    } else Row(
+        Modifier.fillMaxWidth().then(if (equalHeight) Modifier.height(IntrinsicSize.Max) else Modifier),
+        horizontalArrangement = Arrangement.spacedBy(gap),
+        verticalAlignment = alignment,
+    ) {
+        Box(Modifier.width(leftWidth).then(if (equalHeight) Modifier.fillMaxHeight() else Modifier)) { start() }
+        Box(Modifier.weight(1f).then(if (equalHeight) Modifier.fillMaxHeight() else Modifier)) { end() }
     }
 }
 
@@ -1437,6 +1441,7 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
         val split = maxWidth >= 700.dp * scale
+        val needsScroll = !split || maxHeight < 186.dp * scale
         val cardShape = RoundedCornerShape(14.dp)
 
         @Composable fun SegmentedRow(row: SettingRow, isFirstRow: Boolean, isLastRow: Boolean,
@@ -1444,13 +1449,13 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(row.label, Modifier.width(68.dp * scale),
-                    style = tvTextStyle(14f, 19f, FontWeight.Medium), color = TvPlayerDesign.text, maxLines = 1)
+                    style = tvTextStyle(13.5f, 18f, FontWeight.Medium), color = TvPlayerDesign.text, maxLines = 1)
                 Row(
-                    Modifier.weight(1f).height(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                    Modifier.weight(1f).height(30.dp)
+                        .clip(RoundedCornerShape(9.dp))
                         .background(Color(0x550A1316))
-                        .border(.75.dp, Color.White.copy(alpha = .08f), RoundedCornerShape(10.dp))
-                        .padding(3.dp),
+                        .border(.75.dp, Color.White.copy(alpha = .08f), RoundedCornerShape(9.dp))
+                        .padding(2.dp),
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -1481,10 +1486,10 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
                 mod.clip(cardShape)
                     .background(Color(0x45122024))
                     .border(.75.dp, Color.White.copy(alpha = .09f), cardShape)
-                    .padding(horizontal = 15.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp),
             ) {
-                Text("画面与播放", style = tvTextStyle(12f, 16f, FontWeight.Medium), color = TvPlayerDesign.accent.copy(alpha = .85f))
+                Text("画面与播放", style = tvTextStyle(11.5f, 15f, FontWeight.Medium), color = TvPlayerDesign.accent.copy(alpha = .85f))
                 pictureRows.forEachIndexed { idx, row ->
                     SegmentedRow(row, isFirstRow = idx == 0, isLastRow = idx == pictureRows.lastIndex,
                         isLeftCard = true, isRightCard = !split)
@@ -1496,10 +1501,10 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
                 mod.clip(cardShape)
                     .background(Color(0x45122024))
                     .border(.75.dp, Color.White.copy(alpha = .09f), cardShape)
-                    .padding(horizontal = 15.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp),
             ) {
-                Text("常驻读数", style = tvTextStyle(12f, 16f, FontWeight.Medium), color = TvPlayerDesign.accent.copy(alpha = .85f))
+                Text("常驻读数", style = tvTextStyle(11.5f, 15f, FontWeight.Medium), color = TvPlayerDesign.accent.copy(alpha = .85f))
                 readoutRows.forEachIndexed { idx, row ->
                     SegmentedRow(row, isFirstRow = idx == 0, isLastRow = idx == readoutRows.lastIndex,
                         isLeftCard = !split, isRightCard = true)
@@ -1508,7 +1513,9 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
         }
 
         if (split) {
-            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            val rowMod = if (needsScroll) Modifier.fillMaxSize().verticalScroll(rememberScrollState()) else Modifier.fillMaxSize()
+            Row(rowMod.then(if (needsScroll) Modifier.height(IntrinsicSize.Max) else Modifier),
+                horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 leftCard(Modifier.weight(1f).fillMaxHeight())
                 rightCard(Modifier.weight(1f).fillMaxHeight())
             }
@@ -1582,7 +1589,7 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
         Box(Modifier.fillMaxSize().padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
             Text(
                 label,
-                style = tvTextStyle(13f, 17f, if (selected || focused) FontWeight.Medium else FontWeight.Normal),
+                style = tvTextStyle(12.5f, 16f, if (selected || focused) FontWeight.Medium else FontWeight.Normal),
                 color = content,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1917,7 +1924,7 @@ internal fun tvAudioInfo(state: TvMediaState, player: PlayerState): String? {
             else -> "原文件"
         }
         @Composable fun Source() {
-            TvPlayerInfoGroup("片源与播放") {
+            TvPlayerInfoGroup("片源与播放", Modifier.fillMaxHeight()) {
                 TvPlayerInfoField("播放来源", listOfNotNull(sourceHeading, tvKnownSpec(source?.sourceLabel))
                     .distinct().joinToString(" · "))
                 if (video) {
@@ -1934,7 +1941,7 @@ internal fun tvAudioInfo(state: TvMediaState, player: PlayerState): String? {
             }
         }
         @Composable fun Output() {
-            TvPlayerInfoGroup("解码与输出") {
+            TvPlayerInfoGroup("解码与输出", Modifier.fillMaxHeight()) {
                 if (video) {
                     if (player.width > 0 && player.height > 0) TvPlayerInfoField("画面尺寸", "${player.width} × ${player.height}")
                     TvPlayerInfoField("解码输出", tvOutputSignal(player))
@@ -1950,7 +1957,7 @@ internal fun tvAudioInfo(state: TvMediaState, player: PlayerState): String? {
             }
         }
         @Composable fun FileDetails() {
-            TvPlayerInfoGroup("媒体文件") {
+            TvPlayerInfoGroup("媒体文件", Modifier.fillMaxHeight()) {
                 TvPlayerInfoField("名称", state.file?.name?.takeIf { it.isNotBlank() } ?: "暂无信息")
                 tvKnownSpec(source?.editionName)?.let { TvPlayerInfoField("版本", it) }
                 val size = (source?.size ?: state.file?.size)?.takeIf { it > 0 }
@@ -1960,7 +1967,7 @@ internal fun tvAudioInfo(state: TvMediaState, player: PlayerState): String? {
             }
         }
         @Composable fun Buffering() {
-            TvPlayerInfoGroup("缓冲与传输") {
+            TvPlayerInfoGroup("缓冲与传输", Modifier.fillMaxHeight()) {
                 val bufferEnd = player.bufferedPositionMs.takeIf {
                     it > player.positionMs && (player.firstFrameRendered || !video && player.audioRenderedBuffers > 0)
                 }?.plus(state.sourceOffsetMs)
@@ -1989,8 +1996,8 @@ internal fun tvAudioInfo(state: TvMediaState, player: PlayerState): String? {
         val width = ((maxWidth - 16.dp - 12.dp) / 2).takeIf { twoColumns }
         Column(Modifier.fillMaxSize().padding(end = 14.dp).verticalScroll(scroll),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            TvPlayerPair(width, 12.dp, Alignment.Top, { Source() }, { Output() })
-            TvPlayerPair(width, 12.dp, Alignment.Top, { FileDetails() }, { Buffering() })
+            TvPlayerPair(width, 12.dp, Alignment.Top, equalHeight = true, start = { Source() }, end = { Output() })
+            TvPlayerPair(width, 12.dp, Alignment.Top, equalHeight = true, start = { FileDetails() }, end = { Buffering() })
         }
         val maxScroll = scroll.maxValue
         if (maxScroll in 1 until Int.MAX_VALUE || focused) {
@@ -2009,9 +2016,9 @@ internal fun tvAudioInfo(state: TvMediaState, player: PlayerState): String? {
     }
 }
 
-@Composable private fun TvPlayerInfoGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
+@Composable private fun TvPlayerInfoGroup(title: String, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(
-        Modifier.fillMaxWidth().clip(PlayerCardShape).background(PlayerCardBg)
+        modifier.fillMaxWidth().clip(PlayerCardShape).background(PlayerCardBg)
             .border(.75.dp, PlayerCardBorder, PlayerCardShape)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
