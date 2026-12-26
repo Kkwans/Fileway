@@ -11,7 +11,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import io.github.kkwans.nasfilebrowser.player.PlayerState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -212,8 +214,240 @@ private fun CatalogStatus(
     }
 }
 
+internal enum class TvSpecTone { RESOLUTION_4K, RESOLUTION_HD, HDR_DV, HDR_WARM, SDR, ORIGIN, CODEC, ACTIVE }
+internal data class TvSpecBadge(val label: String, val tone: TvSpecTone)
+
+internal fun tvSourceSpecBadges(
+    source: MediaCatalogVariant,
+    isCurrent: Boolean,
+    player: PlayerState? = null,
+): List<TvSpecBadge> {
+    val badges = mutableListOf<TvSpecBadge>()
+    val seen = mutableSetOf<String>()
+    fun add(label: String?, tone: TvSpecTone) {
+        val clean = label?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        if (seen.add(clean.lowercase())) badges += TvSpecBadge(clean, tone)
+    }
+
+    // 1. Origin
+    val originLabel = source.sourceLabel.trim().ifBlank {
+        when (source.sourceKind) {
+            MediaCatalogSourceKind.SERVER -> "本地来源"
+            MediaCatalogSourceKind.CLOUD -> "云盘来源"
+            MediaCatalogSourceKind.NETWORK -> "网络来源"
+            MediaCatalogSourceKind.UNKNOWN -> "片源"
+        }
+    }
+    add(originLabel, TvSpecTone.ORIGIN)
+
+    val combined = "${source.editionName} ${source.displayName}"
+    val lower = combined.lowercase()
+
+    // 2. Resolution
+    val rawRes = source.resolution?.trim()?.lowercase()?.replace('×', 'x').orEmpty()
+    val resLabel: String? = when {
+        rawRes.contains("2160") || rawRes.contains("3840") || rawRes.contains("4096") || rawRes == "4k" -> "4K"
+        rawRes.contains("1440") || rawRes.contains("2560") || rawRes == "2k" -> "2K"
+        rawRes.contains("1080") -> "1080P"
+        rawRes.contains("720") -> "720P"
+        isCurrent && player != null && player.width > 0 -> when {
+            player.width >= 3800 || player.height >= 2100 -> "4K"
+            player.width >= 2500 || player.height >= 1400 -> "2K"
+            player.width >= 1800 || player.height >= 1000 -> "1080P"
+            player.width >= 1200 || player.height >= 700 -> "720P"
+            else -> "${player.width}×${player.height}"
+        }
+        Regex("(?i)(?:^|[^0-9])(2160p|4k|uhd)(?:[^0-9a-z]|$)").containsMatchIn(lower) -> "4K"
+        Regex("(?i)(?:^|[^0-9])(1440p|2k)(?:[^0-9a-z]|$)").containsMatchIn(lower) -> "2K"
+        Regex("(?i)(?:^|[^0-9])1080[pi](?:[^0-9a-z]|$)").containsMatchIn(lower) -> "1080P"
+        Regex("(?i)(?:^|[^0-9])720p(?:[^0-9a-z]|$)").containsMatchIn(lower) -> "720P"
+        else -> null
+    }
+    if (resLabel != null) {
+        add(resLabel, if (resLabel == "4K") TvSpecTone.RESOLUTION_4K else TvSpecTone.RESOLUTION_HD)
+    }
+
+    // 3. HDR / Dynamic Range
+    val playerDr = if (isCurrent && player != null) player.sourceDynamicRange.trim().lowercase() else ""
+    when {
+        playerDr.contains("dolby") || playerDr == "dv" || playerDr == "dovi" -> add("Dolby Vision", TvSpecTone.HDR_DV)
+        playerDr.contains("hdr10+") -> add("HDR10+", TvSpecTone.HDR_WARM)
+        playerDr == "pq" || playerDr.contains("hdr10") -> add("HDR10", TvSpecTone.HDR_WARM)
+        playerDr == "hlg" -> add("HLG", TvSpecTone.HDR_WARM)
+        playerDr == "sdr" -> add("SDR", TvSpecTone.SDR)
+        Regex("(?i)(?:^|[^a-z0-9])(dolby[ ._-]?vision|dovi|dv)(?:[^a-z0-9]|$)").containsMatchIn(lower) -> add("Dolby Vision", TvSpecTone.HDR_DV)
+        lower.contains("hdr10+") -> add("HDR10+", TvSpecTone.HDR_WARM)
+        lower.contains("hdr10") -> add("HDR10", TvSpecTone.HDR_WARM)
+        Regex("(?i)(?:^|[^a-z0-9])hlg(?:[^a-z0-9]|$)").containsMatchIn(lower) -> add("HLG", TvSpecTone.HDR_WARM)
+        Regex("(?i)(?:^|[^a-z0-9])hdr(?:[^a-z0-9]|$)").containsMatchIn(lower) -> add("HDR", TvSpecTone.HDR_WARM)
+        isCurrent -> add("SDR", TvSpecTone.SDR)
+    }
+
+    // 4. Video / Audio Codec (up to 2 concise badges)
+    val codecBadges = mutableListOf<String>()
+    val pCodec = if (isCurrent && player != null) player.sourceVideoCodec.trim().lowercase() else ""
+    when {
+        pCodec.contains("hevc") || pCodec.contains("h265") || pCodec.contains("h.265") -> codecBadges += "HEVC"
+        pCodec.contains("avc") || pCodec.contains("h264") || pCodec.contains("h.264") -> codecBadges += "H.264"
+        pCodec.contains("av01") || pCodec.contains("av1") -> codecBadges += "AV1"
+        Regex("(?i)(hevc|h\\.?265|x265)").containsMatchIn(lower) -> codecBadges += "HEVC"
+        Regex("(?i)(avc|h\\.?264|x264)").containsMatchIn(lower) -> codecBadges += "H.264"
+        Regex("(?i)(?:^|[^a-z0-9])av1(?:[^a-z0-9]|$)").containsMatchIn(lower) -> codecBadges += "AV1"
+    }
+    when {
+        lower.contains("10bit") || lower.contains("10-bit") -> codecBadges += "10-bit"
+        lower.contains("atmos") -> codecBadges += "Atmos"
+        lower.contains("dts-hd") || lower.contains("dtshd") -> codecBadges += "DTS-HD"
+        lower.contains("truehd") -> codecBadges += "TrueHD"
+    }
+    codecBadges.take(2).forEach { add(it, TvSpecTone.CODEC) }
+    return badges
+}
+
 @Composable
-internal fun ColumnScope.TvPlayerSources(catalog: TvPlayerCatalog, focus: TvPlayerPanelFocus, onBack: () -> Unit) {
+private fun TvSpecBadgePill(badge: TvSpecBadge) {
+    val (bg, border, fg) = when (badge.tone) {
+        TvSpecTone.RESOLUTION_4K -> Triple(Color(0x33F2C45A), Color(0x88F2C45A), Color(0xFFF6D78A))
+        TvSpecTone.RESOLUTION_HD -> Triple(Color(0x2856C7D6), Color(0x6656C7D6), Color(0xFF9DE6F0))
+        TvSpecTone.HDR_DV -> Triple(Color(0x33A78BFA), Color(0x78A78BFA), Color(0xFFD6C8FF))
+        TvSpecTone.HDR_WARM -> Triple(Color(0x33FB923C), Color(0x78FB923C), Color(0xFFFED0A8))
+        TvSpecTone.SDR -> Triple(Color(0x22FFFFFF), Color(0x38FFFFFF), Color(0xFFD1DCDB))
+        TvSpecTone.ORIGIN -> Triple(Color(0x22164E4A), Color(0x5575D6BD), Color(0xFFA9E9D8))
+        TvSpecTone.CODEC -> Triple(Color(0x1EFFFFFF), Color(0x2EFFFFFF), Color(0xFFD3DFDE))
+        TvSpecTone.ACTIVE -> Triple(Color(0x3875E8C7), Color(0x9975E8C7), TvPlayerDesign.accent)
+    }
+    val shape = RoundedCornerShape(6.dp)
+    Box(
+        Modifier.clip(shape)
+            .background(bg)
+            .border(.75.dp, border, shape)
+            .padding(horizontal = 7.dp, vertical = 2.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            badge.label,
+            style = tvTextStyle(11.5f, 15f, FontWeight.Medium),
+            color = fg,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun TvSourceSpecCard(
+    source: MediaCatalogVariant,
+    current: Boolean,
+    player: PlayerState,
+    onClick: () -> Unit,
+    modifier: Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val hovered by interaction.collectIsHoveredAsState()
+    val enabled = source.available
+    val shape = RoundedCornerShape(12.dp)
+    val reason = when (source.availability) {
+        MediaCatalogSourceAvailability.AVAILABLE -> null
+        MediaCatalogSourceAvailability.MISSING -> "文件缺失"
+        MediaCatalogSourceAvailability.OFFLINE -> "来源离线"
+        MediaCatalogSourceAvailability.CHANGED -> "文件已变化，需要重新核对"
+        MediaCatalogSourceAvailability.UNVERIFIED -> "文件身份尚未验证"
+        MediaCatalogSourceAvailability.DENIED -> "当前账号无权访问此片源"
+        else -> "片源暂时不可用"
+    }
+    val badges = remember(source, current, player.width, player.height, player.sourceDynamicRange, player.sourceVideoCodec) {
+        tvSourceSpecBadges(source, current, player)
+    }
+    val sizeLabel = source.size.takeIf { it > 0 }?.let(::tvSize)
+    val bg = when {
+        focused -> Color(0xFF1A3633)
+        hovered -> Color(0x66172B2E)
+        current -> Color(0x5A122826)
+        else -> Color(0x52101F23)
+    }
+    val borderColor = when {
+        focused -> PanelFocus
+        current -> TvPlayerDesign.accent.copy(alpha = .52f)
+        else -> Color.White.copy(alpha = .09f)
+    }
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        interactionSource = interaction,
+        modifier = modifier.heightIn(min = 84.dp)
+            .border(if (focused) 2.dp else .75.dp, borderColor, shape)
+            .hoverable(interaction, enabled = enabled)
+            .tvTouch(onClick, enabled = enabled, interaction = interaction),
+        shape = ClickableSurfaceDefaults.shape(shape),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = 1f),
+        border = ClickableSurfaceDefaults.border(focusedBorder = Border.None),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = bg,
+            contentColor = TvPlayerDesign.text,
+            focusedContainerColor = Color(0xFF1A3633),
+            focusedContentColor = TvPlayerDesign.text,
+            pressedContainerColor = Color(0xFF234743),
+            pressedContentColor = TvPlayerDesign.text,
+            disabledContainerColor = Color(0x360C1618),
+            disabledContentColor = TvPlayerDesign.muted,
+        ),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                FlowRow(
+                    Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    if (current) TvSpecBadgePill(TvSpecBadge("正在播放", TvSpecTone.ACTIVE))
+                    badges.forEach { TvSpecBadgePill(it) }
+                }
+                if (sizeLabel != null) {
+                    Text(
+                        sizeLabel,
+                        style = tvTextStyle(16f, 20f, FontWeight.Medium).copy(fontFeatureSettings = "tnum"),
+                        color = if (focused || current) TvPlayerDesign.accent else TvPlayerDesign.text,
+                        maxLines = 1,
+                    )
+                }
+            }
+            Text(
+                source.displayName,
+                Modifier.fillMaxWidth().then(if (focused && !LocalTvMotion.current.reduced) Modifier.basicMarquee() else Modifier),
+                style = tvTextStyle(14.5f, 20f, FontWeight.Medium),
+                color = if (!enabled) TvPlayerDesign.muted else if (focused) Color.White else TvPlayerDesign.text.copy(alpha = .92f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val detail = listOfNotNull(reason, source.editionName.takeIf { it.isNotBlank() && !source.displayName.contains(it, ignoreCase = true) })
+                .joinToString(" · ")
+            if (detail.isNotBlank()) {
+                Text(
+                    detail,
+                    style = tvTextStyle(12f, 16f),
+                    color = if (reason != null) Color(0xFFFFC1BA) else TvPlayerDesign.secondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ColumnScope.TvPlayerSources(
+    catalog: TvPlayerCatalog,
+    player: PlayerState,
+    focus: TvPlayerPanelFocus,
+    onBack: () -> Unit,
+) {
     LaunchedEffect(catalog, catalog.accessible) {
         if (catalog.accessible) catalog.loadSources()
     }
@@ -230,41 +464,72 @@ internal fun ColumnScope.TvPlayerSources(catalog: TvPlayerCatalog, focus: TvPlay
         return
     }
     val distinctSources = catalog.sources.distinctBy(::tvVariantKey)
-    val rows = distinctSources.map { source ->
-        val current = catalog.isCurrent(source)
-        val reason = when (source.availability) {
-            MediaCatalogSourceAvailability.AVAILABLE -> null
-            MediaCatalogSourceAvailability.MISSING -> "文件缺失"
-            MediaCatalogSourceAvailability.OFFLINE -> "来源离线"
-            MediaCatalogSourceAvailability.CHANGED -> "文件已变化，需要重新核对"
-            MediaCatalogSourceAvailability.UNVERIFIED -> "文件身份尚未验证"
-            MediaCatalogSourceAvailability.DENIED -> "当前账号无权访问此片源"
-            else -> "片源暂时不可用"
-        }
-        TvPlayerRow.Choice(tvVariantKey(source), source.displayName, current, enabled = source.available,
-            supporting = listOfNotNull(reason, source.editionName, source.sourceLabel, source.resolution,
-                source.size.takeIf { it > 0 }?.let(::tvSize)).filter { it.isNotBlank() }.joinToString(" · "),
-            value = "正在播放".takeIf { current },
-            action = { if (current) onBack() else catalog.selectSource(source) })
-    }
     val reloadFocus = remember { FocusRequester() }
-    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("共 ${distinctSources.size} 个片源", Modifier.weight(1f),
-            style = tvTextStyle(13.5f, 18f, FontWeight.Medium), color = TvPlayerDesign.secondary)
-        TvPlayerPanelButton("刷新", false, retry,
-            focus.target("reload", focus.initialKey == "reload",
-                Modifier.focusRequester(reloadFocus).focusProperties { up = focus.header }),
-            pill = true)
-    }
-    if (rows.none { it.enabled }) {
-        Text("暂无可播放片源", Modifier.padding(bottom = 6.dp), style = tvTextStyle(15, 22), color = TvPlayerDesign.secondary)
-    }
+    val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val preferred = focus.initialKey?.takeIf { key ->
+        key == "reload" || distinctSources.any { tvVariantKey(it) == key }
+    } ?: distinctSources.firstOrNull { catalog.isCurrent(it) }?.let(::tvVariantKey)
+        ?: distinctSources.firstOrNull { it.available }?.let(::tvVariantKey)
+        ?: "reload"
     Column(
         Modifier.weight(1f).fillMaxWidth().clip(cardShape).background(Color(0x45122024))
-            .border(.75.dp, Color.White.copy(alpha = .09f), cardShape).padding(12.dp),
+            .border(.75.dp, Color.White.copy(alpha = .09f), cardShape)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        TvPlayerChoiceList(rows, focus, Modifier.fillMaxSize(), alignSelectedRow = true)
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("可选片源", style = tvTextStyle(12f, 16f, FontWeight.Medium), color = TvPlayerDesign.accent.copy(alpha = .85f))
+            Text("共 ${distinctSources.size} 个", Modifier.weight(1f),
+                style = tvTextStyle(12f, 16f), color = TvPlayerDesign.secondary)
+            TvPlayerPanelButton(
+                "刷新",
+                false,
+                retry,
+                focus.target("reload", preferred == "reload",
+                    Modifier.height(32.dp).focusRequester(reloadFocus).focusProperties { up = focus.header }),
+                pill = true,
+            )
+        }
+        if (distinctSources.none { it.available }) {
+            Text("暂无可播放片源", style = tvTextStyle(14.5f, 20f), color = TvPlayerDesign.secondary)
+        }
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            val cols = if (distinctSources.size >= 2 && maxWidth >= 560.dp * scale) 2 else 1
+            val gap = 12.dp
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(gap),
+            ) {
+                distinctSources.chunked(cols).forEachIndexed { rowIndex, row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                        row.forEachIndexed { colIndex, source ->
+                            val key = tvVariantKey(source)
+                            val current = catalog.isCurrent(source)
+                            TvSourceSpecCard(
+                                source = source,
+                                current = current,
+                                player = player,
+                                onClick = { if (current) onBack() else catalog.selectSource(source) },
+                                modifier = focus.target(
+                                    key,
+                                    preferred == key,
+                                    Modifier.weight(1f).focusProperties {
+                                        if (rowIndex == 0) up = reloadFocus
+                                        if (colIndex == 0) left = FocusRequester.Cancel
+                                        if (colIndex == row.lastIndex) right = FocusRequester.Cancel
+                                    },
+                                ),
+                            )
+                        }
+                        if (row.size < cols) repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+        }
     }
 }
 

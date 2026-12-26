@@ -240,7 +240,6 @@ private data class PositionReadout(val text: String, val above: Boolean)
 private val LocalPositionPreview = staticCompositionLocalOf<(PositionReadout?) -> Unit> { {} }
 
 private val PanelTabs = listOf(
-    TvPlayerPage.STORY to "作品详情",
     TvPlayerPage.QUEUE to "队列",
     TvPlayerPage.SOURCES to "片源",
     TvPlayerPage.AUDIO to "音轨",
@@ -685,15 +684,14 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
             pressedContentColor = PanelInk,
         ),
     ) {
-        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.size(6.dp).clip(CircleShape).background(when {
-                focused -> PanelInk
-                selected -> TvPlayerDesign.accent
-                else -> Color.Transparent
-            }))
-            Text(label, Modifier.weight(1f), style = tvTextStyle(15.5f, 21f, if (selected || focused) FontWeight.Medium else FontWeight.Normal),
-                maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Start)
+        Box(Modifier.fillMaxSize().padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
+            Text(
+                label,
+                style = tvTextStyle(15.5f, 21f, if (selected || focused) FontWeight.Medium else FontWeight.Normal),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
         }
     }
 }

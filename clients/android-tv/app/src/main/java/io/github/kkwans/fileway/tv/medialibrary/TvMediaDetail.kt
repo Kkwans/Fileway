@@ -234,9 +234,9 @@ fun TvMediaDetail(
                         } else false
                     }
                     .focusGroup()) {
-                    // Generous upper backdrop breathing room calibrated against real projector shots.
-                    val heroTop = (safe.height * if (hasEpisodes) .19f else .22f)
-                        .coerceIn(if (hasEpisodes) 100.dp else 124.dp, if (hasEpisodes) 168.dp else 190.dp)
+                    // Generous upper backdrop framing showcasing more cinema artwork than the home hero.
+                    val heroTop = (safe.height * if (hasEpisodes) .24f else .35f)
+                        .coerceIn(if (hasEpisodes) 132.dp else 184.dp, if (hasEpisodes) 208.dp else 292.dp)
                     Box(Modifier.fillMaxWidth()) {
                         if (delayedBusy(state.userStateBusy || (state.loading && !episodeSkeleton))) {
                             Box(Modifier.align(Alignment.TopEnd).padding(top = safe.vertical, end = safe.horizontal)) {
@@ -458,7 +458,7 @@ fun TvMediaDetail(
                             Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                             style = tvTextStyle(15.5f, 24f),
                             color = if (overviewFocused) colors.text else colors.text.copy(alpha = .88f),
-                            maxLines = 3,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -468,11 +468,10 @@ fun TvMediaDetail(
                 val circleAvatar = LocalTvDisplay.current.castAvatarCircle
                 Column(Modifier.padding(top = 12.dp)) {
                     MediaSectionTitle("演职人员", if (onAllPeople != null) "查看全部" else null, onAllPeople)
-                    val width = if (circleAvatar) {
-                        (84.dp * fontScale.coerceAtMost(1.1f)).coerceIn(80.dp, 96.dp)
-                    } else {
-                        (88.dp * fontScale.coerceAtMost(1.1f)).coerceIn(82.dp, 100.dp)
-                    }
+                    val castGap = 16.dp
+                    val targetCols = if (safe.contentWidth >= 1000.dp) 8 else 6
+                    val width = ((safe.contentWidth - castGap * (targetCols - 1)) / targetCols)
+                        .coerceIn(if (circleAvatar) 114.dp else 118.dp, if (circleAvatar) 136.dp else 142.dp)
                     val castRow = remember { BringIntoViewRequester() }
                     var focusedPerson by remember { mutableStateOf<String?>(null) }
                     LaunchedEffect(focusedPerson) {
@@ -485,7 +484,7 @@ fun TvMediaDetail(
                         .bringIntoViewRequester(castRow)
                         .onFocusChanged { if (!it.hasFocus) focusedPerson = null }.focusGroup(),
                         contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(if (circleAvatar) 14.dp else 12.dp)) {
+                        horizontalArrangement = Arrangement.spacedBy(castGap)) {
                         items(state.people, key = { it.id }, contentType = { "person" }) { person ->
                             DetailPortrait(person, imageLoader, onPerson, width, circleAvatar) { focusedPerson = person.id }
                         }
@@ -657,9 +656,10 @@ internal fun DetailBackdrop(item: TvMediaCard, imageLoader: ImageLoader, modifie
         else if (item.backdrop == null) MediaHeroCanvas(item, imageLoader, Modifier.matchParentSize())
         else MediaArtwork(item.backdrop, imageLoader, Modifier.matchParentSize().offset(y = (-22).dp), decorative = true)
         val side = remember { Brush.horizontalGradient(
-            0f to Color(0xD8040A0D), .28f to Color(0xB8050D10), .52f to Color(0x82081214), .76f to Color.Transparent) }
-        val floor = remember { Brush.verticalGradient(0f to Color(0x48050B0E), .22f to Color.Transparent,
-            .46f to Color.Transparent, .66f to Color(0xB8071013), .92f to TvRibbonColors.background) }
+            0f to Color(0xA6040A0D), .22f to Color(0x66050D10), .44f to Color.Transparent) }
+        val floor = remember { Brush.verticalGradient(
+            0f to Color(0x28050B0E), .14f to Color.Transparent,
+            .48f to Color.Transparent, .70f to Color(0xB4071013), .92f to TvRibbonColors.background) }
         Box(Modifier.matchParentSize().background(side).background(floor))
     }
 }
@@ -755,12 +755,12 @@ private fun DetailPortrait(person: TvMediaPerson, imageLoader: ImageLoader, onPe
             MediaArtwork(person.portrait, imageLoader, Modifier.fillMaxSize(), Art.drawable.fileway_ic_person,
                 imageAlignment = androidx.compose.ui.BiasAlignment(0f, -0.45f))
         }
-        Text(person.name, Modifier.fillMaxWidth(), style = tvTextStyle(13.5f, 18f, FontWeight.Medium),
+        Text(person.name, Modifier.fillMaxWidth(), style = tvTextStyle(14f, 19f, FontWeight.Medium),
             textAlign = align,
             color = if (focused && interactive) LocalMediaColors.current.accent else LocalMediaColors.current.text,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (person.roleLabel.isNotBlank()) Text(person.roleLabel, Modifier.fillMaxWidth(),
-            style = tvTextStyle(11.5f, 15.5f), color = LocalMediaColors.current.secondary,
+            style = tvTextStyle(12f, 16.5f), color = LocalMediaColors.current.secondary,
             textAlign = align, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

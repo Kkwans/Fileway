@@ -167,11 +167,12 @@ internal fun TvHudAction(
         glass -> Color(0x990E1C1F)
         else -> Color.Transparent
     }
+    val primaryCircleSize = 43.dp
     Surface(onClick = onClick, enabled = enabled, interactionSource = interaction,
         modifier = modifier.height(48.dp).drawBehind {
             if (primary && focused) {
-                val radius = this.size.minDimension * scale / 2
-                drawCircle(Color(0xED09221C), radius + 2.5.dp.toPx())
+                val radius = (primaryCircleSize.toPx() * scale) / 2f
+                drawCircle(Color(0xED09221C), radius + 2.dp.toPx())
                 drawCircle(Color(0xFFD1FFEB), radius + 3.5.dp.toPx(), style = Stroke(2.dp.toPx()))
             }
         }.tvTouch(onClick, enabled, interaction, requestFocusOnTouch = !quickTrigger)
@@ -189,7 +190,7 @@ internal fun TvHudAction(
             pressedContainerColor = Color.Transparent, disabledContainerColor = Color.Transparent),
     ) {
         val shell = if (titleAction) Modifier.height(44.dp)
-            else if (circle) Modifier.size(if (primary) 48.dp else if (glass) 40.dp else 44.dp)
+            else if (circle) Modifier.size(if (primary) primaryCircleSize else if (glass) 40.dp else 44.dp)
             else Modifier.fillMaxWidth().height(if (header) 42.dp else 44.dp)
         Row(shell.align(Alignment.Center).graphicsLayer { scaleX = scale; scaleY = scale }
             .background(fill, CircleShape)

@@ -69,6 +69,13 @@ class TvPlayerMenuContentTest {
         assertEquals(2, tvTrackColumns(5, 900.dp, 1.15f))
     }
 
+    @Test fun adaptiveTrackColumnsSwitchByMeasuredLabelLength() {
+        assertEquals(1, tvAdaptiveTrackColumns(1, 80.dp, 800.dp, 1f))
+        assertEquals(2, tvAdaptiveTrackColumns(2, 120.dp, 680.dp, 1f))
+        assertEquals(1, tvAdaptiveTrackColumns(3, 320.dp, 680.dp, 1f))
+        assertEquals(1, tvAdaptiveTrackColumns(2, 180.dp, 500.dp, 1.15f))
+    }
+
     @Test fun menuFormatsSourceAndDecoderNamesWithoutLosingSubtitleFormats() {
         assertEquals("TrueHD", tvTrackFormat(" Audio/True-HD "))
         assertEquals("Dolby Digital Plus", tvTrackFormat("eac3"))
