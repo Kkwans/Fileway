@@ -150,8 +150,9 @@ internal fun TvPreferencesPanel(
         }
         if (!scrollPreview) preview()
         val scroll = rememberScrollState()
+        val bodyHorizontal = if (layout.contentWidth >= 1000.dp) 16.dp else 10.dp
         Column(Modifier.weight(1f, fill = false).fillMaxWidth().preferencePanel()
-            .padding(vertical = 4.dp).verticalScroll(scroll).padding(horizontal = 10.dp)
+            .padding(vertical = 4.dp).verticalScroll(scroll).padding(horizontal = bodyHorizontal)
             .focusRequester(first).focusRestorer(fallback).focusGroup()) {
             if (scrollPreview) {
                 preview()

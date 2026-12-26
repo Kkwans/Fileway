@@ -259,8 +259,13 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit, initialSection: 
     }
     val density = LocalDensity.current
     val categoryWidth = if (compact) minOf(layout.contentWidth, 440.dp)
-        else (100.dp + 98.dp * density.fontScale.coerceAtLeast(1f)).coerceAtMost(230.dp)
-    val gap = if (layout.contentWidth < 720.dp) 16.dp else 24.dp
+        else (112.dp + 104.dp * density.fontScale.coerceAtLeast(1f)).coerceAtMost(248.dp)
+    val gap = when {
+        layout.contentWidth >= 1000.dp -> 28.dp
+        layout.contentWidth < 720.dp -> 16.dp
+        else -> 24.dp
+    }
+    val rightMaxWidth = if (layout.contentWidth >= 1000.dp) 960.dp else 760.dp
     Row(
         Modifier.fillMaxSize().padding(
             start = layout.horizontal,
@@ -268,7 +273,7 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit, initialSection: 
             end = layout.horizontal,
             bottom = layout.vertical,
         )
-            .wrapContentWidth().widthIn(max = if (compact && !showBody) categoryWidth else categoryWidth + gap + 680.dp).fillMaxWidth(),
+            .wrapContentWidth().widthIn(max = if (compact && !showBody) categoryWidth else categoryWidth + gap + rightMaxWidth).fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(gap),
     ) {
         if (!compact || !showBody) Column(Modifier.width(categoryWidth)) {

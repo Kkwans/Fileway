@@ -21,7 +21,10 @@ class TvPlayerMenuContentTest {
         assertEquals("裁切", actions.first().value)
         actions.forEach { it.action() }
         assertEquals(listOf(TvPlayerPage.RATIO, TvPlayerPage.HDR), opened)
-        assertEquals(listOf("RATIO"), rows(video.copy(catalogSource = true)).map { it.key })
+        val catalogRows = rows(video.copy(catalogSource = true))
+        assertEquals(listOf("RATIO", "HDR"), catalogRows.map { it.key })
+        assertEquals(false, catalogRows.last().enabled)
+        assertEquals("非 HDR", catalogRows.last().value)
         val music = TvMediaState(file = file.copy(name = "song.flac", type = "audio"))
         assertEquals(emptyList<String>(), rows(music).map { it.key })
     }

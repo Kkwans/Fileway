@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
@@ -204,7 +205,10 @@ internal fun TvLoadingSkeleton(layout: TvSkeleton, modifier: Modifier = Modifier
     val inset = if (search) Modifier else Modifier.padding(
         start = safe.horizontal, end = safe.horizontal, top = safe.contentTop - 16.dp, bottom = safe.vertical,
     )
-    Box(modifier.fillMaxSize().then(backdrop).then(inset).drawWithCache {
+    var visible by remember { mutableStateOf(false) }
+    val reduced = LocalTvMotion.current.reduced
+    val shimmerPhase = rememberTvLoadingPhase(visible && !reduced, 1800)
+    Box(modifier.fillMaxSize().then(backdrop).then(inset).onVisibilityChanged { visible = it }.drawWithCache {
         val copy = Path()
         val tiles = Path()
         val sx = if (measuredTop != null) density else size.width / CONTENT_WIDTH
@@ -334,36 +338,43 @@ internal fun TvLoadingSkeleton(layout: TvSkeleton, modifier: Modifier = Modifier
             TvSkeleton.HISTORY -> repeat(2) { cards(0f, 155f + 159f * it, 864f, 4, 15f, 16f / 9) }
             TvSkeleton.SEARCH -> repeat(2) { cards(0f, 120f * it, 864f, 6, 13f, 16f / 9, caption = false) }
         }
+        val shimmerMask = Path().apply {
+            addPath(copy)
+            addPath(tiles)
+        }
         val vein = if (dark) Color(0xFFE5F9F3) else Color(0xFF123A3D)
         val ghost = if (dark) Color(0xFFCFEDE6) else Color(0xFF173F44)
         val fill = Brush.linearGradient(listOf(vein.copy(alpha = .18f), ghost.copy(alpha = .105f)))
+        val shimmerTint = if (dark) Color(0xFFE8FBF5) else Color(0xFF174548)
+        val shimmerAlpha = if (dark) .22f else .14f
         val edge = Stroke(.75.dp.toPx())
         onDrawBehind {
             clipRect {
                 drawPath(copy, vein, alpha = .17f)
                 drawPath(tiles, fill)
                 drawPath(tiles, vein, alpha = .065f, style = edge)
+                if (!reduced) {
+                    val p = tvSweepPosition(shimmerPhase.floatValue)
+                    val bandW = (size.width * 0.34f).coerceAtLeast(1f)
+                    val slant = size.height * 0.32f
+                    val startX = -bandW - slant + (size.width + bandW * 2f + slant) * p
+                    val shimmerBrush = Brush.linearGradient(
+                        colors = listOf(
+                            shimmerTint.copy(alpha = 0f),
+                            shimmerTint.copy(alpha = shimmerAlpha),
+                            shimmerTint.copy(alpha = 0f),
+                        ),
+                        start = Offset(startX, 0f),
+                        end = Offset(startX + bandW, slant),
+                    )
+                    clipPath(shimmerMask) {
+                        drawRect(shimmerBrush)
+                    }
+                }
             }
         }
     }) {
         key(layout) {
-            var visible by remember { mutableStateOf(false) }
-            val reduced = LocalTvMotion.current.reduced
-            val shimmerPhase = rememberTvLoadingPhase(visible && !reduced, 1800)
-            Spacer(
-                Modifier.matchParentSize()
-                    .onVisibilityChanged { visible = it }
-                    .then(
-                        if (!reduced) Modifier.graphicsLayer {
-                            translationX = (2f * shimmerPhase.floatValue - 1f) * size.width
-                        }.drawWithCache {
-                            val tint = if (dark) Color(0xFFDDF7EE) else Color(0xFF174548)
-                            val clear = tint.copy(alpha = 0f)
-                            val brush = Brush.horizontalGradient(listOf(clear, tint.copy(alpha = .065f), clear))
-                            onDrawBehind { drawRect(brush) }
-                        } else Modifier,
-                    ),
-            )
             if (delayedBusy(true)) {
                 val pillBg = if (dark) Color(0xA6081215) else Color(0xCCF2F7F6)
                 val pillEdge = if (dark) Color.White.copy(alpha = .12f) else Color(0xFF13383B).copy(alpha = .14f)

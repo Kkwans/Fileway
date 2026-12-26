@@ -449,9 +449,19 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
                         if (child && !subtitleSection) FocusRequester() else tabFocus[category] ?: FocusRequester(),
                         startInBody = !stayOnTab)
                         .apply { hasSection = subtitleSection } }
+                    val reducedMotion = LocalTvMotion.current.reduced
+                    val panelEntrance = remember { Animatable(if (reducedMotion) 1f else 0f) }
+                    LaunchedEffect(reducedMotion) {
+                        if (reducedMotion) panelEntrance.snapTo(1f)
+                        else panelEntrance.animateTo(1f, tween(durationMillis = 180))
+                    }
                     Column(Modifier.align(Alignment.BottomStart).padding(start = horizontal, bottom = bottom)
                         .width(panelWidth).height(panelHeight)
-                        .graphicsLayer { alpha = if (positionPreview == null) 1f else 0f }
+                        .graphicsLayer {
+                            val enter = panelEntrance.value
+                            alpha = if (positionPreview == null) enter else 0f
+                            translationY = (1f - enter) * 18.dp.toPx()
+                        }
                         .clip(PanelShape).background(surface).background(PanelWash)
                         .border(1.dp, Color.White.copy(alpha = .12f), PanelShape)
                         .panelUserInput(focus)

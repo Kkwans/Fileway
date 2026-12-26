@@ -111,7 +111,9 @@ internal fun tvPlayerSettingsRows(
     return buildList {
         if (!audio) {
             add(destination(TvPlayerPage.RATIO, TvRatioLabels[resize]))
-            if (state.fileSource) add(destination(TvPlayerPage.HDR, state.mode.title))
+            val confirmedNonHdr = state.info != null && !state.info.optBoolean("hdr") && !state.compatible
+            val hdrEnabled = state.fileSource && !confirmedNonHdr
+            add(destination(TvPlayerPage.HDR, if (hdrEnabled) state.mode.title else "非 HDR").copy(enabled = hdrEnabled))
         }
     }
 }
@@ -1350,6 +1352,7 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
 ) {
     val audio = state.file?.mediaKind() == MediaKind.AUDIO
     val interfaceState by model.state.collectAsStateWithLifecycle()
+    val decodePolicy by model.media.playbackPreferences.videoDecodePolicy.collectAsStateWithLifecycle()
     if (audio) {
         TvPlayerMessage("音频播放暂无画面设置，请在顶部「倍速」或「音轨」页签调整", focus)
         return
@@ -1364,19 +1367,34 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
         TvReadoutMode.TOP_RIGHT -> "右上"
     }
 
-    val pictureRows = buildList {
-        add(SettingRow("ratio", "画面比例", TvRatioLabels.mapIndexed { index, title ->
+    val confirmedNonHdr = state.info != null && !state.info.optBoolean("hdr") && !state.compatible
+    val hdrAvailable = state.fileSource && !confirmedNonHdr
+    val pictureRows = listOf(
+        SettingRow("ratio", "画面比例", TvRatioLabels.mapIndexed { index, title ->
             Option("ratio/$index", title, resize == index) { onResize(index) }
-        }))
-        if (state.fileSource) {
-            add(SettingRow("hdr", "动态范围", TvHdrMode.entries.map { mode ->
-                Option("hdr/${mode.name}", mode.title, state.mode == mode,
-                    enabled = !state.busy && (mode != TvHdrMode.SDR || state.sdrAvailable)) {
-                    model.media.switchMode(mode)
-                }
-            }))
-        }
-        add(SettingRow("pause", "暂停界面", TvPauseInfoMode.entries.map { mode ->
+        }),
+        SettingRow("hdr", "动态范围", TvHdrMode.entries.map { mode ->
+            Option(
+                "hdr/${mode.name}",
+                mode.title,
+                selected = if (hdrAvailable) state.mode == mode else mode == TvHdrMode.NATIVE,
+                enabled = hdrAvailable && !state.busy && (mode != TvHdrMode.SDR || state.sdrAvailable),
+            ) {
+                model.media.switchMode(mode)
+            }
+        }),
+        SettingRow("decode", "解码方式", listOf(
+            Option("decode/AUTO", "自动", decodePolicy == VideoDecodePolicy.AUTO) {
+                model.media.setVideoDecodePolicy(VideoDecodePolicy.AUTO)
+            },
+            Option("decode/HARDWARE", "硬解", decodePolicy == VideoDecodePolicy.HARDWARE) {
+                model.media.setVideoDecodePolicy(VideoDecodePolicy.HARDWARE)
+            },
+            Option("decode/SOFTWARE", "软解", decodePolicy == VideoDecodePolicy.SOFTWARE) {
+                model.media.setVideoDecodePolicy(VideoDecodePolicy.SOFTWARE)
+            },
+        )),
+        SettingRow("pause", "暂停界面", TvPauseInfoMode.entries.map { mode ->
             val label = when (mode) {
                 TvPauseInfoMode.FULL -> "完整资料"
                 TvPauseInfoMode.COMPACT -> "简要信息"
@@ -1385,8 +1403,8 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
             Option("pause/${mode.name}", label, interfaceState.pauseInfoMode == mode) {
                 model.setPauseInfoMode(mode)
             }
-        }))
-    }
+        }),
+    )
     val readoutRows = listOf(
         SettingRow("timeKind", "时间内容", listOf(
             Option("timeKind/CLOCK", "系统时间", interfaceState.timeReadoutKind == TvTimeReadoutKind.CLOCK) {
@@ -1464,9 +1482,9 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
                     .background(Color(0x45122024))
                     .border(.75.dp, Color.White.copy(alpha = .09f), cardShape)
                     .padding(horizontal = 15.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text("画面与暂停", style = tvTextStyle(12f, 16f, FontWeight.Medium), color = TvPlayerDesign.accent.copy(alpha = .85f))
+                Text("画面与播放", style = tvTextStyle(12f, 16f, FontWeight.Medium), color = TvPlayerDesign.accent.copy(alpha = .85f))
                 pictureRows.forEachIndexed { idx, row ->
                     SegmentedRow(row, isFirstRow = idx == 0, isLastRow = idx == pictureRows.lastIndex,
                         isLeftCard = true, isRightCard = !split)
@@ -1479,7 +1497,7 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
                     .background(Color(0x45122024))
                     .border(.75.dp, Color.White.copy(alpha = .09f), cardShape)
                     .padding(horizontal = 15.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text("常驻读数", style = tvTextStyle(12f, 16f, FontWeight.Medium), color = TvPlayerDesign.accent.copy(alpha = .85f))
                 readoutRows.forEachIndexed { idx, row ->
@@ -1512,14 +1530,14 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
     val hovered by interaction.collectIsHoveredAsState()
     val shape = RoundedCornerShape(7.dp)
     val container = when {
-        !enabled -> Color.Transparent
+        !enabled -> if (selected) Color.White.copy(alpha = .08f) else Color.Transparent
         focused -> PanelFocus
         hovered -> TvPlayerDesign.raised
         selected -> TvPlayerDesign.selected
         else -> Color.Transparent
     }
     val content = when {
-        !enabled -> TvPlayerDesign.muted.copy(alpha = .5f)
+        !enabled -> TvPlayerDesign.muted.copy(alpha = if (selected) .72f else .42f)
         focused -> PanelInk
         selected -> TvPlayerDesign.accent
         else -> TvPlayerDesign.text
@@ -1531,11 +1549,13 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
         modifier = modifier
             .border(
                 when {
+                    !enabled && selected -> .75.dp
                     focused -> 1.5.dp
                     selected -> .75.dp
                     else -> 0.dp
                 },
                 when {
+                    !enabled && selected -> Color.White.copy(alpha = .16f)
                     focused -> PanelFocus
                     selected -> TvPlayerDesign.accent.copy(alpha = .68f)
                     else -> Color.Transparent
@@ -1555,8 +1575,8 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
             focusedContentColor = PanelInk,
             pressedContainerColor = TvPlayerDesign.accent,
             pressedContentColor = PanelInk,
-            disabledContainerColor = Color.Transparent,
-            disabledContentColor = TvPlayerDesign.muted.copy(alpha = .5f),
+            disabledContainerColor = if (selected) Color.White.copy(alpha = .08f) else Color.Transparent,
+            disabledContentColor = TvPlayerDesign.muted.copy(alpha = if (selected) .72f else .42f),
         ),
     ) {
         Box(Modifier.fillMaxSize().padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
