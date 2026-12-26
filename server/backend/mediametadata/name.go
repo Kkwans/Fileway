@@ -92,11 +92,14 @@ var (
 	bracketYearPattern     = regexp.MustCompile(`[\[(（【]((?:18|19|20|21)[0-9]{2})[\])）】]`)
 	yearPattern            = regexp.MustCompile(`(?:18|19|20|21)[0-9]{2}`)
 	directoryYearRange     = regexp.MustCompile(`(?:18|19|20|21)[0-9]{2}[ ._]*[-–][ ._]*(?:18|19|20|21)[0-9]{2}`)
-	completeSeasonPattern  = regexp.MustCompile(`(?i)([0-9]{1,3})[ ._]*集全`)
+	completeSeasonPattern  = regexp.MustCompile(`(?i)(?:([0-9]{1,3})[ ._]*集全|全[ ._]*([0-9]{1,3})[ ._]*集)`)
+	trailingReleaseGroup   = regexp.MustCompile(`-[A-Za-z][A-Za-z0-9]{1,15}$`)
+	siteDomainPattern      = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9\-]*\.(?:com|net|org|tv|cc|cn|me|io|top|xyz|vip|la|pw)\b`)
 	seriesDirectoryPattern = regexp.MustCompile(`^(?:韩剧|剧集|电视剧)[【\[]([^】\]]+)[】\]]`)
 	directoryAliasPattern  = regexp.MustCompile(`^(.+?)\s*[\[【（(]([^\]】）)]+)[\]】）)]\s*$`)
 	animeTitlePattern      = regexp.MustCompile(`(?i)^\[CoolComic404\]\[([^\]]+)\]`)
 	dirTrailingSeasonPat   = regexp.MustCompile(`(?i)(?:[ ._\-\(\[（【]+)?(?:第[零〇一二两三四五六七八九十百0-9]+季|(?:season|s)[ ._\-]*0?[0-9]{1,3})(?:[\)\]）】]+)?$`)
+	directorySeasonSplitPat = regexp.MustCompile(`(?i)^(.+?)[ ._\-]+(?:第[零〇一二两三四五六七八九十百0-9]+季|season[ ._\-]*0?[0-9]{1,3})\b`)
 	partPattern            = regexp.MustCompile(`(?i)(?:cd|disc|part)[ ._\-]*([0-9]{1,2}|VIII|VII|VI|IV|III|II|IX|X|V|I)`)
 	chinesePartPattern     = regexp.MustCompile(`[上中下][部集篇]`)
 	editionPattern         = regexp.MustCompile(`(?i)director'?s[ ._\-]+cut|extended(?:[ ._\-]+cut)?|theatrical[ ._\-]+cut|final[ ._\-]+cut|unrated|remastered|导演剪辑(?:加长版|版)?|導演剪輯版|加长版|加長版|院线版|院線版|未分级(?:加长版|版)?|未分級版|修复版|修復版|无删减版|無刪減版|完整版|[0-9]{1,3}分钟|终极剪辑版|終極剪輯版`)
@@ -110,7 +113,10 @@ type technicalRule struct {
 }
 
 var technicalNameRules = []technicalRule{
-	{"release_tag", regexp.MustCompile(`(?i)(?:\[[^\]\r\n]*(?:满屏版|杜比视界|帧率版本|简繁英字幕|国语音轨|多音轨|合集)[^\]\r\n]*\]|【[^】\r\n]*(?:满屏版|杜比视界|帧率版本|简繁英字幕|国语音轨|多音轨|合集)[^】\r\n]*】)`)},
+	{"promotional_prefix", regexp.MustCompile(`(?i)^(?:(?:福利电影|魅力社)[0-9A-Za-z ._\-]*com[ ._\-]+|(?:【[^】]*(?:无水印|请访问|www[ ._]|https?://|[a-z0-9][a-z0-9\-]*\.(?:com|net|org|tv|cc|cn|me|io|top|xyz|vip|la|pw))[^】]*】|\[[^\]]*(?:www[ ._]|https?://|[a-z0-9][a-z0-9\-]*\.(?:com|net|org|tv|cc|cn|me|io|top|xyz|vip|la|pw))[^\]]*\])+)`)},
+	{"site_prefix", regexp.MustCompile(`(?i)^(?:【[^】]*(?:www[ ._]|https?://|[a-z0-9][a-z0-9\-]*\.(?:com|net|org|tv|cc|cn|me|io|top|xyz|vip|la|pw))[^】]*】|\[[^\]]*(?:www[ ._]|https?://|[a-z0-9][a-z0-9\-]*\.(?:com|net|org|tv|cc|cn|me|io|top|xyz|vip|la|pw))[^\]]*\])`)},
+	{"site_tag", regexp.MustCompile(`(?i)(?:【[^】]*(?:www[ ._]|https?://|微信公众号|[a-z0-9][a-z0-9\-]*\.(?:com|net|org|tv|cc|cn|me|io|top|xyz|vip|la|pw))[^】]*】|\[[^\]]*(?:www[ ._]|https?://|[a-z0-9][a-z0-9\-]*\.(?:com|net|org|tv|cc|cn|me|io|top|xyz|vip|la|pw))[^\]]*\])`)},
+	{"release_tag", regexp.MustCompile(`(?i)(?:\[[^\]\r\n]*(?:满屏版|杜比视界|帧率版本|简繁英字幕|国语音轨|多音轨|合集|全[ ._]*[0-9]{1,3}[ ._]*集|[0-9]{1,3}[ ._]*集全)[^\]\r\n]*\]|【[^】\r\n]*(?:满屏版|杜比视界|帧率版本|简繁英字幕|国语音轨|多音轨|合集|全[ ._]*[0-9]{1,3}[ ._]*集|[0-9]{1,3}[ ._]*集全)[^】\r\n]*】)`)},
 	{"collection", regexp.MustCompile(`(?i)\b[0-9]+in1\b`)},
 	{"container_tag", regexp.MustCompile(`(?i)\[(?:MKV|MP4|M4V|AVI|MOV|WEBM|TS|M2TS|MPG|MPEG|WMV|FLV|VOB|ISO)\]`)},
 	{"resolution", regexp.MustCompile(`(?i)BD(?:1080[pi]|2160p|720p)|HD1080[pi]|4320p|2160p|1440p|1080[pi]|720p|576p|480p|8k|4k`)},
@@ -128,12 +134,9 @@ var technicalNameRules = []technicalRule{
 	{"language", regexp.MustCompile(`(?i)Mandarin&English|English&Mandarin|CHS[ ._-]?ENG|\b(?:English|Mandarin|CHS|JP|CN|USA|US|JPN|GER|CEE|Japanese)\b`)},
 	{"subtitle", regexp.MustCompile(`国英双语|中英双字|中英字幕|中英特效|特效字幕|国语中字|粤语中字|日语中字|韩语中字|韓語中字|法语中字|英语中字|国日粤三语|泰国粤三语|中日双字|简繁双语|简繁字幕|双语中字|中文字幕|内嵌特效中简|精校双语字幕|双语字幕|【[^】]*(?:特效|双语|字幕)[^】]*】|特效|中字`)},
 	{"release_noise", regexp.MustCompile(`(?i)\b[0-9]{1,3}(?:st|nd|rd|th)[ ._\-]+anniversary\b|无水印`)},
-	{"release_group", regexp.MustCompile(`(?i)(?:\b(?:MNHD-FRDS|RARBG|HDBWEB|DreamHD|ParkHD|BBQDDQ|CTRLTV|FRDS|MTeam|WiKi|PTer|HDC|HDS|D-Z0N3|DiaosMan|SSDSSE|NukeHD|SONYHD|ALT|882FX|taobaobt|Mp4Ba(?:Fans)?|FFans|KOOK|UUMp4|D2Mp4|99Mp4|4KHDR|52movieba|TAG|CHD|MiniFHD|CoolComic404|Waf)\b|人人影视|BT世界网|抠脚)`)},
+	{"release_group", regexp.MustCompile(`(?i)(?:\b(?:MNHD-FRDS|RARBG|HDBWEB|DreamHD|ParkHD|ParkTV|ZeroTV|Mp4er|BBQDDQ|CTRLTV|FRDS|MTeam|WiKi|PTer|HDC|HDS|D-Z0N3|DiaosMan|SSDSSE|NukeHD|SONYHD|ALT|882FX|taobaobt|Mp4Ba(?:Fans)?|FFans|KOOK|UUMp4|D2Mp4|99Mp4|4KHDR|52movieba|TAG|CHD|MiniFHD|CoolComic404|Waf)\b|人人影视|BT世界网|抠脚)`)},
 	{"release_group", regexp.MustCompile(`(?i)\bXiaomi(?:\([0-9]+\))?|\bLelveTV\b|\bXLYS\b|\bBDE4\b|\bMiniTV\b`)},
 	{"market_tag", regexp.MustCompile(`(?i)\[(?:泰国|港版|日本|美国|韩国|剧情|喜剧|动作|爱情|科幻|悬疑|犯罪)(?:[ ._-]+(?:泰国|港版|日本|美国|韩国|剧情|喜剧|动作|爱情|科幻|悬疑|犯罪))*\]`)},
-	{"promotional_prefix", regexp.MustCompile(`(?i)^(?:(?:福利电影|魅力社)[0-9A-Za-z ._\-]*com[ ._\-]+|(?:【[^】]*(?:无水印|请访问|www[ ._]|https?://)[^】]*】|\[[^\]]*(?:www[ ._]|https?://)[^\]]*\])+)`)},
-	{"site_prefix", regexp.MustCompile(`(?i)^(?:【[^】]*(?:www[ ._]|https?://)[^】]*】|\[[^\]]*(?:www[ ._]|https?://)[^\]]*\])`)},
-	{"site_tag", regexp.MustCompile(`(?i)(?:【[^】]*(?:www[ ._]|https?://|微信公众号)[^】]*】|\[[^\]]*(?:www[ ._]|https?://)[^\]]*\])`)},
 	{"promo_suffix", regexp.MustCompile(`(?i)可以加(?:115|qq|微信)[ ._]*交流群`)},
 }
 
@@ -219,6 +222,9 @@ func ParseDirectoryName(directory string) DirectoryNameEvidence {
 		return DirectoryNameEvidence{OriginalName: directory, Ambiguities: []string{"invalid_directory"}}
 	}
 	parsed := ParseName(directory)
+	// A season/pack folder name such as "Show.S01E04-08" lists a range of
+	// episodes rather than representing a single combined episode file.
+	parsed.Ambiguities = slices.DeleteFunc(parsed.Ambiguities, func(issue string) bool { return issue == "combined_episode_file" })
 	title := parsed.Title
 	if stripped := cleanNameTitle(dirTrailingSeasonPat.ReplaceAllString(title, "")); stripped != "" && stripped != title {
 		title = stripped
@@ -226,6 +232,11 @@ func ParseDirectoryName(directory string) DirectoryNameEvidence {
 	if match := seriesDirectoryPattern.FindStringSubmatch(directory); len(match) == 2 {
 		title = cleanNameTitle(match[1])
 		if stripped := cleanNameTitle(dirTrailingSeasonPat.ReplaceAllString(title, "")); stripped != "" {
+			title = stripped
+		}
+	}
+	if match := directorySeasonSplitPat.FindStringSubmatch(title); len(match) == 2 {
+		if stripped := cleanNameTitle(match[1]); stripped != "" {
 			title = stripped
 		}
 	}
@@ -276,7 +287,13 @@ func ParseDirectoryName(directory string) DirectoryNameEvidence {
 			if !leftTokenBound(directory, match[0]) || !rightTokenBound(directory, match[1]) {
 				continue
 			}
-			count, _ := strconv.Atoi(directory[match[2]:match[3]])
+			rawCount := ""
+			if match[2] >= 0 {
+				rawCount = directory[match[2]:match[3]]
+			} else if match[4] >= 0 {
+				rawCount = directory[match[4]:match[5]]
+			}
+			count, _ := strconv.Atoi(rawCount)
 			if count >= 1 && count <= MaxEpisodeHints {
 				if complete != nil && *complete != count {
 					parsed.Ambiguities = append(parsed.Ambiguities, "directory_conflicting_episode_counts")
@@ -676,6 +693,21 @@ func (p *nameParser) parseTechnicalHints() {
 			p.record("technical_"+rule.kind, match[0], match[1], value, true)
 		}
 	}
+	if match := trailingReleaseGroup.FindStringIndex(p.stem); match != nil && p.available(match[0], match[1]) && match[0] > 0 && p.removed[match[0]-1] {
+		hasTechHint := len(p.result.TechnicalHints["video_codec"]) > 0 ||
+			len(p.result.TechnicalHints["dynamic_range"]) > 0 ||
+			len(p.result.TechnicalHints["source"]) > 0 ||
+			len(p.result.TechnicalHints["resolution"]) > 0 ||
+			len(p.result.TechnicalHints["audio_codec"]) > 0
+		if hasTechHint {
+			value := strings.ToLower(p.stem[match[0]+1 : match[1]])
+			if p.result.TechnicalHints == nil {
+				p.result.TechnicalHints = make(map[string][]string)
+			}
+			p.result.TechnicalHints["release_group"] = appendUnique(p.result.TechnicalHints["release_group"], value)
+			p.record("technical_release_group", match[0], match[1], value, true)
+		}
+	}
 }
 
 func (p *nameParser) parseYears() {
@@ -751,7 +783,7 @@ func (p *nameParser) insideSiteTag(offset int) bool {
 	}
 	tag := strings.ToLower(p.stem[start : offset+end+1])
 	return strings.Contains(tag, "www.") || strings.Contains(tag, "www ") || strings.Contains(tag, "www_") ||
-		strings.Contains(tag, "http://") || strings.Contains(tag, "https://")
+		strings.Contains(tag, "http://") || strings.Contains(tag, "https://") || siteDomainPattern.MatchString(tag)
 }
 
 func (p *nameParser) leftTokenBound(start int) bool {

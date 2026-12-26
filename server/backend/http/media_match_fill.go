@@ -348,6 +348,23 @@ func genericMediaDirectoryTitle(value string) bool {
 	}
 }
 
+func junkEmbeddedFormatTitle(raw string) bool {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	if lower == "" {
+		return true
+	}
+	switch lower {
+	case "mp4电影", "高清电影":
+		return true
+	}
+	for _, noise := range []string{"domp4", "mp4ba", "dytt", "ygdy", "bde4", "bphdtv", "ddhdtv", "bbqddq", "www.", "http://", "https://", "电影天堂", "阳光电影", "高清影视之家", "高清剧集网", "无水印"} {
+		if strings.Contains(lower, noise) {
+			return true
+		}
+	}
+	return false
+}
+
 var embeddedTitleYearSuffix = regexp.MustCompile(`(?i)[ ._\-]+((?:18|19|20|21)[0-9]{2})$`)
 
 func automaticMatchInput(item mediaIdentificationResponse, allowTitleMatch bool) mediaprovider.AutomaticMatchInput {
@@ -404,7 +421,7 @@ func automaticMatchInput(item mediaIdentificationResponse, allowTitleMatch bool)
 		}
 		if technical := file.Technical; technical != nil {
 			input.DurationMs = technical.DurationMs
-			if strings.TrimSpace(technical.FormatTitle) != "" {
+			if strings.TrimSpace(technical.FormatTitle) != "" && !junkEmbeddedFormatTitle(technical.FormatTitle) {
 				embedded := mediametadata.ParseName(technical.FormatTitle)
 				fallbackTitle := embedded.Title
 				if embedded.Year != nil {

@@ -118,6 +118,41 @@ func TestMultipartAudioReleaseNoiseDoesNotPolluteTitle(t *testing.T) {
 	}
 }
 
+func TestChinese115DirectoryAndEpisodeNoiseCleaning(t *testing.T) {
+	t.Run("Euphoria pack folder strips domain tag and drops combined_episode_file", func(t *testing.T) {
+		dir := ParseDirectoryName("[哔嘀影视-bde4.com]迷醉.第一季.Euphoria.US.S01E04-08.HD1080P.X264.AAC.English.CHS-ENG")
+		if strings.Contains(dir.Title, "哔嘀") || strings.Contains(dir.Title, "com") {
+			t.Fatalf("expected site tag stripped, got title=%q", dir.Title)
+		}
+		if slices.Contains(dir.Ambiguities, "combined_episode_file") {
+			t.Fatalf("directory pack range must not emit combined_episode_file, got %v", dir.Ambiguities)
+		}
+	})
+
+	t.Run("Loki S02 folder strips complete tag and trailing release group", func(t *testing.T) {
+		dir := ParseDirectoryName("【高清剧集网发布 www.BPHDTV.com】洛基.第二季[HDR+杜比视界双版本][全06集][简繁英字幕].2023.2160p.DSNP.WEB-DL.DDP5.1.Atmos.H265.HDR.DV-ZeroTV")
+		if dir.Title != "洛基" {
+			t.Fatalf("expected title %q, got %q (ambiguities=%v)", "洛基", dir.Title, dir.Ambiguities)
+		}
+		if dir.Year == nil || *dir.Year != 2023 {
+			t.Fatalf("expected year 2023, got %v", dir.Year)
+		}
+		if dir.CompleteEpisodeCount == nil || *dir.CompleteEpisodeCount != 6 {
+			t.Fatalf("expected completeEpisodeCount=6, got %v", dir.CompleteEpisodeCount)
+		}
+	})
+
+	t.Run("Loki S02 episode strips trailing -ZeroTV", func(t *testing.T) {
+		ep := ParseName("洛基.Loki.S02E01.2023.2160p.DSNP.WEB-DL.DDP5.1.Atmos.H265.HDR.DV-ZeroTV.mkv")
+		if ep.Title != "洛基 Loki" {
+			t.Fatalf("expected title %q, got %q", "洛基 Loki", ep.Title)
+		}
+		if len(ep.SeasonEpisodes) != 1 || ep.SeasonEpisodes[0] != (SeasonEpisode{Season: 2, Episode: 1}) {
+			t.Fatalf("expected S02E01, got %v", ep.SeasonEpisodes)
+		}
+	})
+}
+
 func TestReleaseYearSurvivesRealWorldSuffixNoise(t *testing.T) {
 	cases := []struct {
 		filename string

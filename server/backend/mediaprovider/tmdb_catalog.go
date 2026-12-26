@@ -76,6 +76,64 @@ func (client *TMDBClient) Search(ctx context.Context, input SearchQuery) (Candid
 	return result, nil
 }
 
+type DiscoverQuery struct {
+	Kind         Kind
+	Year         int
+	Language     string
+	SortBy       string
+	Page         int
+	IncludeAdult bool
+}
+
+// Discover lists candidates for a year/kind ordered by popularity without
+// requiring a complete title query. It never confirms a match by itself.
+func (client *TMDBClient) Discover(ctx context.Context, input DiscoverQuery) (CandidatePage, error) {
+	var result CandidatePage
+	if input.Kind != Movie && input.Kind != Series || input.Page < 1 || input.Page > 500 || input.Year != 0 && (input.Year < 1000 || input.Year > 9999) {
+		return result, &Error{Code: InvalidRequest}
+	}
+	query, err := languageQuery(input.Language)
+	if err != nil {
+		return result, err
+	}
+	sortBy := strings.TrimSpace(input.SortBy)
+	if sortBy == "" {
+		sortBy = "popularity.desc"
+	}
+	query.Set("page", strconv.Itoa(input.Page))
+	query.Set("include_adult", strconv.FormatBool(input.IncludeAdult))
+	query.Set("sort_by", sortBy)
+	namespace := "movie"
+	yearKey := "primary_release_year"
+	if input.Kind == Series {
+		namespace, yearKey = "tv", "first_air_date_year"
+	}
+	if input.Year != 0 {
+		query.Set(yearKey, strconv.Itoa(input.Year))
+	}
+	var response struct {
+		Page         int                          `json:"page"`
+		TotalPages   *int                         `json:"total_pages"`
+		TotalResults *int                         `json:"total_results"`
+		Results      []map[string]json.RawMessage `json:"results"`
+	}
+	if err := client.get(ctx, "/discover/"+namespace, query, &response); err != nil {
+		return result, err
+	}
+	if response.Page != input.Page || response.TotalPages == nil || *response.TotalPages < 0 || response.TotalResults == nil || *response.TotalResults < 0 || response.Results == nil || len(response.Results) > 100 {
+		return result, &Error{Code: InvalidResponse}
+	}
+	result = CandidatePage{Page: response.Page, TotalPages: *response.TotalPages, TotalResults: *response.TotalResults, Items: make([]Document, 0, len(response.Results))}
+	for _, fields := range response.Results {
+		document, err := tmdbDocument(input.Kind, 0, input.Language, fields)
+		if err != nil {
+			return CandidatePage{}, err
+		}
+		result.Items = append(result.Items, document)
+	}
+	return result, nil
+}
+
 type Part string
 
 const (

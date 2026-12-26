@@ -91,7 +91,7 @@ func ProbeMedia(ctx context.Context, file *os.File) (MediaObservation, error) {
 			input = "/dev/fd/3"
 		}
 	}
-	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	probeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	command := exec.CommandContext(probeCtx, ffprobePath,
 		"-v", "error", "-probesize", "1M", "-analyzeduration", "1M",
@@ -105,15 +105,17 @@ func ProbeMedia(ctx context.Context, file *os.File) (MediaObservation, error) {
 			return observation, nil
 		}
 	}
-	if probeCtx.Err() != nil {
-		return MediaObservation{}, probeCtx.Err()
+	if ctx.Err() != nil {
+		return MediaObservation{}, ctx.Err()
 	}
-	// Malformed optional track tags must not discard a valid container
-	// duration. Retry with a small, independently validated projection.
+	// Malformed optional track tags or a slow full-stream probe must not discard
+	// a valid container duration. Retry with a fresh minimal duration probe.
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return MediaObservation{}, err
 	}
-	minimal := exec.CommandContext(probeCtx, ffprobePath,
+	fallbackCtx, fallbackCancel := context.WithTimeout(ctx, 10*time.Second)
+	defer fallbackCancel()
+	minimal := exec.CommandContext(fallbackCtx, ffprobePath,
 		"-v", "error", "-probesize", "1M", "-analyzeduration", "1M",
 		"-show_entries", "format=duration:format_tags=title", "-of", "json", input)
 	minimal.ExtraFiles = extraFiles

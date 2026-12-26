@@ -277,10 +277,11 @@ func localSeriesGenericDirectory(directory string) bool {
 
 func localSeriesDirectoryTitle(directory string) string {
 	parsed := mediametadata.ParseDirectoryName(directory)
-	if parsed.Title != "" && !strings.ContainsAny(parsed.Title, "[]【】") && !strings.Contains(strings.ToLower(parsed.Title), "www") {
+	if parsed.Title != "" && !strings.ContainsAny(parsed.Title, "[]【】") && !strings.Contains(strings.ToLower(parsed.Title), "www") &&
+		!strings.ContainsAny(directory, "[]【】") {
 		return strings.TrimSpace(parsed.Title)
 	}
-	cleaned := strings.TrimSpace(directory)
+	cleaned := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(directory), "韩剧"))
 	for {
 		var content string
 		switch {
