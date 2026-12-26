@@ -3,7 +3,9 @@ package io.github.kkwans.fileway.tv.medialibrary
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -28,6 +30,9 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
@@ -304,44 +309,135 @@ private fun TvSearchInput(
     val surfaces = LocalTvSurfaces.current
     val gateway = LocalTvRemoteGateway.current
     val interactive = LocalTvInteractive.current
-    var focused by remember { mutableStateOf(false) }
+    val fieldId = remember { java.util.UUID.randomUUID().toString() }
+    var wrapperFocused by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    val wrapperFocus = remember { FocusRequester() }
+    val editorFocus = remember { FocusRequester() }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val view = androidx.compose.ui.platform.LocalView.current
     val latestEdit by rememberUpdatedState(edit)
     val window = LocalWindowInfo.current
     val latestInteractive by rememberUpdatedState(interactive)
-    if (gateway != null && focused && interactive && window.isWindowFocused) {
-        DisposableEffect(gateway, window) {
+    fun exitEdit(restoreWrapper: Boolean = true) {
+        editing = false
+        keyboard?.hide()
+        view.context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+            ?.hideSoftInputFromWindow(view.windowToken, 0)
+        if (restoreWrapper) runCatching { wrapperFocus.requestFocus() }
+    }
+    LaunchedEffect(editing) {
+        if (editing) {
+            withFrameNanos {}
+            runCatching { editorFocus.requestFocus() }
+            keyboard?.show()
+        }
+    }
+    val active = (wrapperFocused || editing) && interactive && window.isWindowFocused
+    if (gateway != null && active) {
+        SideEffect {
+            gateway.setActiveInput(io.github.kkwans.fileway.tv.TvActiveInput(
+                fieldId = fieldId,
+                label = "搜索",
+                value = query,
+                password = false,
+                editing = editing,
+                onSetText = { text -> latestEdit(text) },
+                onExitEdit = { exitEdit(restoreWrapper = true) },
+            ))
+        }
+        DisposableEffect(gateway, window, fieldId) {
             val receiver = object : (String) -> Unit {
                 override fun invoke(text: String) {
-                    if (tvAcceptSearchInput(focused, latestInteractive, window.isWindowFocused, gateway.input === this)) {
+                    if (tvAcceptSearchInput(active, latestInteractive, window.isWindowFocused, gateway.input === this)) {
                         latestEdit(text)
                     }
                 }
             }
             gateway.input = receiver
-            onDispose { if (gateway.input === receiver) gateway.input = null }
+            onDispose {
+                if (gateway.input === receiver) gateway.input = null
+                gateway.clearActiveInput(fieldId)
+            }
         }
     }
     val style = tvTextStyle(17.5f, 24f)
-    BasicTextField(
-        value = query, onValueChange = edit, singleLine = true, enabled = interactive,
-        textStyle = style.copy(color = colors.text), cursorBrush = SolidColor(colors.accent),
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { submit() }),
-        modifier = modifier.heightIn(min = 43.dp).onFocusChanged { focused = it.isFocused }
-            .semantics { contentDescription = prompt }.background(surfaces.chrome, CircleShape)
-            .border(if (focused) 2.dp else .75.dp, if (focused) colors.focus else surfaces.outline, CircleShape),
-        decorationBox = { field ->
-            Row(Modifier.fillMaxWidth().heightIn(min = 43.dp).padding(horizontal = 16.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(painterResource(Art.drawable.fileway_ic_search), null, Modifier.size(21.dp), tint = colors.accent)
-                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                    if (query.isEmpty()) Text(prompt, style = style, color = colors.secondary,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    field()
+    if (editing && interactive) {
+        var editorEverFocused by remember(editing) { mutableStateOf(false) }
+        BasicTextField(
+            value = query, onValueChange = edit, singleLine = true, enabled = interactive,
+            textStyle = style.copy(color = colors.text), cursorBrush = SolidColor(colors.accent),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { exitEdit(); submit() }),
+            modifier = modifier.heightIn(min = 43.dp)
+                .focusRequester(editorFocus)
+                .onFocusChanged {
+                    if (it.isFocused) {
+                        editorEverFocused = true
+                    } else if (editorEverFocused && editing) {
+                        exitEdit(restoreWrapper = false)
+                    }
                 }
+                .onPreviewKeyEvent { event ->
+                    val code = event.nativeKeyEvent.keyCode
+                    if (event.type == KeyEventType.KeyDown &&
+                        (code == android.view.KeyEvent.KEYCODE_BACK || code == android.view.KeyEvent.KEYCODE_ESCAPE)) {
+                        exitEdit()
+                        true
+                    } else false
+                }
+                .semantics { contentDescription = prompt }.background(surfaces.chrome, CircleShape)
+                .border(2.dp, colors.focus, CircleShape),
+            decorationBox = { field ->
+                Row(Modifier.fillMaxWidth().heightIn(min = 43.dp).padding(horizontal = 16.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(painterResource(Art.drawable.fileway_ic_search), null, Modifier.size(21.dp), tint = colors.accent)
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        if (query.isEmpty()) Text(prompt, style = style, color = colors.secondary,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        field()
+                    }
+                }
+            },
+        )
+    } else {
+        Row(
+            modifier.heightIn(min = 43.dp)
+                .focusRequester(wrapperFocus)
+                .onFocusChanged { wrapperFocused = it.isFocused }
+                .onPreviewKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0 &&
+                        interactive && event.nativeKeyEvent.keyCode in setOf(
+                            android.view.KeyEvent.KEYCODE_DPAD_CENTER,
+                            android.view.KeyEvent.KEYCODE_ENTER,
+                            android.view.KeyEvent.KEYCODE_NUMPAD_ENTER)) {
+                        editing = true
+                        true
+                    } else false
+                }
+                .clickable(enabled = interactive) { editing = true }
+                .focusable(enabled = interactive)
+                .semantics { contentDescription = prompt }
+                .background(surfaces.chrome, CircleShape)
+                .border(if (wrapperFocused) 2.dp else .75.dp, if (wrapperFocused) colors.focus else surfaces.outline, CircleShape)
+                .padding(horizontal = 16.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(painterResource(Art.drawable.fileway_ic_search), null, Modifier.size(21.dp), tint = colors.accent)
+            Text(
+                query.ifEmpty { prompt },
+                Modifier.weight(1f),
+                style = style,
+                color = if (query.isEmpty()) colors.secondary else colors.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (wrapperFocused && interactive) {
+                Text("按确定输入", style = tvTextStyle(11.5f, 15f), color = colors.accent.copy(alpha = .85f), maxLines = 1)
             }
-        },
-    )
+        }
+    }
 }
 
 @Composable

@@ -99,9 +99,11 @@ import kotlinx.coroutines.launch
     var scanning by remember{mutableStateOf(false)}
     var cameraError by remember{mutableStateOf<String?>(null)}
     var input by remember{mutableStateOf("")}
-    var target by remember{mutableStateOf("search")}
+    var searchInput by remember{mutableStateOf("")}
+    var searchOpen by remember{mutableStateOf(false)}
     var inputOpen by remember{mutableStateOf(false)}
-    LaunchedEffect(connection.device?.id,connection.snapshot?.sessionEpoch){inputOpen=false}
+    var lastSyncedFieldId by remember{mutableStateOf<String?>(null)}
+    LaunchedEffect(connection.device?.id,connection.snapshot?.sessionEpoch){inputOpen=false;searchOpen=false;lastSyncedFieldId=null}
     val sections=listOf("遥控","文件","播放","设置")
     var section by remember(connection.device?.id){mutableStateOf(if(connection.snapshot?.scene in setOf("VIDEO","AUDIO","IMAGE"))"播放"else"遥控")}
     var selectedTab by remember(connection.device?.id){mutableStateOf(false)}
@@ -171,8 +173,15 @@ import kotlinx.coroutines.launch
                             val currentSection=sections[page]
                             if (currentSection == "遥控") {
                                 TvPhoneRemote(phone, model, connection, snapshot, busy, recovering, landscape,
-                                    onSearch = { target = "search"; inputOpen = true },
-                                    onKeyboard = { inputOpen = true },
+                                    onSearch = { searchInput = ""; searchOpen = true },
+                                    onKeyboard = {
+                                        val active = snapshot?.content?.optJSONObject("activeInput")
+                                        val fieldId = active?.optString("fieldId")?.takeIf { it.isNotBlank() }
+                                        val isPwd = active?.optBoolean("password") == true
+                                        lastSyncedFieldId = fieldId
+                                        input = if (active == null || isPwd) "" else active.optString("value")
+                                        inputOpen = true
+                                    },
                                     onBrowse = {
                                         if (!browse.busy && browse.category != "FILES") {
                                             browse.category = "FILES"
@@ -261,12 +270,97 @@ import kotlinx.coroutines.launch
             }
         }
     }
-    if(inputOpen)FileOperationSheet("输入到 TV",{inputOpen=false}) {
+    if (searchOpen) FileOperationSheet("搜索 TV 内容", { searchOpen = false }) {
         Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
-            verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){FilterChip(selected=target=="search",onClick={target="search"},label={Text("搜索")},shape=RoundedCornerShape(12.dp));FilterChip(selected=target=="focused",onClick={target="focused"},label={Text("当前输入框")},shape=RoundedCornerShape(12.dp))}
-            OutlinedTextField(value=input,onValueChange={input=it.take(4096)},label={Text(if(target=="search")"搜索内容"else"输入内容")},shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth(),maxLines=4)
-            FilewayButton(onClick={model.command("app.inputText",JSONObject().put("target",target).put("text",input));inputOpen=false},modifier=Modifier.fillMaxWidth()){Text(if(target=="search")"在 TV 搜索"else"发送到 TV")}
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedTextField(
+                value = searchInput,
+                onValueChange = { searchInput = it.take(4096) },
+                label = { Text("输入片名、演员或关键词") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            FilewayButton(
+                onClick = {
+                    if (searchInput.isNotBlank()) {
+                        model.command("app.inputText", JSONObject().put("target", "search").put("text", searchInput))
+                        searchOpen = false
+                    }
+                },
+                enabled = searchInput.isNotBlank(),
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("在 TV 搜索") }
+        }
+    }
+    if (inputOpen) {
+        val active = snapshot?.content?.optJSONObject("activeInput")
+        val activeFieldId = active?.optString("fieldId")?.takeIf { it.isNotBlank() }
+        val activeLabel = active?.optString("label")?.takeIf { it.isNotBlank() } ?: "当前输入框"
+        val isPassword = active?.optBoolean("password") == true
+        val tvValue = active?.optString("value").orEmpty()
+        LaunchedEffect(activeFieldId) {
+            if (activeFieldId != lastSyncedFieldId) {
+                lastSyncedFieldId = activeFieldId
+                input = if (active == null || isPassword) "" else tvValue
+            }
+        }
+        LaunchedEffect(input, activeFieldId) {
+            if (activeFieldId != null && !isPassword && input != tvValue) {
+                kotlinx.coroutines.delay(140)
+                model.command("app.inputText", JSONObject()
+                    .put("target", "focused")
+                    .put("fieldId", activeFieldId)
+                    .put("text", input))
+            }
+        }
+        FileOperationSheet("遥控输入", { inputOpen = false }) {
+            Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    if (active != null) "正在同步：$activeLabel" else "请先用方向键将电视光标移到输入框",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (active != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it.take(4096) },
+                    label = { Text(if (active != null) activeLabel else "输入内容") },
+                    visualTransformation = if (isPassword) androidx.compose.ui.text.input.PasswordVisualTransformation()
+                        else androidx.compose.ui.text.input.VisualTransformation.None,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    maxLines = if (isPassword) 1 else 4,
+                    trailingIcon = if (input.isNotEmpty()) {
+                        {
+                            FilewayTextButton(onClick = { input = "" }) { Text("清空") }
+                        }
+                    } else null,
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (isPassword) {
+                        FilewayButton(
+                            onClick = {
+                                val payload = JSONObject().put("target", "focused").put("text", input)
+                                if (activeFieldId != null) payload.put("fieldId", activeFieldId)
+                                model.command("app.inputText", payload)
+                                inputOpen = false
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("发送到 TV") }
+                    } else {
+                        FilewayButton(
+                            onClick = {
+                                val payload = JSONObject().put("target", "focused").put("text", input)
+                                if (activeFieldId != null) payload.put("fieldId", activeFieldId)
+                                model.command("app.inputText", payload)
+                                inputOpen = false
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("完成") }
+                    }
+                }
+            }
         }
     }
     if(devicesOpen)FileOperationSheet(if(connection.device!=null)"当前 TV"else"选择 TV",{devicesOpen=false}) {

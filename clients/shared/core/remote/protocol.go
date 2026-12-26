@@ -52,7 +52,7 @@ var operations = map[string]bool{
 	"image.open": true, "image.selectIndex": true, "image.next": true,
 	"image.previous": true, "image.setTransform": true,
 	"app.navigate": true, "app.back": true, "app.key": true, "app.list": true,
-	"app.inputText": true, "app.setPreference": true,
+	"app.inputText": true, "app.setPreference": true, "app.resetPreferences": true,
 	"browse.list": true, "browse.open": true, "preview.open": true, "preview.read": true,
 	"cache.clear": true, "cache.resume": true, "playback.setRatio": true,
 	"settings.deviceInfo": true, "settings.updates": true,

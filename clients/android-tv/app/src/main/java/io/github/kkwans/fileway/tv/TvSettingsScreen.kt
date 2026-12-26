@@ -64,6 +64,7 @@ internal enum class TvSettingsSection(val title: String, val icon: Int, val subt
     PLAYBACK("播放偏好", Art.drawable.fileway_ic_play_arrow, ""),
     CACHE("视频缓存", Art.drawable.fileway_ic_storage, "预缓冲容量、保留时间与清理"),
     REMOTE("手机遥控", Art.drawable.fileway_ic_cast, "使用手机端 Fileway 远程控制电视与输入"),
+    UGREEN("绿联影视", Art.drawable.fileway_ic_library, "配置绿联云连接并在片库切换影视源"),
     UPDATES("应用更新", Art.drawable.fileway_ic_update, "检查新版本、查看更新日志与下载目录"),
     DEVICE("设备信息", Art.drawable.fileway_ic_info, "硬件、显示 HDR 与视频解码能力"),
     ACCOUNT("账号与关于", Art.drawable.fileway_ic_person, "当前服务器、账号与版本"),
@@ -288,7 +289,7 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit, initialSection: 
                         TvSettingsSection.PLAYBACK, TvSettingsSection.CACHE,
                     ),
                     "连接与系统" to listOf(
-                        TvSettingsSection.REMOTE, TvSettingsSection.UPDATES,
+                        TvSettingsSection.REMOTE, TvSettingsSection.UGREEN, TvSettingsSection.UPDATES,
                         TvSettingsSection.DEVICE, TvSettingsSection.ACCOUNT,
                     ),
                 )
@@ -527,6 +528,11 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit, initialSection: 
                                     }
                                 }
                             }
+                            TvSettingsSection.UGREEN -> {
+                                item(key = "ugreen", contentType = "ugreen") {
+                                    TvUGreenSettingsSection(model)
+                                }
+                            }
                             TvSettingsSection.UPDATES -> Unit
                             TvSettingsSection.DEVICE -> {
                                 item(key = "device", contentType = "device") {
@@ -672,7 +678,7 @@ private fun TvSettingsSidebarItem(
     }
 }
 
-@Composable private fun TvSettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
+@Composable internal fun TvSettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(
         Modifier.fillMaxWidth().preferencePanel().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),

@@ -2,7 +2,9 @@ package io.github.kkwans.fileway.tv
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -14,6 +16,7 @@ import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.composed
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.semantics
@@ -117,26 +120,165 @@ private val TvTypography = Typography(
     }
 }
 
+/** Active focused TV input state synced with the mobile remote control. */
+data class TvActiveInput(
+    val fieldId: String,
+    val label: String,
+    val value: String,
+    val password: Boolean,
+    val editing: Boolean,
+    val onSetText: (String) -> Unit,
+    val onExitEdit: () -> Unit,
+)
+
 @Composable fun TvField(label: String, value: String, onValueChange: (String) -> Unit, modifier: Modifier = Modifier,
     password: Boolean = false, options: KeyboardOptions = KeyboardOptions.Default,
     focusedBorderColor: Color = MaterialTheme.colorScheme.primary,
-    keyboardActions: KeyboardActions = KeyboardActions.Default, showLabel: Boolean = true) {
-    var focused by remember { mutableStateOf(false) }
-    val gateway=LocalTvRemoteGateway.current
-    val interactive=LocalTvInteractive.current
+    keyboardActions: KeyboardActions = KeyboardActions.Default, showLabel: Boolean = true,
+    placeholder: String? = null) {
+    val fieldId = remember(label) { java.util.UUID.randomUUID().toString() }
+    var wrapperFocused by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    var editorEverFocused by remember(editing) { mutableStateOf(false) }
+    val wrapperFocus = remember { FocusRequester() }
+    val editorFocus = remember { FocusRequester() }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val view = LocalView.current
+    val gateway = LocalTvRemoteGateway.current
+    val interactive = LocalTvInteractive.current
     val latest by rememberUpdatedState(onValueChange)
-    val receiver=remember { {text:String->latest(text)} }
-    DisposableEffect(gateway){onDispose{if(gateway?.input===receiver)gateway.input=null}}
+    val latestValue by rememberUpdatedState(value)
+    val receiver = remember { { text: String -> latest(text) } }
+    fun exitEdit(restoreWrapper: Boolean = true) {
+        editing = false
+        keyboard?.hide()
+        view.context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+            ?.hideSoftInputFromWindow(view.windowToken, 0)
+        if (restoreWrapper) runCatching { wrapperFocus.requestFocus() }
+    }
+    val active = wrapperFocused || editing
+    LaunchedEffect(editing) {
+        if (editing) {
+            androidx.compose.runtime.withFrameNanos {}
+            runCatching { editorFocus.requestFocus() }
+            keyboard?.show()
+        }
+    }
+    SideEffect {
+        if (active && gateway != null) {
+            gateway.input = receiver
+            gateway.setActiveInput(TvActiveInput(
+                fieldId = fieldId,
+                label = label,
+                value = value,
+                password = password,
+                editing = editing,
+                onSetText = { text -> latest(text) },
+                onExitEdit = { exitEdit(restoreWrapper = true) },
+            ))
+        }
+    }
+    DisposableEffect(gateway, fieldId) {
+        onDispose {
+            if (gateway?.input === receiver) gateway.input = null
+            gateway?.clearActiveInput(fieldId)
+        }
+    }
+    LaunchedEffect(active, gateway, fieldId) {
+        if (!active && gateway != null) {
+            if (gateway.input === receiver) gateway.input = null
+            gateway.clearActiveInput(fieldId)
+        }
+    }
+    val shape = RoundedCornerShape(12.dp)
+    val borderColor = if (editing || wrapperFocused) focusedBorderColor else LocalTvSurfaces.current.outline
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (showLabel) Text(label, style = MaterialTheme.typography.bodySmall, color = LocalTvSurfaces.current.secondaryText)
-        BasicTextField(value, onValueChange, enabled=interactive, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .semantics { contentDescription = label }.onFocusChanged { focused = it.isFocused;if(it.isFocused)gateway?.input=receiver else if(gateway?.input===receiver)gateway.input=null }.background(MaterialTheme.colorScheme.surface, RoundedCornerShape(12.dp))
-            .border(2.dp, if (focused) focusedBorderColor else LocalTvSurfaces.current.outline, TvShape)
-            .padding(12.dp), singleLine = true,
-            textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-            visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
-            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-            keyboardOptions = options, keyboardActions = keyboardActions)
+        if (editing && interactive) {
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                enabled = interactive,
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                keyboardOptions = options,
+                keyboardActions = KeyboardActions(
+                    onDone = { exitEdit(); keyboardActions.onDone?.invoke(this) },
+                    onSearch = { exitEdit(); keyboardActions.onSearch?.invoke(this) },
+                    onGo = { exitEdit(); keyboardActions.onGo?.invoke(this) },
+                    onNext = { exitEdit(restoreWrapper = false); keyboardActions.onNext?.invoke(this) },
+                    onSend = { exitEdit(); keyboardActions.onSend?.invoke(this) },
+                ),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .focusRequester(editorFocus)
+                    .semantics { contentDescription = label }
+                    .onFocusChanged {
+                        if (it.isFocused) {
+                            editorEverFocused = true
+                        } else if (editorEverFocused && editing) {
+                            exitEdit(restoreWrapper = false)
+                        }
+                    }
+                    .onPreviewKeyEvent { event ->
+                        val code = event.nativeKeyEvent.keyCode
+                        if (event.type == KeyEventType.KeyDown &&
+                            (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE)) {
+                            exitEdit()
+                            true
+                        } else false
+                    }
+                    .background(MaterialTheme.colorScheme.surface, shape)
+                    .border(2.dp, borderColor, shape)
+                    .padding(12.dp),
+            )
+        } else {
+            val shown = when {
+                password && value.isNotEmpty() -> "•".repeat(value.length.coerceAtMost(24))
+                value.isNotEmpty() -> value
+                else -> placeholder.orEmpty()
+            }
+            val muted = value.isEmpty()
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .focusRequester(wrapperFocus)
+                    .semantics { contentDescription = label }
+                    .onFocusChanged { wrapperFocused = it.isFocused }
+                    .onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0 &&
+                            interactive && event.nativeKeyEvent.keyCode in setOf(
+                                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER)) {
+                            editing = true
+                            true
+                        } else false
+                    }
+                    .clickable(enabled = interactive) { editing = true }
+                    .focusable(enabled = interactive)
+                    .background(MaterialTheme.colorScheme.surface, shape)
+                    .border(if (wrapperFocused) 2.dp else 1.dp, borderColor, shape)
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    shown,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (muted) LocalTvSurfaces.current.secondaryText.copy(alpha = .7f) else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+                if (wrapperFocused && interactive) {
+                    Text(
+                        "按确定输入",
+                        style = tvTextStyle(11.5f, 15f),
+                        color = focusedBorderColor.copy(alpha = .85f),
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -175,8 +317,21 @@ private val TvTypography = Typography(
         if (window != null && guardedCallback != null) window.callback = guardedCallback
         val receiver:(Int)->Unit={code->val time=SystemClock.uptimeMillis();view.rootView.dispatchKeyEvent(KeyEvent(time,time,KeyEvent.ACTION_DOWN,code,0));view.rootView.dispatchKeyEvent(KeyEvent(time,time,KeyEvent.ACTION_UP,code,0));Unit}
         val goBack:()->Unit={
-            if(androidx.core.view.ViewCompat.getRootWindowInsets(view)?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime())==true)view.context.getSystemService(android.view.inputmethod.InputMethodManager::class.java).hideSoftInputFromWindow(view.windowToken,0)
-            else latestBack()
+            val active = gateway?.activeInput
+            val imm = view.context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+            val imeVisible = androidx.core.view.ViewCompat.getRootWindowInsets(view)?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
+            when {
+                active?.editing == true -> {
+                    active.onExitEdit()
+                    window?.let { androidx.core.view.WindowInsetsControllerCompat(it, view).hide(androidx.core.view.WindowInsetsCompat.Type.ime()) }
+                    imm?.hideSoftInputFromWindow(view.windowToken, 0)
+                }
+                imeVisible -> {
+                    window?.let { androidx.core.view.WindowInsetsControllerCompat(it, view).hide(androidx.core.view.WindowInsetsCompat.Type.ime()) }
+                    imm?.hideSoftInputFromWindow(view.windowToken, 0)
+                }
+                else -> latestBack()
+            }
         };gateway?.key=receiver;gateway?.back=goBack
         onDispose{
             if (window != null && guardedCallback != null && window.callback === guardedCallback) window.callback = previousCallback

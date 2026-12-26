@@ -284,6 +284,22 @@ private fun TvSettingsDetailPage(
                             slider("fontPercent", "界面字号", 18..23, "%", 5)
                             slider("safePercent", "安全边距", 0..8, "%")
                             slider("gridColumns", "文件列数", 2..6, " 列")
+                            if (preferences.has("libraryColumns")) {
+                                val (rawLib, saveLib, libErr) = rememberTvSetting(model, snapshot, "libraryColumns", preferences.optInt("libraryColumns", 0))
+                                val uiLib = if (rawLib == 0) 3 else rawLib
+                                TvSettingSlider("片库海报列数", uiLib, 3..8, !busy, { if (it == 3) "自动" else "$it 列" }) {
+                                    saveLib(if (it == 3) 0 else it)
+                                }
+                                TvSettingError(libErr)
+                            }
+                            if (preferences.has("homeColumns")) {
+                                val (rawHome, saveHome, homeErr) = rememberTvSetting(model, snapshot, "homeColumns", preferences.optInt("homeColumns", 0))
+                                val uiHome = if (rawHome == 0) 4 else rawHome
+                                TvSettingSlider("首页海报列数", uiHome, 4..9, !busy, { if (it == 4) "自动" else "$it 列" }) {
+                                    saveHome(if (it == 4) 0 else it)
+                                }
+                                TvSettingError(homeErr)
+                            }
                             toggle("hideHashFolders", "隐藏以 # 开头的文件夹", true)
                         }
                     }
@@ -324,6 +340,10 @@ private fun TvSettingsDetailPage(
                                     listOf("FULL" to "完整资料", "COMPACT" to "简要信息", "ICON_ONLY" to "仅图标"),
                                     inlineSegmented = true,
                                 )
+                            }
+                            if (preferences.has("autoPlayNext")) {
+                                TvSettingDivider()
+                                toggle("autoPlayNext", "播完后自动连播下一集/下一条", false)
                             }
                         }
                     }

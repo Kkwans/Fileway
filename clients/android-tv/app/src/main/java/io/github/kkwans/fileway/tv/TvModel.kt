@@ -183,9 +183,19 @@ class TvModel(application: Application) : AndroidViewModel(application) {
     }
     val remoteGateway = TvRemoteGateway(this, application)
     val remote = TvRemoteHost(application, viewModelScope, remoteGateway::execute, remoteGateway::snapshot)
+    private var inputPublishJob: Job? = null
     val sessionEpoch:Long get()=(context?.generation ?: generation).toLong()
 
-    init { restoreLogin() }
+    init {
+        remoteGateway.onActiveInputChanged = {
+            inputPublishJob?.cancel()
+            inputPublishJob = viewModelScope.launch {
+                delay(60)
+                runCatching { remote.publish() }
+            }
+        }
+        restoreLogin()
+    }
 
     fun restoreLogin() {
         authenticationJob?.cancel()

@@ -433,7 +433,8 @@ class MediaLibraryRepository(
 
     suspend fun saveUGreenConnection(host: String, port: Int, username: String, password: String,
         expectedRevision: Long, insecureSkipVerify: Boolean): MediaReadResult<UGreenConnection> = catalogRead(null) {
-        val body = JSONObject().put("host", host).put("port", port).put("username", username)
+        val (cleanHost, cleanPort) = normalizeUGreenEndpoint(host, port)
+        val body = JSONObject().put("host", cleanHost).put("port", cleanPort).put("username", username.trim())
             .put("password", password).put("insecureSkipVerify", insecureSkipVerify)
         if (expectedRevision > 0) body.put("expectedRevision", expectedRevision)
         parseUGreenConnection(context.api.request("PUT", "/api/media-library/v1/ugreen/connection", body))
@@ -1188,3 +1189,28 @@ internal val mediaLibrarySetupConfirmationKinds = setOf(
 internal val providerMutationKinds = setOf(MediaMutationKind.UPDATE_METADATA_POLICY, MediaMutationKind.REFRESH_METADATA,
     MediaMutationKind.CONFIRM_PROVIDER_MATCH, MediaMutationKind.UNDO_PROVIDER_MATCH,
     MediaMutationKind.CONFIRM_SERIES_MAPPING, MediaMutationKind.UNDO_SERIES_MAPPING)
+
+/** Strips optional http/https scheme, trailing path, and inline :port so users can enter bare IP or full URL. */
+fun normalizeUGreenEndpoint(rawHost: String, fallbackPort: Int = 9443): Pair<String, Int> {
+    var cleaned = rawHost.trim()
+    val schemeIndex = cleaned.indexOf("://")
+    if (schemeIndex >= 0) cleaned = cleaned.substring(schemeIndex + 3)
+    cleaned = cleaned.substringBefore('/').substringBefore('?').substringBefore('#').trim()
+    if (cleaned.startsWith("[")) {
+        val endBracket = cleaned.indexOf(']')
+        if (endBracket > 0) {
+            val hostOnly = cleaned.substring(1, endBracket)
+            val rest = cleaned.substring(endBracket + 1)
+            val parsedPort = if (rest.startsWith(":")) rest.substring(1).toIntOrNull() else null
+            return hostOnly to (parsedPort?.takeIf { it in 1..65535 } ?: fallbackPort.coerceIn(1, 65535))
+        }
+    }
+    val colonIndex = cleaned.lastIndexOf(':')
+    if (colonIndex > 0 && cleaned.indexOf(':') == colonIndex) {
+        val candidatePort = cleaned.substring(colonIndex + 1).toIntOrNull()
+        if (candidatePort != null && candidatePort in 1..65535) {
+            return cleaned.substring(0, colonIndex).trim() to candidatePort
+        }
+    }
+    return cleaned to fallbackPort.coerceIn(1, 65535)
+}

@@ -63,9 +63,24 @@ class TvActivity : ComponentActivity() {
             window.decorView.rootView.dispatchKeyEvent(KeyEvent(time,time,KeyEvent.ACTION_UP,code,0))
         }
         model.remoteGateway.back={
-            val view=window.decorView
-            if(ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime())==true)getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(view.windowToken,0)
-            else onBackPressedDispatcher.onBackPressed()
+            val active = model.remoteGateway.activeInput
+            val view = window.decorView
+            val imm = getSystemService(InputMethodManager::class.java)
+            val focusToken = currentFocus?.windowToken ?: view.windowToken
+            val imeVisible = ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+            when {
+                active?.editing == true -> {
+                    active.onExitEdit()
+                    androidx.core.view.WindowInsetsControllerCompat(window, view).hide(WindowInsetsCompat.Type.ime())
+                    imm?.hideSoftInputFromWindow(focusToken, 0)
+                }
+                imeVisible || currentFocus is android.widget.EditText -> {
+                    androidx.core.view.WindowInsetsControllerCompat(window, view).hide(WindowInsetsCompat.Type.ime())
+                    imm?.hideSoftInputFromWindow(focusToken, 0)
+                    currentFocus?.clearFocus()
+                }
+                else -> onBackPressedDispatcher.onBackPressed()
+            }
         }
         setContent {
             val state by model.state.collectAsStateWithLifecycle()

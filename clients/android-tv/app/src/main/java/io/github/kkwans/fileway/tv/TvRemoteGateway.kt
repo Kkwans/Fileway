@@ -123,6 +123,22 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
     var key:((Int)->Unit)?=null
     var back:(()->Unit)?=null
     var input:((String)->Unit)?=null
+    @Volatile var activeInput: TvActiveInput? = null
+        private set
+    var onActiveInputChanged: (() -> Unit)? = null
+    fun setActiveInput(next: TvActiveInput) {
+        val prev = activeInput
+        activeInput = next
+        if (prev?.fieldId != next.fieldId || prev.value != next.value || prev.editing != next.editing || prev.label != next.label || prev.password != next.password) {
+            onActiveInputChanged?.invoke()
+        }
+    }
+    fun clearActiveInput(fieldId: String) {
+        if (activeInput?.fieldId == fieldId) {
+            activeInput = null
+            onActiveInputChanged?.invoke()
+        }
+    }
     val imageTransform=MutableStateFlow(JSONObject().put("revision",0))
     private var imageEpoch=-1L
     private var imageView=JSONObject().put("scale",1).put("x",0).put("y",0)
@@ -190,6 +206,9 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
                 .put("hideHashFolders", ui.hideHashFolders)
                 .put("fontPercent", ui.display.fontPercent).put("motionMode", ui.display.motionMode.key)
                 .put("castAvatarCircle", ui.display.castAvatarCircle)
+                .put("autoPlayNext", ui.display.autoPlayNext)
+                .put("libraryColumns", ui.display.libraryColumns)
+                .put("homeColumns", ui.display.homeColumns)
                 .put("speedPercent", ui.display.speedPercent).put("focusPercent", ui.display.focusPercent)
                 .put("fadeBackground", ui.display.fadeBackground).put("rotateHome", ui.display.rotateHome)
                 .put("transparency", ui.display.transparency)
@@ -261,7 +280,16 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
             content.put("queue", queue)
         }
         handoff.snapshot()?.let{content.put("handoff",it)}
-        val capabilities = JSONObject().put("navigation",true).put("input",true).put("deviceAuth",true).put("media",true).put("nativeHandoff",1).put("mediaPanels",1).put("fileDetailsKey",1).put("recentAccessPage",1)
+        activeInput?.let { field ->
+            content.put("activeInput", JSONObject()
+                .put("fieldId", field.fieldId)
+                .put("label", field.label.take(80))
+                .put("value", if (field.password) "" else field.value.take(2048))
+                .put("length", field.value.length)
+                .put("password", field.password)
+                .put("editing", field.editing))
+        }
+        val capabilities = JSONObject().put("navigation",true).put("input",true).put("inputSync",1).put("deviceAuth",true).put("media",true).put("nativeHandoff",1).put("mediaPanels",1).put("fileDetailsKey",1).put("recentAccessPage",1)
             .put("fileBrowse", 1).put("mediaPreview", 1).put("cacheControl", 1).put("settingsControl", 1)
             .put("catalogEpisodeControl", 1).put("preferenceReset", 1)
             .put("volumeMax", model.media.player.maximumVolume)
@@ -307,7 +335,24 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
             "app.list"->{val start=p.optInt("offset").coerceAtLeast(0);val count=p.optInt("count",32).coerceIn(1,32);val kind=p.optString("kind","files");if(kind!="files"){check(command.getLong("mediaEpoch")==model.media.controlEpoch){"播放内容已变化"};return listMedia(kind,start,count)};return remoteBrowsePage(files(),start,count)}
             "app.back"->(back?:error("TV界面尚未就绪"))()
             "app.key"->{val code=when(p.getString("key")){"up"->KeyEvent.KEYCODE_DPAD_UP;"down"->KeyEvent.KEYCODE_DPAD_DOWN;"left"->KeyEvent.KEYCODE_DPAD_LEFT;"right"->KeyEvent.KEYCODE_DPAD_RIGHT;"ok"->KeyEvent.KEYCODE_DPAD_CENTER;"details"->KeyEvent.KEYCODE_INFO;else->error("按键不支持")};(key?:error("TV界面尚未就绪"))(code)}
-            "app.inputText"->{val text=p.getString("text");require(text.length<=4096){"输入过长"};if(p.optString("target")=="search")model.search(text,SearchScope.valueOf(p.optString("scope","GLOBAL")))else (input?:error("请先选择TV中的输入框"))(text)}
+            "app.inputText"->{
+                val text=p.getString("text")
+                require(text.length<=4096){"输入过长"}
+                if(p.optString("target")=="search") {
+                    model.search(text,SearchScope.valueOf(p.optString("scope","GLOBAL")))
+                } else {
+                    val requestedFieldId = p.optString("fieldId").takeIf { it.isNotBlank() }
+                    val currentField = activeInput
+                    if (requestedFieldId != null && currentField != null && currentField.fieldId != requestedFieldId) {
+                        error("TV 当前聚焦的输入框已切换，请重新打开输入")
+                    }
+                    when {
+                        currentField != null -> currentField.onSetText(text)
+                        input != null -> input!!.invoke(text)
+                        else -> error("请先选择TV中的输入框")
+                    }
+                }
+            }
             "app.setPreference"->when(p.getString("key")){
                 "hideHashFolders" -> model.setHideHashFolders(p.get("value") as? Boolean ?: error("文件夹设置无效"))
                 "dark"->model.setDark(p.getBoolean("value"));"gridColumns"->model.setColumns(p.getInt("value"));"safePercent"->model.setSafePercent(p.getInt("value"))
@@ -341,6 +386,18 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
                 }
                 "castAvatarCircle" -> model.setDisplayPreferences(
                     model.state.value.display.copy(castAvatarCircle = p.get("value") as? Boolean ?: error("演职人员头像设置无效")))
+                "autoPlayNext" -> model.setDisplayPreferences(
+                    model.state.value.display.copy(autoPlayNext = p.get("value") as? Boolean ?: error("自动连播设置无效")))
+                "libraryColumns" -> {
+                    val cols = p.getDouble("value")
+                    require(cols == cols.toInt().toDouble() && (cols.toInt() == 0 || cols.toInt() in 4..8)) { "片库列数超出范围" }
+                    model.setDisplayPreferences(model.state.value.display.copy(libraryColumns = cols.toInt()))
+                }
+                "homeColumns" -> {
+                    val cols = p.getDouble("value")
+                    require(cols == cols.toInt().toDouble() && (cols.toInt() == 0 || cols.toInt() in 5..9)) { "首页列数超出范围" }
+                    model.setDisplayPreferences(model.state.value.display.copy(homeColumns = cols.toInt()))
+                }
                 "motionMode" -> {
                     val mode = TvMotionMode.entries.firstOrNull { it.key == p.getString("value") } ?: error("不支持此动效")
                     model.setDisplayPreferences(model.state.value.display.copy(motionMode = mode))
