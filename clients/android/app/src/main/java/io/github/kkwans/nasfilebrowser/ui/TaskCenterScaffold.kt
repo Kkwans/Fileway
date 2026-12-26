@@ -329,13 +329,27 @@ internal fun TaskListEntryCard(
                 }
             }
             if (!errorText.isNullOrBlank()) {
-                Text(
-                    text = errorText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.error,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(8.dp),
+                    color = colors.error.copy(alpha = if (colors.background.luminance() > 0.5f) 0.08f else 0.14f),
+                    border = BorderStroke(0.5.dp, colors.error.copy(alpha = 0.22f)),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        FilewayIcon(R.drawable.ic_info, null, Modifier.size(14.dp), tint = colors.error)
+                        Text(
+                            text = errorText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.error,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
         }
     }

@@ -470,7 +470,10 @@ internal data class PhoneMediaDownloadProposal(val title: String, val choices: L
                 }
             }
         }
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
+        io.github.kkwans.nasfilebrowser.ui.FilewayGlassSnackbarHost(
+            snackbar,
+            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 16.dp),
+        )
     }
     val menuItem = all.firstOrNull { it.id == menu }
     if (menuItem != null) FileOperationSheet(if (menuItem.mediaEpisodeNumber > 0) "第 ${menuItem.mediaEpisodeNumber} 集" else menuItem.name, { menu = null }) {
@@ -689,78 +692,79 @@ private fun MediaDownloadEntry(item: DownloadRecord, fallbackPoster: Any?, selec
         else Modifier.clickable(enabled = !busy) {
             if (item.localUri.isNotBlank() && (item.complete || item.downloaded > 0)) onOpen() else onMenu()
         }
-    val displayTitle = if (item.mediaEpisodeNumber > 0) "第 ${item.mediaEpisodeNumber} 集"
-        else item.mediaWorkTitle.ifBlank { item.name.substringBeforeLast('.') }
+    val isEpisode = item.mediaEpisodeNumber > 0
+    val cleanFileStem = remember(item.name) { item.name.substringBeforeLast('.') }
+    val displayTitle = when {
+        isEpisode -> "第 ${item.mediaEpisodeNumber} 集"
+        cleanFileStem.isNotBlank() -> cleanFileStem
+        else -> item.mediaWorkTitle.ifBlank { item.name }
+    }
     val resolution = remember(item.name) { extractMediaResolution(item.name) }
-    val poster = remember(item.mediaPosterPath, fallbackPoster) {
-        resolveDownloadPosterModel(listOf(item)) ?: fallbackPoster
+    val isFailed = item.status == "failed"
+    val isInterrupted = item.status == "interrupted"
+    val statusColor = when {
+        item.complete -> Color(0xFF1F9D55)
+        isFailed -> colors.error
+        isInterrupted -> Color(0xFFD97706)
+        item.active -> colors.primary
+        else -> colors.onSurfaceVariant
+    }
+    val statusText = if (item.complete) "已下载" else mediaDownloadStatus(item)
+    val sizeSummary = if (item.complete) {
+        if (item.expectedSize > 0) readableSize(item.expectedSize) else readableSize(item.downloaded)
+    } else {
+        buildString {
+            append("${readableSize(item.downloaded)} / ${readableSize(item.expectedSize)}")
+            speed?.takeIf { it > 0 }?.let { append(" · ${readableSize(it)}/s") }
+        }
     }
     val selectionColors = filewaySelectionColors(selected = selecting && selected, focused = false, unselectedColor = colors.surfaceContainerLow)
     val border = selectionColors.border ?: BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = if (colors.background.luminance() > 0.5f) 0.55f else 0.32f))
     Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 2.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
         shape = RoundedCornerShape(14.dp),
         color = selectionColors.containerColor,
         border = border,
     ) {
-        Column(Modifier.fillMaxWidth().then(interaction).padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (selecting) Checkbox(selected, onCheckedChange = null, enabled = !busy)
-                val thumbColors = MaterialTheme.colorScheme
-                val isLightThumb = thumbColors.background.luminance() > 0.5f
-                val playableThumb = item.complete || item.downloaded > 0
-                Box(
-                    Modifier.size(84.dp, 52.dp).clip(RoundedCornerShape(8.dp)),
-                    contentAlignment = Alignment.Center,
+        Column(
+            modifier = Modifier.fillMaxWidth().then(interaction).padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            // Row 1: Title (+ inline resolution badge) + subtle overflow icon
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (selecting) Checkbox(selected, onCheckedChange = null, enabled = !busy, modifier = Modifier.padding(top = 2.dp))
+                Column(
+                    modifier = Modifier.weight(1f).padding(top = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    if (poster != null) {
-                        AsyncImage(poster, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.24f)))
-                        Box(
-                            Modifier.size(26.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.42f)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            PhoneMediaIcon(
-                                if (playableThumb) R.drawable.media_ic_play_fill else R.drawable.media_ic_download_simple,
-                                null,
-                                Modifier.size(13.dp).then(if (playableThumb) Modifier.offset(x = 0.5.dp) else Modifier),
-                                tint = Color.White.copy(alpha = 0.92f),
-                            )
-                        }
-                    } else {
-                        Surface(
-                            modifier = Modifier.fillMaxSize(),
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (isLightThumb) thumbColors.surfaceContainerHigh else thumbColors.surfaceContainerHighest,
-                            border = BorderStroke(
-                                0.5.dp,
-                                thumbColors.outlineVariant.copy(alpha = if (isLightThumb) 0.55f else 0.35f),
-                            ),
-                        ) {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Box(
-                                    Modifier.size(28.dp).clip(CircleShape).background(
-                                        if (playableThumb) thumbColors.primary.copy(alpha = if (isLightThumb) 0.12f else 0.18f)
-                                        else thumbColors.onSurface.copy(alpha = 0.08f),
-                                    ),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    PhoneMediaIcon(
-                                        if (playableThumb) R.drawable.ic_file_video_clean else R.drawable.media_ic_download_simple,
-                                        null,
-                                        Modifier.size(14.dp),
-                                        tint = if (playableThumb) thumbColors.primary else thumbColors.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = displayTitle,
+                        style = PhoneMediaType.itemTitle.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    // Row 2: Status dot + status + size + optional resolution chip (full width, never crushed)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(Modifier.size(6.dp).clip(CircleShape).background(statusColor))
                         Text(
-                            displayTitle,
-                            style = PhoneMediaType.itemTitle.copy(fontWeight = FontWeight.SemiBold),
+                            text = statusText,
+                            style = PhoneMediaType.badge.copy(fontWeight = FontWeight.Medium),
+                            color = statusColor,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = sizeSummary,
+                            style = PhoneMediaType.badge.copy(fontFeatureSettings = "tnum"),
+                            color = colors.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
@@ -768,111 +772,119 @@ private fun MediaDownloadEntry(item: DownloadRecord, fallbackPoster: Any?, selec
                         if (resolution != null) {
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = colors.primary.copy(alpha = 0.12f),
+                                color = colors.primary.copy(alpha = 0.11f),
                             ) {
                                 Text(
-                                    resolution,
+                                    text = resolution,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
                                     style = PhoneMediaType.badge.copy(fontWeight = FontWeight.SemiBold),
                                     color = colors.primary,
+                                    maxLines = 1,
                                 )
                             }
                         }
                     }
-                    val metaText = if (item.complete) {
-                        val sizeStr = if (item.expectedSize > 0) readableSize(item.expectedSize) else readableSize(item.downloaded)
-                        "已下载 · $sizeStr"
-                    } else {
-                        buildString {
-                            append(mediaDownloadStatus(item))
-                            append(" · ${readableSize(item.downloaded)} / ${readableSize(item.expectedSize)}")
-                            speed?.takeIf { it > 0 }?.let { append(" · ${readableSize(it)}/s") }
-                        }
-                    }
-                    Text(
-                        metaText,
-                        style = PhoneMediaType.badge.copy(fontFeatureSettings = "tnum"),
-                        color = colors.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
                 }
                 if (!selecting) {
-                    if (item.complete) {
-                        FilledTonalIconButton(
-                            onClick = onOpen,
-                            enabled = !busy && item.localUri.isNotBlank(),
-                            modifier = Modifier.size(36.dp),
-                        ) {
-                            PhoneMediaIcon(R.drawable.media_ic_play_fill, "播放", Modifier.size(16.dp).offset(x = 1.dp))
-                        }
-                    } else if (item.status in setOf("queued", "running", "paused", "interrupted", "failed")) {
-                        val isFailed = item.status == "failed"
-                        FilledTonalIconButton(
-                            onClick = if (item.active) onPause else onResume,
-                            enabled = !busy,
-                            modifier = Modifier.size(36.dp),
-                        ) {
-                            PhoneMediaIcon(
-                                when {
-                                    item.active -> R.drawable.media_ic_pause
-                                    isFailed -> R.drawable.ic_refresh
-                                    else -> R.drawable.media_ic_play
-                                },
-                                when {
-                                    item.active -> "暂停下载"
-                                    isFailed -> "重试下载"
-                                    else -> "继续下载"
-                                },
-                                Modifier.size(16.dp),
-                            )
-                        }
-                    }
-                    IconButton(onMenu, enabled = !busy, modifier = Modifier.size(48.dp)) {
-                        PhoneMediaIcon(R.drawable.media_ic_dots_three_vertical, "下载操作", Modifier.size(18.dp))
+                    IconButton(onMenu, enabled = !busy, modifier = Modifier.size(44.dp)) {
+                        PhoneMediaIcon(
+                            R.drawable.media_ic_dots_three_vertical,
+                            "下载操作",
+                            Modifier.size(18.dp),
+                            tint = colors.onSurfaceVariant,
+                        )
                     }
                 }
             }
-            if (!item.complete && item.expectedSize > 0) {
-                val fraction = (item.downloaded.toDouble() / item.expectedSize).toFloat().coerceIn(0f, 0.99f)
-                val progressColor = downloadProgressColor(item.status, colors)
+            // Row 3: Progress bar + compact single-action pill (no giant round buttons!)
+            if (!item.complete || (!selecting && item.localUri.isNotBlank())) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().padding(end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    LinearProgressIndicator(
-                        progress = { fraction },
-                        modifier = Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(999.dp)),
-                        color = progressColor,
-                        trackColor = progressColor.copy(alpha = 0.16f),
-                        gapSize = 0.dp,
-                        drawStopIndicator = {},
-                    )
-                    Text(
-                        "${(fraction * 100).toInt()}%",
-                        style = PhoneMediaType.badge.copy(
-                            fontWeight = FontWeight.Medium,
-                            fontFeatureSettings = "tnum",
-                        ),
-                        color = colors.onSurfaceVariant,
-                    )
+                    if (!item.complete && item.expectedSize > 0) {
+                        val fraction = (item.downloaded.toDouble() / item.expectedSize).toFloat().coerceIn(0f, 0.99f)
+                        val progressColor = downloadProgressColor(item.status, colors)
+                        LinearProgressIndicator(
+                            progress = { fraction },
+                            modifier = Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(999.dp)),
+                            color = progressColor,
+                            trackColor = progressColor.copy(alpha = 0.16f),
+                            gapSize = 0.dp,
+                            drawStopIndicator = {},
+                        )
+                        Text(
+                            text = "${(fraction * 100).toInt()}%",
+                            style = PhoneMediaType.badge.copy(
+                                fontWeight = FontWeight.Medium,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = colors.onSurfaceVariant,
+                        )
+                    } else if (!item.complete && item.active) {
+                        LinearProgressIndicator(
+                            modifier = Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(999.dp)),
+                        )
+                    } else {
+                        Spacer(Modifier.weight(1f))
+                    }
+                    if (!selecting) {
+                        val actionSpec = when {
+                            item.complete -> Triple("播放", R.drawable.media_ic_play_fill, colors.primary to onOpen)
+                            item.active -> Triple("暂停", R.drawable.media_ic_pause, colors.primary to onPause)
+                            isFailed -> Triple("重试", R.drawable.ic_refresh, colors.error to onResume)
+                            item.status in setOf("queued", "running", "paused", "interrupted") ->
+                                Triple("继续", R.drawable.media_ic_play, colors.primary to onResume)
+                            else -> null
+                        }
+                        if (actionSpec != null) {
+                            val (label, iconRes, pair) = actionSpec
+                            val (tint, onAction) = pair
+                            Surface(
+                                onClick = onAction,
+                                enabled = !busy && (!item.complete || item.localUri.isNotBlank()),
+                                shape = RoundedCornerShape(999.dp),
+                                color = tint.copy(alpha = if (colors.background.luminance() > 0.5f) 0.11f else 0.18f),
+                                border = BorderStroke(0.5.dp, tint.copy(alpha = 0.28f)),
+                            ) {
+                                Row(
+                                    modifier = Modifier.heightIn(min = 32.dp).padding(horizontal = 12.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    PhoneMediaIcon(iconRes, null, Modifier.size(13.dp), tint = tint)
+                                    Text(
+                                        text = label,
+                                        style = PhoneMediaType.badge.copy(fontWeight = FontWeight.SemiBold),
+                                        color = tint,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
-            } else if (!item.complete && item.active && item.expectedSize <= 0) {
-                LinearProgressIndicator(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)))
             }
             if (item.error.isNotBlank()) {
                 Surface(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().padding(end = 8.dp),
                     shape = RoundedCornerShape(10.dp),
-                    color = colors.error.copy(alpha = 0.08f),
+                    color = colors.error.copy(alpha = if (colors.background.luminance() > 0.5f) 0.08f else 0.14f),
+                    border = BorderStroke(0.5.dp, colors.error.copy(alpha = 0.22f)),
                 ) {
-                    Text(
-                        io.github.kkwans.nasfilebrowser.ui.formatFriendlyDownloadError(item.error),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        style = PhoneMediaType.badge,
-                        color = colors.error,
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        PhoneMediaIcon(R.drawable.media_ic_info, null, Modifier.size(14.dp), tint = colors.error)
+                        Text(
+                            text = io.github.kkwans.nasfilebrowser.ui.formatFriendlyDownloadError(item.error),
+                            style = PhoneMediaType.badge,
+                            color = colors.error,
+                        )
+                    }
                 }
             }
         }

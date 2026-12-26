@@ -1261,8 +1261,13 @@ internal fun PhoneMediaRoute(
                 }, onConfirm = onDownload)
         }
         if (downloadDirectory) PhoneMediaDownloadDirectory(downloads) { downloadDirectory = false }
-        SnackbarHost(feedback, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 16.dp,
-            vertical = if (navigation.current == null && !io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout.current.useNavigationRail) 80.dp else 12.dp))
+        io.github.kkwans.nasfilebrowser.ui.FilewayGlassSnackbarHost(
+            feedback,
+            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(
+                horizontal = 16.dp,
+                vertical = if (navigation.current == null && !io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout.current.useNavigationRail) 80.dp else 16.dp,
+            ),
+        )
         } }
     }
     }

@@ -1189,28 +1189,12 @@ private tailrec fun Context.activity(): Activity? = when (this) {
                                 // range badge shares the shorter options row, not the six icons.
                                 val badgeOnOptionsRow = maxWidth < 360.dp
                                 val transport: @Composable RowScope.() -> Unit = {
-                                    Box(
-                                        modifier = Modifier.size(48.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Surface(
-                                            onClick = { touch(); model.togglePlayback() },
-                                            enabled = iconAlphaEnabled,
-                                            modifier = Modifier.size(40.dp),
-                                            shape = CircleShape,
-                                            color = if (useHostChrome) MaterialTheme.colorScheme.primaryContainer else Color.White.copy(alpha = 0.16f),
-                                            border = if (useHostChrome) null else BorderStroke(0.5.dp, Color.White.copy(alpha = 0.22f)),
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                FilewayIcon(
-                                                    if (state.playing) R.drawable.art_pause else R.drawable.art_play,
-                                                    if (state.playing) "暂停播放" else "开始播放",
-                                                    Modifier.size(22.dp),
-                                                    tint = if (useHostChrome) MaterialTheme.colorScheme.onPrimaryContainer else Color.White,
-                                                )
-                                            }
-                                        }
-                                    }
+                                    PlayerIcon(
+                                        if (state.playing) R.drawable.art_pause else R.drawable.art_play,
+                                        if (state.playing) "暂停播放" else "开始播放",
+                                        { touch(); model.togglePlayback() },
+                                        iconAlphaEnabled,
+                                    )
                                     PlayerIcon(
                                         R.drawable.ic_skip_next,
                                         "下一个视频",
@@ -3020,12 +3004,7 @@ private fun formatProgressAnnotated(text: String, baseColor: Color, baseSizeSp: 
 }
 
 @Composable private fun PlayerSnackbarHost(state: SnackbarHostState, modifier: Modifier = Modifier) {
-    SnackbarHost(state, modifier) { data ->
-        Snackbar(data, containerColor = FilewayTheme.colors.surfaceContainerHigh.copy(alpha = .92f),
-            contentColor = FilewayTheme.colors.onSurface, actionColor = FilewayTheme.colors.primary,
-            dismissActionContentColor = FilewayTheme.colors.onSurfaceVariant,
-            shape = RoundedCornerShape(12.dp))
-    }
+    FilewayGlassSnackbarHost(state, modifier, darkOverride = true)
 }
 
 private val PlaybackFrameSnapshotScope = kotlinx.coroutines.CoroutineScope(

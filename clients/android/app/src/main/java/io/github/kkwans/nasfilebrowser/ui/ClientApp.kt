@@ -84,10 +84,19 @@ import java.util.Locale
 @Composable fun ClientApp(model: ClientModel) {
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val predictive by PredictiveBackPreferences.observe(appContext).collectAsStateWithLifecycle()
-    CompositionLocalProvider(LocalPredictiveBackEnabled provides predictive) {
+    val uiState by model.state.collectAsStateWithLifecycle()
+    val windowLayout = LocalFilewayWindowLayout.current
+    val rootHaze = rememberHazeState()
+    val bottomBarVisible = uiState.connected && !windowLayout.useNavigationRail &&
+        uiState.destination.main != null && !uiState.searchDisplayed &&
+        uiState.destination.main != ClientMainDestination.MEDIA
+    val toastBottomClearance = if (bottomBarVisible) 84.dp else 16.dp
+    CompositionLocalProvider(LocalPredictiveBackEnabled provides predictive, LocalFilewayHazeState provides rootHaze) {
         Box(Modifier.fillMaxSize()) {
-            io.github.kkwans.nasfilebrowser.ui.adaptive.FilewayBackHost { ClientContent(model) }
-            FilewayFeedbackHost()
+            Box(Modifier.fillMaxSize().hazeSource(rootHaze)) {
+                io.github.kkwans.nasfilebrowser.ui.adaptive.FilewayBackHost { ClientContent(model) }
+            }
+            FilewayFeedbackHost(hazeState = rootHaze, bottomClearance = toastBottomClearance)
         }
     }
 }
@@ -988,10 +997,11 @@ private fun FilewayHazeContainer(
 private fun StartupRestoreScreen(state: ClientState, onCancel: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val profile = state.profile
-    val networkBadge = when (state.activeTransport ?: profile?.network) {
-        io.github.kkwans.nasfilebrowser.data.ConnectionMode.TAILNET -> "Tailscale 隧道"
-        io.github.kkwans.nasfilebrowser.data.ConnectionMode.DIRECT -> "直连"
-        null -> null
+    val networkBadge = when {
+        state.stage == "正在选择连接线路" && state.activeTransport == null -> "正在选择线路"
+        (state.activeTransport ?: profile?.network) == io.github.kkwans.nasfilebrowser.data.ConnectionMode.TAILNET -> "Tailscale 隧道"
+        (state.activeTransport ?: profile?.network) == io.github.kkwans.nasfilebrowser.data.ConnectionMode.DIRECT -> "直连"
+        else -> null
     }
     Box(
         modifier = Modifier
