@@ -78,6 +78,16 @@ private enum class TvCastAvatarStyle(val circle: Boolean) {
     CIRCLE(true),
 }
 
+private enum class TvEndAction(val autoPlayNext: Boolean) {
+    PAUSE(false),
+    AUTO_NEXT(true),
+}
+
+private val endActionLabels = mapOf(
+    TvEndAction.PAUSE to "播完暂停",
+    TvEndAction.AUTO_NEXT to "自动连播",
+)
+
 private val castAvatarLabels = mapOf(
     TvCastAvatarStyle.RECT to "圆角矩形",
     TvCastAvatarStyle.CIRCLE to "圆形",
@@ -100,6 +110,8 @@ internal fun TvPreferencesPanel(
                 model.setDisplayPreferences(display.copy(
                     fontPercent = defaults.display.fontPercent,
                     castAvatarCircle = defaults.display.castAvatarCircle,
+                    libraryColumns = defaults.display.libraryColumns,
+                    homeColumns = defaults.display.homeColumns,
                 ))
             }
             TvSettingsSection.MOTION -> model.setDisplayPreferences(display.resetMotion())
@@ -165,11 +177,17 @@ internal fun TvPreferencesPanel(
                     PreferenceChoices(castAvatarLabels, castAvatarStyle, remember { FocusRequester() }, title = "演职人员头像") {
                         model.setDisplayPreferences(display.copy(castAvatarCircle = it.circle))
                     }
-                    PreferenceSlider("界面字号", display.fontPercent, 90..115 step 5, "%", done) {
+                    PreferenceSlider("界面字号", display.fontPercent, 90..115 step 5, "%", done, save = {
                         model.setDisplayPreferences(display.copy(fontPercent = it))
-                    }
+                    })
                     PreferenceSlider("屏幕安全区", state.safePercent, 0..8, "%", done, model::setSafePercent)
                     PreferenceSlider("文件网格列数", state.gridColumns, 2..6, " 列", done, model::setColumns)
+                    PreferenceSlider("片库海报列数", if (display.libraryColumns == 0) 3 else display.libraryColumns, 3..8, " 列", done,
+                        save = { model.setDisplayPreferences(display.copy(libraryColumns = if (it == 3) 0 else it)) },
+                        format = { if (it == 3) "自动" else "$it 列" })
+                    PreferenceSlider("首页海报列数", if (display.homeColumns == 0) 4 else display.homeColumns, 4..9, " 列", done,
+                        save = { model.setDisplayPreferences(display.copy(homeColumns = if (it == 4) 0 else it)) },
+                        format = { if (it == 4) "自动" else "$it 列" })
                     TvOptionRow("校准屏幕边界", calibrate, Modifier.preferenceRule().focusRequester(calibration),
                         value = "查看安全区", destination = true, dense = true)
                 }
@@ -177,12 +195,12 @@ internal fun TvPreferencesPanel(
                     PreferenceChoices(modeLabels, display.motionMode, selectedMode) {
                         model.setDisplayPreferences(display.copy(motionMode = it))
                     }
-                    PreferenceSlider("动效速度", display.speedPercent, 60..160 step 10, "%", done) {
+                    PreferenceSlider("动效速度", display.speedPercent, 60..160 step 10, "%", done, save = {
                         model.setDisplayPreferences(display.copy(speedPercent = it))
-                    }
-                    PreferenceSlider("焦点放大", display.focusPercent, 100..105, "%", done) {
+                    })
+                    PreferenceSlider("焦点放大", display.focusPercent, 100..105, "%", done, save = {
                         model.setDisplayPreferences(display.copy(focusPercent = it))
-                    }
+                    })
                     PreferenceSwitch("背景淡入淡出", display.fadeBackground) {
                         model.setDisplayPreferences(display.copy(fadeBackground = it))
                     }
@@ -196,6 +214,10 @@ internal fun TvPreferencesPanel(
                 TvSettingsSection.PLAYBACK -> {
                     PreferenceChoices(pauseLabels, state.pauseInfoMode, selectedMode, title = "暂停信息",
                         onPreview = { previewMode = it }, onSelect = model::setPauseInfoMode)
+                    val endAction = if (display.autoPlayNext) TvEndAction.AUTO_NEXT else TvEndAction.PAUSE
+                    PreferenceChoices(endActionLabels, endAction, remember { FocusRequester() }, title = "播完后") {
+                        model.setDisplayPreferences(display.copy(autoPlayNext = it.autoPlayNext))
+                    }
                     PlaybackIndicators(model, state, done)
                     TvOptionRow("常驻位置", calibrate, Modifier.preferenceRule().focusRequester(calibration),
                         value = "分别调整两角", destination = true, dense = true)
@@ -527,7 +549,8 @@ private fun PreferenceSwitch(
 
 @Composable
 private fun PreferenceSlider(
-    label: String, value: Int, range: IntProgression, unit: String, done: () -> Unit, save: (Int) -> Unit,
+    label: String, value: Int, range: IntProgression, unit: String, done: () -> Unit,
+    save: (Int) -> Unit, format: ((Int) -> String)? = null,
 ) {
     val enabled = LocalTvInteractive.current
     val colors = if (LocalTvRibbonDark.current) TvRibbonColors.dark else TvRibbonColors.light
@@ -564,7 +587,7 @@ private fun PreferenceSlider(
             }
         }.semantics(mergeDescendants = true) {
             progressBarRangeInfo = ProgressBarRangeInfo(current.toFloat(), range.first.toFloat()..range.last.toFloat(), steps - 1)
-            stateDescription = "$current$unit"
+            stateDescription = format?.invoke(current) ?: "$current$unit"
             if (enabled) setProgress {
                 val before = current
                 update(((it - range.first) / range.step).roundToInt())
@@ -614,7 +637,7 @@ private fun PreferenceSlider(
             drawCircle(colors.accent, (7.5f + 2f * emphasis.value).dp.toPx(), thumb)
             if (focused) drawCircle(colors.onAccent, 3.dp.toPx(), thumb)
         })
-        Text("$current$unit", Modifier.width(valueWidth), color = colors.accent, style = labelStyle,
+        Text(format?.invoke(current) ?: "$current$unit", Modifier.width(valueWidth), color = colors.accent, style = labelStyle,
             textAlign = androidx.compose.ui.text.style.TextAlign.End)
     }
 }

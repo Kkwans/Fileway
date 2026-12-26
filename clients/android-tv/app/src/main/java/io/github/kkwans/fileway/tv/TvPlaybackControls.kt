@@ -20,7 +20,12 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
+import androidx.compose.ui.draw.clip
+import io.github.kkwans.nasfilebrowser.player.ActiveVideoOutput
+import io.github.kkwans.nasfilebrowser.player.PlayerState
+import io.github.kkwans.nasfilebrowser.player.renderedVideoFormat
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.*
@@ -119,6 +124,30 @@ internal fun tvSourceQuality(width: Int, height: Int, resolution: String?, dynam
         else -> null
     }
     return listOfNotNull(definition, range).joinToString(" ").ifBlank { null }
+}
+
+/** Confirmed active HDR output badge: source is HDR, display supports that HDR type, and not tone-mapped to SDR. */
+internal fun tvActiveHdrBadge(
+    player: PlayerState,
+    supportedHdrTypes: IntArray?,
+    sdrActive: Boolean,
+): String? {
+    if (sdrActive || !player.firstFrameRendered) return null
+    val types = supportedHdrTypes ?: return null
+    if (types.isEmpty()) return null
+    return when (renderedVideoFormat(player.videoOutput, player.firstFrameRendered)) {
+        ActiveVideoOutput.DOLBY_VISION ->
+            if (android.view.Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION in types) "Dolby Vision"
+            else if (android.view.Display.HdrCapabilities.HDR_TYPE_HDR10 in types) "HDR10"
+            else null
+        ActiveVideoOutput.HDR10 ->
+            if (android.view.Display.HdrCapabilities.HDR_TYPE_HDR10 in types ||
+                android.view.Display.HdrCapabilities.HDR_TYPE_HDR10_PLUS in types) "HDR10" else null
+        ActiveVideoOutput.HLG ->
+            if (android.view.Display.HdrCapabilities.HDR_TYPE_HLG in types) "HLG" else null
+        ActiveVideoOutput.HDR -> "HDR"
+        else -> null
+    }
 }
 
 internal class TvHudFocus {
@@ -258,7 +287,8 @@ internal fun TvPlaybackControls(
     onPrevious: () -> Unit, onNext: () -> Unit, onSources: () -> Unit,
     onPanel: (TvPlayerPage, Boolean, FocusRequester) -> Unit,
     onQuickAnchor: (TvPlayerPage, Rect) -> Unit, interactive: Boolean,
-    seekStepSeconds: Int, cue: TvSeekCue?, onDragging: (Boolean) -> Unit, modifier: Modifier = Modifier,
+    seekStepSeconds: Int, cue: TvSeekCue?, onDragging: (Boolean) -> Unit,
+    hdrBadge: String? = null, modifier: Modifier = Modifier,
 ) {
     val layout = LocalTvLayout.current
     val density = LocalDensity.current
@@ -308,12 +338,26 @@ internal fun TvPlaybackControls(
     Column(modifier.fillMaxWidth().padding(bottom = layout.playerVertical)
         .then(if (!interactive) Modifier.clearAndSetSemantics { } else Modifier)) {
         TvPlayerMainFrame(geo, seeker = {
-            key(focus) {
-                TvTimeline(position, duration, buffered, onSeek,
-                    Modifier.fillMaxWidth().padding(horizontal = layout.playerHorizontal)
-                        .focusRequester(focus.timeline).focusProperties { up = top; down = resume },
-                    cachedRanges, onSeekTo, seekStepSeconds, seekable && interactive, onToggle, cue, onDragging,
-                    mediaGeneration)
+            Column(Modifier.fillMaxWidth()) {
+                if (hdrBadge != null && !audio) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = layout.playerHorizontal, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.Start, verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.clip(RoundedCornerShape(6.dp))
+                            .background(Color(0x28E5B85C))
+                            .border(.75.dp, Color(0x88E5B85C), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 8.dp, vertical = 2.dp)) {
+                            Text(hdrBadge, style = tvTextStyle(11.5f, 15f, FontWeight.SemiBold),
+                                color = Color(0xFFF5D78E), maxLines = 1)
+                        }
+                    }
+                }
+                key(focus) {
+                    TvTimeline(position, duration, buffered, onSeek,
+                        Modifier.fillMaxWidth().padding(horizontal = layout.playerHorizontal)
+                            .focusRequester(focus.timeline).focusProperties { up = top; down = resume },
+                        cachedRanges, onSeekTo, seekStepSeconds, seekable && interactive, onToggle, cue, onDragging,
+                        mediaGeneration)
+                }
             }
         }, leftActions = {
             wing(if (series) "选集" else "队列", Art.drawable.fileway_ic_playlist_play,

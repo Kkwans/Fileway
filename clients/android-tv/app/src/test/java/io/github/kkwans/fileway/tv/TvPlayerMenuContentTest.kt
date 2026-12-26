@@ -23,8 +23,11 @@ class TvPlayerMenuContentTest {
         assertEquals(listOf(TvPlayerPage.RATIO, TvPlayerPage.HDR), opened)
         val catalogRows = rows(video.copy(catalogSource = true))
         assertEquals(listOf("RATIO", "HDR"), catalogRows.map { it.key })
-        assertEquals(false, catalogRows.last().enabled)
-        assertEquals("非 HDR", catalogRows.last().value)
+        assertEquals(true, catalogRows.last().enabled)
+        assertEquals("自动", catalogRows.last().value)
+        val sdrRows = tvPlayerSettingsRows(video.copy(catalogSource = true), PlayerState(firstFrameRendered = true, sourceDynamicRange = "SDR"), 0) {}
+        assertEquals(false, sdrRows.last().enabled)
+        assertEquals("非 HDR", sdrRows.last().value)
         val music = TvMediaState(file = file.copy(name = "song.flac", type = "audio"))
         assertEquals(emptyList<String>(), rows(music).map { it.key })
     }

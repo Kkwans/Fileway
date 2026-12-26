@@ -19,11 +19,16 @@ data class TvDisplayPreferences(
     val playerQueueListMode: Boolean = false,
     val playerEpisodeNumberMode: Boolean = false,
     val castAvatarCircle: Boolean = false,
+    val autoPlayNext: Boolean = false,
+    val libraryColumns: Int = 0, // 0 = auto, or 4..8
+    val homeColumns: Int = 0, // 0 = auto, or 5..9
 ) {
     internal fun normalized() = copy(
         fontPercent = fontPercent.roundStep(90, 115, 5),
         speedPercent = speedPercent.roundStep(60, 160, 10),
         focusPercent = focusPercent.coerceIn(100, 105),
+        libraryColumns = if (libraryColumns == 0) 0 else libraryColumns.coerceIn(4, 8),
+        homeColumns = if (homeColumns == 0) 0 else homeColumns.coerceIn(5, 9),
     )
 
     internal fun resetMotion(): TvDisplayPreferences =
@@ -32,6 +37,9 @@ data class TvDisplayPreferences(
             playerQueueListMode = playerQueueListMode,
             playerEpisodeNumberMode = playerEpisodeNumberMode,
             castAvatarCircle = castAvatarCircle,
+            autoPlayNext = autoPlayNext,
+            libraryColumns = libraryColumns,
+            homeColumns = homeColumns,
         )
 
     internal fun saveTo(store: SharedPreferences) {
@@ -46,6 +54,9 @@ data class TvDisplayPreferences(
             .putBoolean(PLAYER_QUEUE_LIST, playerQueueListMode)
             .putBoolean(PLAYER_EPISODE_NUMBERS, playerEpisodeNumberMode)
             .putBoolean(CAST_AVATAR_CIRCLE, castAvatarCircle)
+            .putBoolean(AUTO_PLAY_NEXT, autoPlayNext)
+            .putInt(LIBRARY_COLUMNS, libraryColumns)
+            .putInt(HOME_COLUMNS, homeColumns)
             .apply()
     }
 
@@ -60,6 +71,9 @@ data class TvDisplayPreferences(
         private const val PLAYER_QUEUE_LIST = "ui_player_queue_list_mode"
         private const val PLAYER_EPISODE_NUMBERS = "ui_player_episode_number_mode"
         private const val CAST_AVATAR_CIRCLE = "ui_cast_avatar_circle"
+        private const val AUTO_PLAY_NEXT = "ui_auto_play_next"
+        private const val LIBRARY_COLUMNS = "ui_library_columns"
+        private const val HOME_COLUMNS = "ui_home_columns"
 
         fun restore(values: Map<String, *>): TvDisplayPreferences {
             val defaults = TvDisplayPreferences()
@@ -74,6 +88,9 @@ data class TvDisplayPreferences(
                 playerQueueListMode = values[PLAYER_QUEUE_LIST] as? Boolean ?: defaults.playerQueueListMode,
                 playerEpisodeNumberMode = values[PLAYER_EPISODE_NUMBERS] as? Boolean ?: defaults.playerEpisodeNumberMode,
                 castAvatarCircle = values[CAST_AVATAR_CIRCLE] as? Boolean ?: defaults.castAvatarCircle,
+                autoPlayNext = values[AUTO_PLAY_NEXT] as? Boolean ?: defaults.autoPlayNext,
+                libraryColumns = values[LIBRARY_COLUMNS] as? Int ?: defaults.libraryColumns,
+                homeColumns = values[HOME_COLUMNS] as? Int ?: defaults.homeColumns,
             ).normalized()
         }
     }

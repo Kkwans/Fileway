@@ -32,6 +32,17 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.tv.material3.*
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import io.github.kkwans.fileway.design.R as Art
+import io.github.kkwans.fileway.tv.medialibrary.MediaArtwork
 import io.github.kkwans.nasfilebrowser.app.MediaKind
 import io.github.kkwans.nasfilebrowser.app.mediaKind
 import io.github.kkwans.nasfilebrowser.data.*
@@ -559,6 +570,78 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
         val showFileSummary = paused && !iconOnly && hudVisible && panel == null && catalog?.detail == null
         val showSummary = showCatalogSummary || showFileSummary
         if (showHeader && !side) TvPlayerScrim(hudVisible, interfaceState.pauseInfoMode.takeIf { showSummary })
+        val showEndedCover = !audio && !state.busy && playbackError == null && player.ended
+        val androidContext = LocalContext.current
+        if (showEndedCover) {
+            val endedArt = catalog?.detail?.card?.let { it.backdrop ?: it.artwork }?.let { catalog.art.forArtwork(it) }
+            Box(Modifier.matchParentSize().background(Color(0xFF0A0F12))) {
+                if (endedArt != null) {
+                    MediaArtwork(endedArt, model.imageLoader, Modifier.matchParentSize(), decorative = true)
+                } else {
+                    TvThumbnail(model, file, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                }
+                Box(Modifier.matchParentSize().background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        0f to Color(0x88080D10),
+                        .45f to Color(0x66080D10),
+                        1f to Color(0xE8080D10),
+                    )
+                ))
+                Column(Modifier.align(Alignment.Center).padding(bottom = 72.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(catalog?.title?.takeIf(String::isNotBlank) ?: file.name,
+                        style = tvTextStyle(26, 34, FontWeight.SemiBold), color = Color.White,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                        modifier = Modifier.widthIn(max = 720.dp).padding(horizontal = 32.dp))
+                    Box(Modifier.clip(CircleShape)
+                        .background(Color(0x66101B20))
+                        .border(.75.dp, Color.White.copy(alpha = .18f), CircleShape)
+                        .padding(horizontal = 14.dp, vertical = 4.dp)) {
+                        Text("已播放完毕", style = tvTextStyle(13.5f, 18f, FontWeight.Medium), color = Color.White.copy(alpha = .9f))
+                    }
+                }
+            }
+        }
+        var autoNextCancelled by remember(mediaEpoch, player.mediaGeneration) { mutableStateOf(false) }
+        var autoNextSeconds by remember(mediaEpoch, player.mediaGeneration) { mutableIntStateOf(0) }
+        val shouldAutoNext = showEndedCover && interfaceState.display.autoPlayNext &&
+            player.naturalEnd && available(1) && panel == null && sheet == null && !autoNextCancelled
+        LaunchedEffect(shouldAutoNext) {
+            if (!shouldAutoNext) {
+                autoNextSeconds = 0
+                return@LaunchedEffect
+            }
+            for (sec in 5 downTo 1) {
+                autoNextSeconds = sec
+                delay(1000)
+            }
+            autoNextSeconds = 0
+            travel(1)
+        }
+        if (shouldAutoNext && autoNextSeconds > 0) {
+            val nextLabel = if (series) "下一集" else "下一条"
+            Row(
+                Modifier.align(Alignment.BottomEnd)
+                    .padding(end = layout.playerHorizontal, bottom = layout.playerVertical + 132.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xE0101B20))
+                    .border(1.dp, Color.White.copy(alpha = .18f), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text("${autoNextSeconds} 秒后自动播放$nextLabel",
+                    style = tvTextStyle(15, 20, FontWeight.Medium), color = Color.White)
+                TvButton("立即播放", { autoNextCancelled = true; travel(1) })
+                TvButton("取消", { autoNextCancelled = true })
+            }
+        }
+        val activeHdrBadge = remember(player.videoOutput, player.firstFrameRendered, state.compatible, androidContext) {
+            val display = androidContext.getSystemService(android.hardware.display.DisplayManager::class.java)
+                ?.getDisplay(android.view.Display.DEFAULT_DISPLAY)
+            tvActiveHdrBadge(player, display?.hdrCapabilities?.supportedHdrTypes, state.compatible)
+        }
         if (showCatalogSummary && catalog != null) {
             val controlsReserve = with(LocalDensity.current) { controlsHeight.toDp() }.takeIf { it > 0.dp }
                 ?: (layout.playerVertical + 102.dp)
@@ -599,6 +682,7 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
                 interactive = panel == null && recovery == null,
                 modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { controlsHeight = it.height.toFloat() },
                 seekStepSeconds = interfaceState.seekStepSeconds,
+                hdrBadge = activeHdrBadge,
             )
         }
         TvPlaybackHeader(
@@ -630,13 +714,29 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
             ranges, ::seekDirect, interfaceState.seekStepSeconds, enabled = false, onToggle = ::togglePlayback,
         )
         if (sheet == null && panel == null && playbackError != null && !state.busy) Column(
-            Modifier.align(Alignment.Center).widthIn(max = 720.dp).background(TvPlayerDesign.surface, TvShape).padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(playbackError, color = MaterialTheme.colorScheme.error, style = tvTextStyle(18, 28))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Modifier.align(Alignment.Center).widthIn(min = 380.dp, max = 640.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color(0xEC101B20))
+                .border(1.dp, Color.White.copy(alpha = .16f), RoundedCornerShape(18.dp))
+                .padding(horizontal = 28.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Box(Modifier.size(44.dp).clip(CircleShape).background(Color(0x28F28B82)),
+                contentAlignment = Alignment.Center) {
+                Icon(painterResource(Art.drawable.fileway_ic_info), null, Modifier.size(24.dp),
+                    tint = Color(0xFFF28B82))
+            }
+            Text(playbackError, color = Color.White, style = tvTextStyle(18, 26, FontWeight.Medium),
+                textAlign = TextAlign.Center)
+            if (player.decoderRecovery != null) {
+                Text(player.decoderRecovery.orEmpty(), color = Color.White.copy(alpha = .72f),
+                    style = tvTextStyle(13.5f, 19f), textAlign = TextAlign.Center)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically) {
                 TvButton("重试", model.media::retry, Modifier.focusRequester(retry))
                 if (state.fileSource) TvButton("原生播放", { model.media.switchMode(TvHdrMode.NATIVE) })
-                if (state.sdrAvailable) TvButton("SDR 兼容", { model.media.switchMode(TvHdrMode.SDR) })
+                if (!state.compatible && (!state.fileSource || state.sdrAvailable)) TvButton("SDR 兼容", { model.media.switchMode(TvHdrMode.SDR) })
                 TvButton("返回", model.media::close)
             }
         }

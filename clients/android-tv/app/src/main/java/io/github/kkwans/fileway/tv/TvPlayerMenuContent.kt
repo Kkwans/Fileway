@@ -111,8 +111,13 @@ internal fun tvPlayerSettingsRows(
     return buildList {
         if (!audio) {
             add(destination(TvPlayerPage.RATIO, TvRatioLabels[resize]))
-            val confirmedNonHdr = state.info != null && !state.info.optBoolean("hdr") && !state.compatible
-            val hdrEnabled = state.fileSource && !confirmedNonHdr
+            val confirmedNonHdr = when {
+                state.compatible -> false
+                state.info != null -> !state.info.optBoolean("hdr")
+                player.firstFrameRendered && player.sourceDynamicRange == "SDR" -> true
+                else -> false
+            }
+            val hdrEnabled = !confirmedNonHdr
             add(destination(TvPlayerPage.HDR, if (hdrEnabled) state.mode.title else "非 HDR").copy(enabled = hdrEnabled))
         }
     }
@@ -1380,8 +1385,14 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
         TvReadoutMode.TOP_RIGHT -> "右上"
     }
 
-    val confirmedNonHdr = state.info != null && !state.info.optBoolean("hdr") && !state.compatible
-    val hdrAvailable = state.fileSource && !confirmedNonHdr
+    val confirmedNonHdr = when {
+        state.compatible -> false
+        state.info != null -> !state.info.optBoolean("hdr")
+        player.firstFrameRendered && player.sourceDynamicRange == "SDR" -> true
+        else -> false
+    }
+    val hdrAvailable = !confirmedNonHdr
+    val canSwitchSdr = !state.fileSource || state.sdrAvailable || android.os.Build.VERSION.SDK_INT >= 31
     val pictureRows = listOf(
         SettingRow("ratio", "画面比例", TvRatioLabels.mapIndexed { index, title ->
             Option("ratio/$index", title, resize == index) { onResize(index) }
@@ -1391,7 +1402,7 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
                 "hdr/${mode.name}",
                 mode.title,
                 selected = if (hdrAvailable) state.mode == mode else mode == TvHdrMode.NATIVE,
-                enabled = hdrAvailable && !state.busy && (mode != TvHdrMode.SDR || state.sdrAvailable),
+                enabled = hdrAvailable && !state.busy && (mode != TvHdrMode.SDR || canSwitchSdr),
             ) {
                 model.media.switchMode(mode)
             }
@@ -1417,6 +1428,14 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
                 model.setPauseInfoMode(mode)
             }
         }),
+        SettingRow("end", "播完后", listOf(
+            Option("end/pause", "播完暂停", !interfaceState.display.autoPlayNext) {
+                model.setDisplayPreferences(interfaceState.display.copy(autoPlayNext = false))
+            },
+            Option("end/next", "自动连播", interfaceState.display.autoPlayNext) {
+                model.setDisplayPreferences(interfaceState.display.copy(autoPlayNext = true))
+            },
+        )),
     )
     val readoutRows = listOf(
         SettingRow("timeKind", "时间内容", listOf(
@@ -2098,50 +2117,40 @@ internal fun tvAudioInfo(state: TvMediaState, player: PlayerState): String? {
     onBrowserBack: ((() -> Unit)?) -> Unit, subtitleLoading: Boolean, onSelectSubtitle: () -> Unit,
 ) {
     data class Location(val path: String, val wire: String, val row: String? = null)
-    data class Page(val cursor: String?, val result: ScopedSubtitlePage)
     val owner = model.context
     val source = state.file
     val mediaEpoch = model.media.controlEpoch
-    val api = remember(owner?.owner) { owner?.api?.let { ScopedSubtitleResources(it) } }
     val scope = rememberCoroutineScope()
-    val firstWire = remember(source?.mediaKey) {
-        val wire = source?.wirePath?.takeIf { it.isNotEmpty() }
-            ?: source?.path?.takeIf { '\uFFFD' !in it }?.let { SearchResult.encodePath(it) }
-        wire?.substringBeforeLast('/')?.ifBlank { "/" }?.let {
-            runCatching { ScopedSubtitleResources.canonicalWire(recentAccessWireIdentity(it)) }.getOrNull()
+    val firstWire = remember(source?.mediaKey, state.fileSource) {
+        if (!state.fileSource) "/"
+        else {
+            val wire = source?.wirePath?.takeIf { it.isNotEmpty() && !it.startsWith("/@catalog/") && !it.startsWith("/@ugreen/") }
+                ?: source?.path?.takeIf { it.isNotBlank() && '\uFFFD' !in it }?.let { SearchResult.encodePath(it) }
+            wire?.substringBeforeLast('/')?.ifBlank { "/" }?.let {
+                runCatching { recentAccessWireIdentity(it) }.getOrNull()
+            } ?: "/"
         }
     }
     var location by remember {
-        mutableStateOf(Location(if (firstWire == null) "/" else source?.path?.substringBeforeLast('/')?.ifBlank { "/" } ?: "/",
-            firstWire ?: "/"))
+        mutableStateOf(Location(if (firstWire == "/" || !state.fileSource) "/" else source?.path?.substringBeforeLast('/')?.ifBlank { "/" } ?: "/", firstWire))
     }
     val history = remember { mutableStateListOf<Location>() }
-    val pages = remember { mutableStateListOf<Page>() }
-    var pageIndex by remember { mutableIntStateOf(0) }
+    var entries by remember { mutableStateOf<List<ResourceRef>>(emptyList()) }
     var busy by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
     var generation by remember { mutableLongStateOf(0L) }
-    var worker by remember { mutableStateOf<Job?>(null) }
     fun isCurrent(token: Long, requested: Location) = generation == token && location == requested &&
         model.context === owner && model.media.controlEpoch == mediaEpoch && model.media.state.value.file?.mediaKey == source?.mediaKey
     fun message(failure: Exception): String = when ((failure as? ServiceException)?.status) {
         401 -> "登录已过期，请重新连接"
         403 -> "当前账号不能读取这个目录"
-        404 -> "目录或字幕接口不存在，请检查服务器"
-        409 -> "目录内容已变化，请重新读取"
-        501 -> "当前文件系统不支持安全字幕浏览"
+        404 -> "目录不存在，请返回上一级"
         else -> failure.message ?: "目录读取失败，请重试"
     }
-    fun fail(failure: Exception) {
-        val status = (failure as? ServiceException)?.status
-        if (status in setOf(401, 403, 404, 409, 501)) { pages.clear(); pageIndex = 0 }
-        error = message(failure)
-    }
     fun open(next: Location) {
-        worker?.cancel(); worker = null
         generation++
-        pages.clear(); pageIndex = 0
+        entries = emptyList()
         error = null
         busy = true
         location = next
@@ -2155,91 +2164,29 @@ internal fun tvAudioInfo(state: TvMediaState, player: PlayerState): String? {
     fun previous() {
         if (history.isNotEmpty()) open(history.removeAt(history.lastIndex))
     }
-    suspend fun readPage(client: ScopedSubtitleResources, wire: String, cursor: String?): ScopedSubtitlePage {
-        var attempts = 0
-        while (true) {
-            try { return client.page(wire, cursor) }
-            catch (failure: ServiceException) {
-                if (failure.status != 429 || attempts++ >= 2) throw failure
-                delay(150L * attempts)
-            }
-        }
-    }
-    suspend fun nextVisible(client: ScopedSubtitleResources, wire: String, first: String?): Page {
-        var cursor = first
-        var last: Page? = null
-        repeat(8) {
-            val page = Page(cursor, readPage(client, wire, cursor))
-            last = page
-            if (page.result.entries.isNotEmpty() || page.result.nextCursor == null) return page
-            cursor = page.result.nextCursor
-        }
-        return checkNotNull(last)
-    }
-    fun turnPage(next: Boolean) {
-        val client = api ?: return
-        if (busy || pages.isEmpty()) return
-        val currentIndex = pageIndex
-        val cached = if (next) currentIndex + 1 < pages.size else currentIndex > 0
-        val last = pages.last()
-        val cursor = if (cached) last.cursor else if (next) last.result.nextCursor else null
-        if (!cached && cursor == null) return
+    LaunchedEffect(owner?.owner, location.wire, refresh) {
         val requested = location
         val token = generation
-        busy = true; error = null
-        worker = scope.launch {
-            try {
-                // A cached page is only shown after the latest server cursor
-                // rechecks the account policy and directory identity.
-                val result = if (cached) Page(cursor, readPage(client, requested.wire, cursor)) else nextVisible(client, requested.wire, cursor)
-                if (!isCurrent(token, requested)) return@launch
-                if (cached) pageIndex = currentIndex + if (next) 1 else -1
-                else {
-                    pages.add(result)
-                    if (pages.size > 8) pages.removeAt(0)
-                    pageIndex = pages.lastIndex
-                }
-                focus.retarget(null)
-            } catch (failure: Exception) {
-                if (failure is CancellationException) throw failure
-                if (isCurrent(token, requested)) fail(failure)
-            } finally { if (isCurrent(token, requested)) busy = false }
-        }
-    }
-    LaunchedEffect(owner?.owner, location.wire, refresh, state.scopedSubtitlePages) {
-        val requested = location
-        val token = generation
-        if (owner == null || api == null) {
+        if (owner == null) {
             busy = false
-            error = "连接不可用"
-            return@LaunchedEffect
-        }
-        if (!state.scopedSubtitlePages) {
-            busy = false
-            error = "当前服务器未提供安全字幕目录，请更新服务器或检查文件系统"
+            error = "当前未连接到服务器，请先登录"
             return@LaunchedEffect
         }
         busy = true
         error = null
         try {
-            api.close(requested.wire)
-            val result = nextVisible(api, requested.wire, null)
-            if (isCurrent(token, requested)) { pages.clear(); pages.add(result); pageIndex = 0 }
+            val all = TvModel.directoryFiles(owner.api.request("GET", "/api/resources${requested.wire}"))
+            val filtered = all.filter { it.directory || isExternalSubtitle(it.name) }
+                .sortedWith(compareByDescending<ResourceRef> { it.directory }.thenBy { it.name.lowercase(Locale.ROOT) })
+            if (isCurrent(token, requested)) entries = filtered
         } catch (failure: Exception) {
             if (failure is CancellationException) throw failure
-            if (isCurrent(token, requested)) fail(failure)
+            if (isCurrent(token, requested)) {
+                entries = emptyList()
+                error = message(failure)
+            }
         } finally {
             if (isCurrent(token, requested)) busy = false
-        }
-    }
-    DisposableEffect(api, location.wire, state.scopedSubtitlePages) {
-        val client = api
-        val wire = location.wire
-        onDispose {
-            worker?.cancel()
-            if (client != null && state.scopedSubtitlePages) CoroutineScope(Dispatchers.IO).launch {
-                withTimeoutOrNull(2_000) { runCatching { client.close(wire) } }
-            }
         }
     }
     DisposableEffect(history.size, location.wire) {
@@ -2250,25 +2197,21 @@ internal fun tvAudioInfo(state: TvMediaState, player: PlayerState): String? {
     if (subtitleLoading) TvSubtitleStatus(state.subtitleLoadDetail,
         model.media.player.subtitleReadProgress.takeIf { player.subtitleLoading }, Modifier.padding(bottom = 8.dp), compact = true)
     if (delayedBusy(busy)) TvPlayerNote("正在读取目录…")
-    error?.let {
-        if (!state.scopedSubtitlePages) TvPlayerMessage(it, focus) else TvPlayerNote(it, error = true)
-    }
+    error?.let { TvPlayerNote(it, error = true) }
     val selected = model.media.player.importedSubtitleIdentity(player.selectedSubtitle)?.sourceKey
-    val shown = pages.getOrNull(pageIndex)?.result
-    val entries = shown?.entries.orEmpty()
     val rows = buildList<TvPlayerRow> {
-        if (state.scopedSubtitlePages && location.wire != "/") add(TvPlayerRow.Choice("parent", "上一级", icon = Art.drawable.fileway_ic_arrow_back,
+        if (location.wire != "/") add(TvPlayerRow.Choice("parent", "上一级", icon = Art.drawable.fileway_ic_arrow_back,
             selectable = false, enabled = !busy, action = {
                 if (history.isNotEmpty()) previous() else open(Location(location.path.substringBeforeLast('/').ifBlank { "/" },
                     location.wire.substringBeforeLast('/').ifBlank { "/" }, "parent"))
             }))
-        if (error != null && state.scopedSubtitlePages) add(TvPlayerRow.Choice("retry", "重试", selectable = false, action = {
+        if (error != null) add(TvPlayerRow.Choice("retry", "重试", selectable = false, action = {
             focus.retarget("retry")
-            worker?.cancel(); worker = null; generation++; pages.clear(); pageIndex = 0
+            generation++
+            entries = emptyList()
             refresh++
         }))
-        entries.forEach { entry ->
-            val file = entry.file
+        entries.forEach { file ->
             add(TvPlayerRow.Choice(
                 file.mediaKey, file.name, selected = !file.directory && selected == "external:${file.mediaKey}",
                 enabled = !busy && (file.directory || file.size > 0), icon = if (file.directory) Art.drawable.fileway_ic_folder else null,
@@ -2276,17 +2219,13 @@ internal fun tvAudioInfo(state: TvMediaState, player: PlayerState): String? {
                     if (file.directory) navigate(file.path, file.wirePath, file.mediaKey)
                     else {
                         onSelectSubtitle()
-                        model.media.selectScopedSubtitle(entry)
+                        model.media.selectExternalSubtitle(file)
                     }
                 },
             ))
         }
-        if (pageIndex > 0) add(TvPlayerRow.Choice("previous-page", "上一页", selectable = false, enabled = !busy, action = { turnPage(false) }))
-        if (shown?.nextCursor != null || pageIndex + 1 < pages.size) add(TvPlayerRow.Choice("next-page",
-            if (entries.isEmpty() && pageIndex == pages.lastIndex) "继续查找" else "下一页",
-            selectable = false, enabled = !busy, action = { turnPage(true) }))
     }
-    if (!busy && entries.isEmpty() && shown?.nextCursor == null && error == null) {
+    if (!busy && entries.isEmpty() && error == null) {
         if (rows.isEmpty()) TvPlayerMessage("此目录没有字幕或子文件夹", focus)
         else TvPlayerNote("此目录没有字幕或子文件夹")
     }
