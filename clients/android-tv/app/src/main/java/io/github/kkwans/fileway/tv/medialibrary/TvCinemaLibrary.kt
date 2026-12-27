@@ -51,9 +51,15 @@ internal fun CinemaChip(label: String, onClick: () -> Unit, modifier: Modifier =
 
 internal fun cinemaGridNeighbor(index: Int, size: Int, columns: Int, step: Int): Int {
     if (size == 0) return -1
-    val next = index + step
-    if (next in 0 until size) return next
-    return if (step == columns && index / columns < (size - 1) / columns) size - 1 else index
+    return when (step) {
+        1 -> if (index + 1 < size) index + 1 else (index / columns) * columns
+        -1 -> if (index > 0) index - 1 else minOf(columns - 1, size - 1)
+        else -> {
+            val next = index + step
+            if (next in 0 until size) next
+            else if (step == columns && index / columns < (size - 1) / columns) size - 1 else index
+        }
+    }
 }
 
 /** Remote intent is synchronous. Rendering, scrolling and physical focus may lag several key events. */
@@ -390,6 +396,7 @@ internal fun CinemaLibrary(
     totalCount: Int?, sort: List<TvMediaCategory>, selectedSort: String?, onSort: ((String) -> Unit)?,
     filtersActive: Boolean = false, onFilters: (() -> Unit)? = null, libraryColumnsOverride: Int = 0,
     onLibraryColumns: ((Int) -> Unit)? = null,
+    onUGreen: (() -> Unit)? = null,
     onMore: ((String) -> Unit)?, onRetry: ((String) -> Unit)?, navigation: @Composable () -> Unit,
     empty: @Composable (retryShelf: (() -> Unit)?) -> Unit,
 ) {
@@ -426,6 +433,17 @@ internal fun CinemaLibrary(
     val paused = catalog?.catalogPaused == true
     val awaiting = libraryAwaitingContent(catalog?.loading == true, catalog?.catalogCursor != null, catalog?.error)
     val sortButton = remember { FocusRequester() }
+    val ugreenButton = remember { FocusRequester() }
+    val filterButton = remember { FocusRequester() }
+    val densityButton = remember { FocusRequester() }
+    val rightTools = remember(onUGreen != null, onFilters != null, sort.isNotEmpty() && onSort != null) {
+        buildList<FocusRequester> {
+            if (onUGreen != null) add(ugreenButton)
+            if (onFilters != null) add(filterButton)
+            if (sort.isNotEmpty() && onSort != null) add(sortButton)
+            add(densityButton)
+        }
+    }
     val window = LocalWindowInfo.current
     val scope = rememberCoroutineScope()
     val prefetch = LocalLibraryRowPrefetch.current?.window
@@ -532,7 +550,15 @@ internal fun CinemaLibrary(
         if (from < 0) return false
         if (key == Key.DirectionUp && from < columns) {
             input.cancel()
-            if (hasTab) tab.requestFocus() else ribbon.requestTop()
+            val ratio = (from + 0.5f) / columns.coerceAtLeast(1)
+            val rightTarget = when {
+                ratio >= 0.85f -> rightTools.lastOrNull()
+                ratio >= 0.72f -> rightTools.getOrNull(rightTools.size - 2) ?: rightTools.lastOrNull()
+                ratio >= 0.58f -> rightTools.firstOrNull()
+                else -> null
+            }
+            if (rightTarget?.requestFocus() == true) return true
+            if (hasTab) tab.requestFocus() else ribbon.requestTopAt(ratio)
             return true
         }
         val step = when (key) {
@@ -594,27 +620,64 @@ internal fun CinemaLibrary(
                     Text("$totalCount 部", style = MediaType.secondary, color = colors.secondary)
                     Spacer(Modifier.padding(start = 10.dp).width(1.dp).height(16.dp).background(colors.secondary.copy(alpha = .3f)))
                 }
+                val cycleOrder = remember { listOf(0, 5, 6, 7, 8) }
+                if (onUGreen != null) {
+                    Spacer(Modifier.padding(horizontal = 4.dp).width(1.dp).height(16.dp).background(colors.secondary.copy(alpha = .3f)))
+                    TvRibbonAction(
+                        onUGreen,
+                        Modifier.focusRequester(ugreenButton).focusProperties {
+                            this.up = FocusRequester.Cancel
+                            right = rightTools.getOrNull(1) ?: FocusRequester.Default
+                        }.onPreviewKeyEvent { ev ->
+                            if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp) {
+                                ribbon.requestTopAt(0.72f); true
+                            } else false
+                        }.tvMediaReturnFocus("ugreen", "navigation"),
+                        quiet = true,
+                    ) {
+                        Icon(painterResource(Art.drawable.fileway_ic_server), null, Modifier.size(16.dp), tint = colors.accent)
+                        Spacer(Modifier.width(5.dp))
+                        Text("绿联影视", style = tvTextStyle(13.5f, 18f, FontWeight.Medium), color = colors.accent)
+                    }
+                }
                 if (onFilters != null) {
                     MediaIconAction(
                         if (filtersActive) "筛选（已启用）" else "筛选",
                         onFilters,
                         Art.drawable.fileway_ic_sliders,
-                        up.tvMediaReturnFocus("filters", "navigation"),
+                        Modifier.focusRequester(filterButton).onPreviewKeyEvent { ev ->
+                            if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp) {
+                                ribbon.requestTopAt(0.84f); true
+                            } else false
+                        }.tvMediaReturnFocus("filters", "navigation"),
                     )
                 }
                 if (sort.isNotEmpty() && onSort != null) TvRibbonAction({ sorting = true },
-                    up.focusRequester(sortButton).tvMediaReturnFocus("sort", "navigation"), quiet = true) {
+                    Modifier.focusRequester(sortButton).onPreviewKeyEvent { ev ->
+                        if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp) {
+                            ribbon.requestTopAt(0.90f); true
+                        } else false
+                    }.tvMediaReturnFocus("sort", "navigation"), quiet = true) {
                     Icon(painterResource(Art.drawable.fileway_ic_sort), null, Modifier.size(18.dp))
                     Spacer(Modifier.width(5.dp))
                     Text(sort.firstOrNull { it.id == selectedSort }?.label ?: "排序", style = MediaType.itemTitle)
                 }
-                val cycleOrder = remember { listOf(0, 5, 6, 7, 8) }
                 TvRibbonAction({
                     val idx = cycleOrder.indexOf(localColumns)
                     val next = cycleOrder[(idx + 1) % cycleOrder.size]
                     localColumns = next
                     onLibraryColumns?.invoke(next)
-                }, up.tvMediaReturnFocus("density", "navigation"), quiet = true) {
+                }, Modifier.focusRequester(densityButton).onPreviewKeyEvent { ev ->
+                    when {
+                        ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp -> {
+                            ribbon.requestTopAt(0.96f); true
+                        }
+                        ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionRight && hasTab -> {
+                            tab.requestFocus(); true
+                        }
+                        else -> false
+                    }
+                }.tvMediaReturnFocus("density", "navigation"), quiet = true) {
                     Icon(painterResource(Art.drawable.fileway_ic_layout_compact), null, Modifier.size(17.dp))
                     Spacer(Modifier.width(4.dp))
                     Text(if (localColumns == 0) "自动" else "${localColumns}列", style = tvTextStyle(13.5f, 18f, FontWeight.Medium))

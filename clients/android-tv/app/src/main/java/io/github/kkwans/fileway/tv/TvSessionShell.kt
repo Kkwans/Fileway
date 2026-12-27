@@ -84,7 +84,7 @@ internal fun TvSessionShell(model: TvModel, session: SessionContext, playing: Bo
     }
 
     val bridge = TvRibbonBridge(targets.getValue(selected), shell.enterRevision, bodyActive,
-        shell::focusRibbon, { openMedia(TvDestination.LIBRARY) }, hide, show,
+        shell::focusRibbon, shell::focusRibbonAt, { openMedia(TvDestination.LIBRARY) }, hide, show,
         longPressMillis = { model.state.value.detailsHoldMillis })
     val body = remember { FocusRequester() }
     var playbackReturn by remember(session, media) { mutableStateOf<(() -> Boolean)?>(null) }

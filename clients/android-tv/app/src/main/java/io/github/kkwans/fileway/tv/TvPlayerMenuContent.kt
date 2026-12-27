@@ -408,7 +408,7 @@ private val PlayerCardBorder = Color.White.copy(alpha = .09f)
         )
         TvPlayerPage.SYNC -> TvSubtitleSync(model.media, player.subtitleDelayMs, focus)
         TvPlayerPage.INFO -> TvPlayerInfo(model, state, player, cache, focus)
-        TvPlayerPage.EXTERNAL -> TvSubtitleFiles(model, state, player, focus, onBrowserBack,
+        TvPlayerPage.EXTERNAL -> TvSubtitleFiles(model, state, player, focus, onBack, onBrowserBack,
             subtitleLoading && operationErrors.isEmpty()) { onTrackOperation(TvPlayerPage.SUBTITLE) }
         TvPlayerPage.LOCAL_SUBTITLE -> TvLocalSubtitleBrowser(model.media, focus, onBack, onBrowserBack)
         else -> {
@@ -1479,10 +1479,10 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
                 Text(row.label, Modifier.width(68.dp * scale),
                     style = tvTextStyle(13.5f, 18f, FontWeight.Medium), color = TvPlayerDesign.text, maxLines = 1)
                 Row(
-                    Modifier.weight(1f).height(30.dp)
-                        .clip(RoundedCornerShape(9.dp))
+                    Modifier.weight(1f).height(26.dp)
+                        .clip(RoundedCornerShape(8.dp))
                         .background(Color(0x550A1316))
-                        .border(.75.dp, Color.White.copy(alpha = .08f), RoundedCornerShape(9.dp))
+                        .border(.75.dp, Color.White.copy(alpha = .08f), RoundedCornerShape(8.dp))
                         .padding(2.dp),
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1514,8 +1514,8 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
                 mod.clip(cardShape)
                     .background(Color(0x45122024))
                     .border(.75.dp, Color.White.copy(alpha = .09f), cardShape)
-                    .padding(horizontal = 14.dp, vertical = 9.dp),
-                verticalArrangement = Arrangement.spacedBy(7.dp),
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text("画面与播放", style = tvTextStyle(11.5f, 15f, FontWeight.Medium), color = TvPlayerDesign.accent.copy(alpha = .85f))
                 pictureRows.forEachIndexed { idx, row ->
@@ -1529,8 +1529,8 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
                 mod.clip(cardShape)
                     .background(Color(0x45122024))
                     .border(.75.dp, Color.White.copy(alpha = .09f), cardShape)
-                    .padding(horizontal = 14.dp, vertical = 9.dp),
-                verticalArrangement = Arrangement.spacedBy(7.dp),
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text("常驻读数", style = tvTextStyle(11.5f, 15f, FontWeight.Medium), color = TvPlayerDesign.accent.copy(alpha = .85f))
                 readoutRows.forEachIndexed { idx, row ->
@@ -2114,7 +2114,7 @@ internal fun tvAudioInfo(state: TvMediaState, player: PlayerState): String? {
 
 @Composable private fun ColumnScope.TvSubtitleFiles(
     model: TvModel, state: TvMediaState, player: PlayerState, focus: TvPlayerPanelFocus,
-    onBrowserBack: ((() -> Unit)?) -> Unit, subtitleLoading: Boolean, onSelectSubtitle: () -> Unit,
+    onBack: () -> Unit, onBrowserBack: ((() -> Unit)?) -> Unit, subtitleLoading: Boolean, onSelectSubtitle: () -> Unit,
 ) {
     data class Location(val path: String, val wire: String, val row: String? = null)
     val owner = model.context
@@ -2193,41 +2193,51 @@ internal fun tvAudioInfo(state: TvMediaState, player: PlayerState): String? {
         onBrowserBack(if (history.isNotEmpty()) ::previous else null)
         onDispose { onBrowserBack(null) }
     }
-    TvPlayerNote(location.path)
-    if (subtitleLoading) TvSubtitleStatus(state.subtitleLoadDetail,
-        model.media.player.subtitleReadProgress.takeIf { player.subtitleLoading }, Modifier.padding(bottom = 8.dp), compact = true)
-    if (delayedBusy(busy)) TvPlayerNote("正在读取目录…")
-    error?.let { TvPlayerNote(it, error = true) }
     val selected = model.media.player.importedSubtitleIdentity(player.selectedSubtitle)?.sourceKey
-    val rows = buildList<TvPlayerRow> {
-        if (location.wire != "/") add(TvPlayerRow.Choice("parent", "上一级", icon = Art.drawable.fileway_ic_arrow_back,
-            selectable = false, enabled = !busy, action = {
-                if (history.isNotEmpty()) previous() else open(Location(location.path.substringBeforeLast('/').ifBlank { "/" },
-                    location.wire.substringBeforeLast('/').ifBlank { "/" }, "parent"))
-            }))
-        if (error != null) add(TvPlayerRow.Choice("retry", "重试", selectable = false, action = {
-            focus.retarget("retry")
-            generation++
-            entries = emptyList()
-            refresh++
-        }))
+    val tiles = buildList {
+        if (error != null) {
+            add(TvSubtitleTile("retry", "重试", icon = Art.drawable.fileway_ic_refresh) {
+                focus.retarget("retry")
+                generation++
+                entries = emptyList()
+                refresh++
+            })
+        }
         entries.forEach { file ->
-            add(TvPlayerRow.Choice(
-                file.mediaKey, file.name, selected = !file.directory && selected == "external:${file.mediaKey}",
-                enabled = !busy && (file.directory || file.size > 0), icon = if (file.directory) Art.drawable.fileway_ic_folder else null,
-                selectable = !file.directory, destination = file.directory, action = {
-                    if (file.directory) navigate(file.path, file.wirePath, file.mediaKey)
-                    else {
-                        onSelectSubtitle()
-                        model.media.selectExternalSubtitle(file)
-                    }
-                },
-            ))
+            add(TvSubtitleTile(
+                key = file.mediaKey,
+                title = file.name,
+                directory = file.directory,
+                selected = !file.directory && selected == "external:${file.mediaKey}",
+                enabled = !busy && (file.directory || file.size > 0),
+            ) {
+                if (file.directory) navigate(file.path, file.wirePath, file.mediaKey)
+                else {
+                    onSelectSubtitle()
+                    model.media.selectExternalSubtitle(file)
+                }
+            })
         }
     }
-    if (!busy && entries.isEmpty() && error == null) {
-        if (rows.isEmpty()) TvPlayerMessage("此目录没有字幕或子文件夹", focus)
-        else TvPlayerNote("此目录没有字幕或子文件夹")
+    if (subtitleLoading) TvSubtitleStatus(state.subtitleLoadDetail,
+        model.media.player.subtitleReadProgress.takeIf { player.subtitleLoading }, Modifier.padding(bottom = 6.dp), compact = true)
+    key(location.wire) {
+        TvSubtitleBrowserGrid(
+            title = "服务器字幕",
+            pathLabel = location.path,
+            countLabel = if (!busy && error == null) "${entries.size} 项" else null,
+            tiles = tiles,
+            focus = focus,
+            onBack = {
+                if (history.isNotEmpty()) previous()
+                else if (location.wire != "/") open(Location(location.path.substringBeforeLast('/').ifBlank { "/" },
+                    location.wire.substringBeforeLast('/').ifBlank { "/" }, "parent"))
+                else onBack()
+            },
+            statusText = if (delayedBusy(busy)) "正在读取…" else null,
+            errorText = error,
+            emptyText = "此目录没有字幕或子文件夹",
+            modifier = Modifier.weight(1f),
+        )
     }
-    key(location.wire) { TvPlayerChoiceList(rows, focus, Modifier.weight(1f)) }
 }

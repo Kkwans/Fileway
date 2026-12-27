@@ -211,6 +211,7 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
                 .put("homeColumns", ui.display.homeColumns)
                 .put("speedPercent", ui.display.speedPercent).put("focusPercent", ui.display.focusPercent)
                 .put("fadeBackground", ui.display.fadeBackground).put("rotateHome", ui.display.rotateHome)
+                .put("homeRotateSeconds", ui.display.homeRotateSeconds)
                 .put("transparency", ui.display.transparency)
                 .put("clockAlways", ui.clockAlways).put("speedAlways", ui.speedAlways)
                 .put("clockDisplay", ui.clockDisplay.name).put("speedDisplay", ui.speedDisplay.name)
@@ -418,6 +419,11 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
                     model.state.value.display.copy(rotateHome = p.get("value") as? Boolean ?: error("首页自动轮播设置无效")))
                 "transparency" -> model.setDisplayPreferences(
                     model.state.value.display.copy(transparency = p.get("value") as? Boolean ?: error("面板透明效果设置无效")))
+                "homeRotateSeconds" -> {
+                    val value = p.getInt("value")
+                    require(value in 5..30)
+                    model.setDisplayPreferences(model.state.value.display.copy(homeRotateSeconds = value))
+                }
                 "seekStepSeconds"->{val value=p.getInt("value");require(value in 3..30);model.setSeekStep(value)}
                 "controlsTimeoutSeconds"->{val value=p.getInt("value");require(value in 2..30);model.setControlsTimeout(value)}
                 "detailsHoldMillis"->{val value=p.getInt("value");require(value in 500..2000);model.setDetailsHold(value)}

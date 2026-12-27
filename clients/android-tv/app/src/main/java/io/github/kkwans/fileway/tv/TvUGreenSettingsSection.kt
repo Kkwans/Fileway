@@ -1,7 +1,8 @@
 package io.github.kkwans.fileway.tv
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -13,9 +14,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
-import io.github.kkwans.nasfilebrowser.data.MediaReadResult
-import io.github.kkwans.nasfilebrowser.data.MediaWriteJournal
 import io.github.kkwans.nasfilebrowser.data.MediaLibraryRepository
+import io.github.kkwans.nasfilebrowser.data.MediaReadResult
 import io.github.kkwans.nasfilebrowser.data.UGreenConnection
 import io.github.kkwans.nasfilebrowser.data.normalizeUGreenEndpoint
 import kotlinx.coroutines.launch
@@ -28,8 +28,8 @@ internal fun TvUGreenSettingsSection(model: TvModel) {
     }
     val repo = repoState
     if (repo == null) {
-        TvSettingsGroup("绿联云影视") {
-            Text("请先登录栖卷服务器后再配置绿联影视源。", style = MaterialTheme.typography.bodyMedium,
+        TvSettingsGroup("连接状态") {
+            Text("请先登录栖卷服务器", style = MaterialTheme.typography.bodyMedium,
                 color = LocalTvSurfaces.current.secondaryText)
         }
         return
@@ -76,12 +76,10 @@ internal fun TvUGreenSettingsSection(model: TvModel) {
                 } else if (result.error.status == 403) {
                     deviceSessionReadOnly = true
                     healthyLibraryCount = null
-                    feedback = "当前为扫码设备会话，无法在电视上修改服务端绿联凭据，请在手机端或网页端配置。"
-                    isError = false
                 } else {
                     deviceSessionReadOnly = false
                     healthyLibraryCount = null
-                    feedback = "无法读取绿联连接配置，请检查网络或稍后重试。"
+                    feedback = "读取配置失败"
                     isError = true
                 }
             }
@@ -92,30 +90,31 @@ internal fun TvUGreenSettingsSection(model: TvModel) {
     LaunchedEffect(repo) { refreshStatus() }
 
     val statusText = when {
-        loading -> "正在检测绿联连接…"
-        healthyLibraryCount != null -> "已连接 · 可访问 $healthyLibraryCount 个媒体库"
-        connection?.configured == true -> "已保存配置，暂无法连接绿联服务"
-        deviceSessionReadOnly -> "设备会话仅支持浏览已配置的绿联影视"
-        else -> "尚未配置"
+        loading -> "正在检测…"
+        healthyLibraryCount != null -> "已连接 · $healthyLibraryCount 个媒体库"
+        connection?.configured == true -> "连接异常"
+        deviceSessionReadOnly -> "仅支持浏览"
+        else -> "未配置"
     }
-    val statusColor = when {
-        healthyLibraryCount != null -> MaterialTheme.colorScheme.primary
-        isError -> MaterialTheme.colorScheme.error
-        else -> LocalTvSurfaces.current.secondaryText
+    val dotColor = when {
+        healthyLibraryCount != null -> Color(0xFF4CD99A)
+        loading -> Color(0xFFF2C96B)
+        isError || connection?.configured == true -> MaterialTheme.colorScheme.error
+        else -> LocalTvSurfaces.current.secondaryText.copy(alpha = .5f)
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TvSettingsGroup("连接状态") {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(statusText, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = statusColor)
-                TvButton("刷新状态", { scope.launch { refreshStatus() } }, enabled = !loading && !busy)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.size(9.dp).clip(CircleShape).background(dotColor))
+                Text(statusText, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                    color = if (healthyLibraryCount != null) MaterialTheme.colorScheme.onSurface else LocalTvSurfaces.current.secondaryText)
+                TvButton("刷新", { scope.launch { refreshStatus() } }, enabled = !loading && !busy)
             }
-            Text("连通正常时，片库顶部会自动出现「栖卷影视 / 绿联影视」切换入口。",
-                style = MaterialTheme.typography.bodyMedium, color = LocalTvSurfaces.current.secondaryText)
             feedback?.let { message ->
-                Text(message, style = MaterialTheme.typography.bodyMedium,
-                    color = if (isError) MaterialTheme.colorScheme.error else LocalTvSurfaces.current.secondaryText)
+                Text(message, style = MaterialTheme.typography.bodySmall,
+                    color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
             }
         }
 
@@ -128,41 +127,46 @@ internal fun TvUGreenSettingsSection(model: TvModel) {
                 username.isNotBlank() &&
                 (password.isNotBlank() || connection?.configured == true)
 
-            TvSettingsGroup("绿联云连接配置") {
-                Text("移动光标到输入框后按确定键再弹出键盘，也可直接用手机遥控同步输入。",
-                    style = MaterialTheme.typography.bodySmall, color = LocalTvSurfaces.current.secondaryText)
-                TvField(
-                    label = "绿联云 IP 地址",
-                    value = host,
-                    onValueChange = { host = it },
-                    placeholder = "例如 192.168.5.110（无需填写 http://）",
-                )
+            TvSettingsGroup("服务配置") {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TvField(
+                        label = "绿联云 IP 地址",
+                        value = host,
+                        onValueChange = { host = it },
+                        modifier = Modifier.weight(0.72f),
+                        placeholder = "192.168.5.110",
+                    )
                     TvField(
                         label = "端口",
                         value = port,
                         onValueChange = { port = it.filter(Char::isDigit).take(5) },
-                        modifier = Modifier.width(160.dp),
+                        modifier = Modifier.weight(0.28f),
                         options = KeyboardOptions(keyboardType = KeyboardType.Number),
                         placeholder = "9443",
                     )
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     TvField(
                         label = "账号",
                         value = username,
                         onValueChange = { username = it },
                         modifier = Modifier.weight(1f),
-                        placeholder = "绿联云管理员账号",
+                        placeholder = "绿联云账号",
+                    )
+                    TvField(
+                        label = "密码",
+                        value = password,
+                        onValueChange = { password = it },
+                        modifier = Modifier.weight(1f),
+                        password = true,
+                        placeholder = if (connection?.configured == true) "留空不修改" else "输入密码",
                     )
                 }
-                TvField(
-                    label = "密码",
-                    value = password,
-                    onValueChange = { password = it },
-                    password = true,
-                    placeholder = if (connection?.configured == true) "留空保持原密码不变" else "输入绿联云密码",
-                )
-                TvOptionRow("允许自签名 HTTPS 证书", { insecure = !insecure }, selected = insecure, dense = true)
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.weight(1f)) {
+                        TvOptionRow("允许自签名 HTTPS", { insecure = !insecure }, selected = insecure, dense = true)
+                    }
                     TvButton(if (busy) "正在保存…" else "保存并测试", {
                         val (cleanHost, cleanPort) = normalizedPreview ?: return@TvButton
                         busy = true
@@ -181,27 +185,27 @@ internal fun TvUGreenSettingsSection(model: TvModel) {
                                             if (checked.value) {
                                                 val libs = repo.ugreenLibraries()
                                                 healthyLibraryCount = (libs as? MediaReadResult.Success)?.value?.size ?: 0
-                                                feedback = "连接成功！现在可以在片库切换「绿联影视」。"
+                                                feedback = "已连接"
                                                 isError = false
                                             } else {
                                                 healthyLibraryCount = null
-                                                feedback = "配置已保存，但绿联服务检查未通过，请确认 IP、端口与账号密码。"
+                                                feedback = "连接未通过，请核对地址与账号密码"
                                                 isError = true
                                             }
                                         }
                                         is MediaReadResult.Failure -> {
                                             healthyLibraryCount = null
-                                            feedback = "配置已保存，但检查绿联服务失败，请稍后重试。"
+                                            feedback = "检查失败，请重试"
                                             isError = true
                                         }
                                     }
                                 }
                                 is MediaReadResult.Failure -> {
                                     feedback = when (saved.error.status) {
-                                        403 -> "当前为扫码设备会话，无权修改服务端绿联配置。"
-                                        400 -> "IP 地址或端口格式无效，请检查后重试。"
-                                        409 -> "配置已被其他设备更新，请点击「刷新状态」后重试。"
-                                        else -> "保存失败，请检查绿联云 IP、端口、账号与密码。"
+                                        403 -> "当前设备无修改权限"
+                                        400 -> "IP 或端口格式无效"
+                                        409 -> "配置已变更，请刷新后重试"
+                                        else -> "保存失败，请核对地址与账号密码"
                                     }
                                     isError = true
                                 }

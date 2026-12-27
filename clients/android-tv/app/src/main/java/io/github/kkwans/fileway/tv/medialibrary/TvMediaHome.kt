@@ -72,6 +72,7 @@ fun TvMediaHome(
     onFilters: (() -> Unit)? = null,
     libraryColumns: Int = 0,
     onLibraryColumns: ((Int) -> Unit)? = null,
+    onUGreen: (() -> Unit)? = null,
     navigation: @Composable () -> Unit = {},
 ) {
     val catalog = state.shelves.firstOrNull { it.id == "catalog" }
@@ -86,7 +87,7 @@ fun TvMediaHome(
             if (cold && (!libraryOnly || state.categories.isEmpty() || state.loading)) TvLoadingSkeleton(skeleton)
             else if (libraryOnly) CinemaLibrary(state, catalog, imageLoader, onItem, onCategory, scrollState,
                 totalCount, sortOptions, selectedSort, onSort, filtersActive, onFilters, libraryColumns,
-                onLibraryColumns, onMoreShelf, onRetryShelf, navigation) { retryShelf ->
+                onLibraryColumns, onUGreen, onMoreShelf, onRetryShelf, navigation) { retryShelf ->
                 val category = state.categories.firstOrNull { it.id == state.selectedCategory && it.id != "all" }
                 val description = if (category != null && state.error == null) state.copy(
                     emptyTitle = "这个分类还没有内容。", emptyMessage = "当前分类为“${category.label}”，可切换分类或调整筛选条件。"
@@ -174,13 +175,13 @@ internal fun cinemaBands(state: TvMediaHomeState): List<CinemaBand> = buildList 
     fun addUnique(band: CinemaBand) {
         if (seen.add(band.id)) add(band)
     }
-    if (state.continuing.isNotEmpty()) addUnique(CinemaBand(TvMediaShelf("continue", "继续观看",
-        state.continuing.map { it.item }, state.continueLoading, state.continueError, state.continueHasMore),
-        resume = state.continuing))
     val recent = state.rows.firstOrNull { it.rowId == MediaCatalogRowId.RECENTLY_ADDED && it.items.isNotEmpty() }
     if (recent != null) addUnique(CinemaBand(TvMediaShelf("recent", "新入库", recent.items, recent.loading,
         recent.error, recent.hasMore), recent.rowId))
     else if (state.featured.isNotEmpty()) addUnique(CinemaBand(TvMediaShelf("recent", "新入库", state.featured)))
+    if (state.continuing.isNotEmpty()) addUnique(CinemaBand(TvMediaShelf("continue", "继续观看",
+        state.continuing.map { it.item }, state.continueLoading, state.continueError, state.continueHasMore),
+        resume = state.continuing))
     state.shelves.filter { it.items.isNotEmpty() && it.id != "catalog" }.forEach { addUnique(CinemaBand(it)) }
     state.rows.firstOrNull { it.rowId == MediaCatalogRowId.FAVORITES && it.items.isNotEmpty() }?.let {
         addUnique(CinemaBand(TvMediaShelf("favorites", "我的收藏", it.items, it.loading, it.error, it.hasMore), it.rowId,
@@ -254,8 +255,11 @@ private fun CinemaHome(
     val windowFocused = LocalWindowInfo.current.isWindowFocused
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     var pointerAt by remember { mutableLongStateOf(0L) }
-    val rotate = autoRotate && !ribbon.bodyActive && !LocalTvMotion.current.reduced && enabled &&
-        windowFocused && lifecycle == Lifecycle.State.RESUMED && count > 1
+    var lastKeyAt by remember { mutableLongStateOf(0L) }
+    val rotateSeconds = LocalTvDisplay.current.homeRotateSeconds.coerceIn(5, 30)
+    val rotate = autoRotate && !LocalTvMotion.current.reduced && enabled &&
+        windowFocused && lifecycle == Lifecycle.State.RESUMED && count > 1 &&
+        focusZone != CinemaHomeZone.ACTIONS
     fun cancelHold() {
         held?.let { guard?.suppress(it.press) }
         held = null
@@ -297,7 +301,11 @@ private fun CinemaHome(
         val currentIdx = input.index(focused ?: TvMediaFocusTarget(selection ?: id, band.origin), from::find)
         if (showTail && from.id == band.id && currentIdx == count - 1 && step > 0 && input.pending == null) {
             favoriteTail.requestFocus()
-        } else if (currentIdx >= 0) move(from, currentIdx + step)
+        } else if (currentIdx >= 0) {
+            val size = from.shelf.items.size
+            val next = if (size > 0) (currentIdx + step + size) % size else 0
+            move(from, next)
+        }
     }
     fun vertical(up: Boolean) {
         val from = targetBand()
@@ -307,7 +315,16 @@ private fun CinemaHome(
             CinemaHomeMove.ACTIONS -> move(from, at, actions = true)
             CinemaHomeMove.TABS -> focusTab(from)
             CinemaHomeMove.CARD -> move(from, at)
-            CinemaHomeMove.RIBBON -> { input.cancel(); pendingZone = null; ribbon.requestTop() }
+            CinemaHomeMove.RIBBON -> {
+                input.cancel()
+                pendingZone = null
+                val ratio = if (currentZone == CinemaHomeZone.TABS && bands.isNotEmpty()) {
+                    ((row + 0.5f) / bands.size) * 0.65f
+                } else {
+                    ((at - first + 0.5f) / columns.coerceAtLeast(1)).coerceIn(0f, 1f)
+                }
+                ribbon.requestTopAt(ratio)
+            }
             CinemaHomeMove.STAY -> Unit
         }
     }
@@ -342,11 +359,17 @@ private fun CinemaHome(
         }
         if (pending != null) input.settle(pending)
     }
-    LaunchedEffect(rotate, band.id, id, count, pointerAt) {
+    LaunchedEffect(rotate, band.id, id, count, rotateSeconds, pointerAt, lastKeyAt) {
         if (rotate) {
-            delay(8000)
-            selection = band.keyAt((index + 1) % count)
-            binding?.onOpen?.invoke(band.keyAt((index + 1) % count), band.origin)
+            delay(rotateSeconds * 1000L)
+            val next = (index + 1) % count
+            if (ribbon.bodyActive && focusZone == CinemaHomeZone.CARD) {
+                move(band, next)
+            } else {
+                selection = band.keyAt(next)
+                positions[band.id] = next
+                binding?.onOpen?.invoke(band.keyAt(next), band.origin)
+            }
         }
     }
     if (band.row == MediaCatalogRowId.FAVORITES) {
@@ -407,6 +430,7 @@ private fun CinemaHome(
         if (!active) return@onPreviewKeyEvent false
         val native = event.nativeKeyEvent
         val down = event.type == KeyEventType.KeyDown
+        if (down) lastKeyAt = native.eventTime
         val target = input.pending ?: focused
         val currentZone = pendingZone ?: focusZone
         val actions = currentZone == CinemaHomeZone.ACTIONS
@@ -424,7 +448,8 @@ private fun CinemaHome(
                     cancelHold()
                     val step = if (event.key == Key.DirectionLeft) -1 else 1
                     if (currentZone == CinemaHomeZone.TABS) {
-                        bands.getOrNull(row + step)?.let(::focusTab)
+                        val nextRow = (row + step + bands.size) % bands.size
+                        focusTab(bands[nextRow])
                     } else {
                         horizontal(step)
                     }

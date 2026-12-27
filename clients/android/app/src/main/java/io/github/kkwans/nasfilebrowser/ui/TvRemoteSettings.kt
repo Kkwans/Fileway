@@ -317,7 +317,8 @@ private fun TvSettingsDetailPage(
                             slider("speedPercent", "动效速度", 6..16, "%", 10)
                             slider("focusPercent", "焦点放大", 100..105, "%")
                             toggle("fadeBackground", "背景淡入淡出", true)
-                            toggle("rotateHome", "首页自动轮播")
+                            toggle("rotateHome", "首页自动轮播", true)
+                            slider("homeRotateSeconds", "自动轮播间隔", 1..6, " 秒", 5)
                             toggle("transparency", "面板透明效果", true)
                         }
                     }

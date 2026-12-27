@@ -14,7 +14,8 @@ data class TvDisplayPreferences(
     val speedPercent: Int = 100,
     val focusPercent: Int = 103,
     val fadeBackground: Boolean = true,
-    val rotateHome: Boolean = false,
+    val rotateHome: Boolean = true,
+    val homeRotateSeconds: Int = 10,
     val transparency: Boolean = true,
     val playerQueueListMode: Boolean = false,
     val playerEpisodeNumberMode: Boolean = false,
@@ -27,6 +28,7 @@ data class TvDisplayPreferences(
         fontPercent = fontPercent.roundStep(90, 115, 5),
         speedPercent = speedPercent.roundStep(60, 160, 10),
         focusPercent = focusPercent.coerceIn(100, 105),
+        homeRotateSeconds = homeRotateSeconds.roundStep(5, 30, 5),
         libraryColumns = if (libraryColumns == 0) 0 else libraryColumns.coerceIn(4, 8),
         homeColumns = if (homeColumns == 0) 0 else homeColumns.coerceIn(5, 9),
     )
@@ -50,6 +52,7 @@ data class TvDisplayPreferences(
             .putInt(FOCUS, focusPercent)
             .putBoolean(FADE, fadeBackground)
             .putBoolean(ROTATE, rotateHome)
+            .putInt(HOME_ROTATE_SECONDS, homeRotateSeconds)
             .putBoolean(TRANSPARENCY, transparency)
             .putBoolean(PLAYER_QUEUE_LIST, playerQueueListMode)
             .putBoolean(PLAYER_EPISODE_NUMBERS, playerEpisodeNumberMode)
@@ -67,6 +70,7 @@ data class TvDisplayPreferences(
         private const val FOCUS = "ui_focus_scale"
         private const val FADE = "ui_background_fade"
         private const val ROTATE = "ui_home_rotate"
+        private const val HOME_ROTATE_SECONDS = "ui_home_rotate_seconds"
         private const val TRANSPARENCY = "ui_transparency"
         private const val PLAYER_QUEUE_LIST = "ui_player_queue_list_mode"
         private const val PLAYER_EPISODE_NUMBERS = "ui_player_episode_number_mode"
@@ -84,6 +88,7 @@ data class TvDisplayPreferences(
                 focusPercent = values[FOCUS] as? Int ?: defaults.focusPercent,
                 fadeBackground = values[FADE] as? Boolean ?: defaults.fadeBackground,
                 rotateHome = values[ROTATE] as? Boolean ?: defaults.rotateHome,
+                homeRotateSeconds = values[HOME_ROTATE_SECONDS] as? Int ?: defaults.homeRotateSeconds,
                 transparency = values[TRANSPARENCY] as? Boolean ?: defaults.transparency,
                 playerQueueListMode = values[PLAYER_QUEUE_LIST] as? Boolean ?: defaults.playerQueueListMode,
                 playerEpisodeNumberMode = values[PLAYER_EPISODE_NUMBERS] as? Boolean ?: defaults.playerEpisodeNumberMode,

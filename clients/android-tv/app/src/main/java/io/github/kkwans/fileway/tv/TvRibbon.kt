@@ -36,6 +36,7 @@ internal class TvRibbonBridge(
     val enterRevision: Long = 0L,
     val bodyActive: Boolean = true,
     val requestTop: () -> Unit = {},
+    val requestTopAt: (Float) -> Unit = { requestTop() },
     val showLibrary: () -> Unit = {},
     private val onHide: () -> Unit = {},
     private val onShow: () -> Unit = {},
@@ -65,7 +66,11 @@ internal fun TvRibbon(
     val primary = TvDestination.entries.take(5)
     val tools = TvDestination.entries.drop(5)
     LaunchedEffect(shell.topRevision) {
-        if (shell.ribbonFocused) targets.getValue(location).requestFocus()
+        if (shell.ribbonFocused) {
+            val target = shell.topTarget ?: location
+            shell.topTarget = null
+            targets.getValue(target).requestFocus()
+        }
     }
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = layout.horizontal)
         .padding(top = layout.vertical).height(43.dp)) {
@@ -152,8 +157,9 @@ private fun RibbonItem(
             if (focused) shell.onRibbonFocus(destination)
         }
         .focusProperties {
-            left = TvDestination.entries.getOrNull(index - 1)?.let(targets::getValue) ?: FocusRequester.Cancel
-            right = TvDestination.entries.getOrNull(index + 1)?.let(targets::getValue) ?: FocusRequester.Cancel
+            val all = TvDestination.entries
+            left = targets.getValue(all[(index - 1 + all.size) % all.size])
+            right = targets.getValue(all[(index + 1) % all.size])
             up = FocusRequester.Cancel
         }
         .onPreviewKeyEvent { event ->

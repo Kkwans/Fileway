@@ -795,6 +795,7 @@ import java.util.Locale
                             onFilters = if (libraryOnly) ({ filtersOpen = true }) else null,
                             libraryColumns = LocalTvDisplay.current.libraryColumns,
                             onLibraryColumns = onLibraryColumns,
+                            onUGreen = if (ugreenAvailable) ({ push(TvMediaPage.UGreen) }) else null,
                             totalCount = entries.size.takeIf { route.catalogCursor == null && route.catalogError == null && !route.catalogLoading },
                             scrollState = if (libraryOnly) libraryScroll else homeScroll,
                             libraryOnly = libraryOnly,
@@ -803,10 +804,6 @@ import java.util.Locale
                                     if (route.home?.capabilities?.get("collections") == true) {
                                         CinemaChip("合集", { push(TvMediaPage.Discovery) },
                                             Modifier.tvMediaReturnFocus("collections", "navigation").focusProperties { up = ribbon.up })
-                                    }
-                                    if (ugreenAvailable) {
-                                        CinemaChip("绿联影视", { push(TvMediaPage.UGreen) },
-                                            Modifier.tvMediaReturnFocus("ugreen", "navigation").focusProperties { up = ribbon.up })
                                     }
                                     if (downloads != null && onOpenDownload != null) {
                                         CinemaChip(

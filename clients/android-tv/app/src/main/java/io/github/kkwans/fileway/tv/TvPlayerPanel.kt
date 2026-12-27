@@ -512,8 +512,9 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
                                                         }
                                                         KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
                                                             val delta = if (event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1
-                                                            if (index + delta == availableTabs.size) closeFocus.requestFocus()
-                                                            availableTabs.getOrNull(index + delta)?.first?.let { next ->
+                                                            if (index + delta == availableTabs.size || index + delta < 0) {
+                                                                closeFocus.requestFocus()
+                                                            } else availableTabs.getOrNull(index + delta)?.first?.let { next ->
                                                                 if (BuildConfig.DEBUG) android.util.Log.d("FilewayTvPanelFocus",
                                                                     "page=$page depth=$depth source=remote-key key=${event.nativeKeyEvent.keyCode} from=$tab to=$next")
                                                                 requestedTab = next
@@ -534,11 +535,19 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
                                     (if (!hasTabs && !child) Modifier.focusRequester(focus.header) else Modifier)
                                         .focusRequester(closeFocus)
                                         .tvRemoteKeys { event ->
-                                            if (hasTabs && event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                                                requestedTab = availableTabs.last().first
-                                                tabFocus.getValue(availableTabs.last().first).requestFocus()
-                                                true
-                                            } else false
+                                            when {
+                                                hasTabs && event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_LEFT -> {
+                                                    requestedTab = availableTabs.last().first
+                                                    tabFocus.getValue(availableTabs.last().first).requestFocus()
+                                                    true
+                                                }
+                                                hasTabs && event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                                                    requestedTab = availableTabs.first().first
+                                                    tabFocus.getValue(availableTabs.first().first).requestFocus()
+                                                    true
+                                                }
+                                                else -> false
+                                            }
                                         }.focusProperties { down = focus.body }))
                         }
                         Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(.75.dp).background(Color.White.copy(alpha = .13f)))
@@ -568,7 +577,7 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
                                 }
                             }
                             Column(Modifier.weight(1f).fillMaxHeight().focusRequester(focus.body).focusGroup()) {
-                                if (child && hasTabs && !subtitleSection) Row(
+                                if (child && hasTabs && !subtitleSection && page != TvPlayerPage.EXTERNAL && page != TvPlayerPage.LOCAL_SUBTITLE) Row(
                                     Modifier.fillMaxWidth().padding(bottom = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {

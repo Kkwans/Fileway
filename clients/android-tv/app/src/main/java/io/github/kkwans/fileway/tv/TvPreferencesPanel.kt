@@ -207,6 +207,9 @@ internal fun TvPreferencesPanel(
                     PreferenceSwitch("首页自动轮播", display.rotateHome) {
                         model.setDisplayPreferences(display.copy(rotateHome = it))
                     }
+                    PreferenceSlider("自动轮播间隔", display.homeRotateSeconds, 5..30 step 5, " 秒", done, save = {
+                        model.setDisplayPreferences(display.copy(homeRotateSeconds = it))
+                    })
                     PreferenceSwitch("面板透明效果", display.transparency) {
                         model.setDisplayPreferences(display.copy(transparency = it))
                     }

@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.CancellationSignal
 import android.os.Environment
+import android.os.storage.StorageManager
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.OpenableColumns
@@ -27,7 +28,22 @@ import java.nio.file.Files
 import java.util.UUID
 
 internal const val TV_LOCAL_READ = Manifest.permission.READ_EXTERNAL_STORAGE
-internal val tvLegacySubtitleStorage: Boolean get() = Build.VERSION.SDK_INT == Build.VERSION_CODES.P
+internal val tvLegacySubtitleStorage: Boolean get() = Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q
+
+internal fun canResolveLocalSubtitlePicker(context: Context, mode: TvLocalPickerMode): Boolean = runCatching {
+    val pm = context.packageManager
+    when (mode) {
+        TvLocalPickerMode.TREE -> pm.resolveActivity(
+            Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).putExtra(Intent.EXTRA_LOCAL_ONLY, true), 0,
+        ) != null
+        TvLocalPickerMode.FILE -> pm.resolveActivity(
+            Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 0,
+        ) != null || pm.resolveActivity(
+            Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 0,
+        ) != null
+        TvLocalPickerMode.LEGACY_READ -> tvLegacySubtitleStorage
+    }
+}.getOrDefault(false)
 
 internal enum class TvLocalSubtitleIssue { READ_FAILED, ACCESS_DENIED, STORAGE_REMOVED, FILE_CHANGED, DIRECTORY_CHANGED, FILE_VERSION_UNAVAILABLE }
 internal class TvLocalSubtitleFailure(message: String, val issue: TvLocalSubtitleIssue = TvLocalSubtitleIssue.READ_FAILED) : Exception(message)
@@ -114,21 +130,47 @@ internal class TvLocalSubtitleStorage(private val context: Context) {
         grants().filter { it.account == account }.forEach { grant ->
             val rootId = DocumentsContract.getTreeDocumentId(grant.tree)
             val detail = when {
-                !grant.persistent -> "系统文件来源 · 本次可用"
-                !persistedRead(grant.tree) -> "系统文件来源 · 授权已失效"
-                else -> "系统文件来源 · 已授权"
+                !grant.persistent -> "本次可用"
+                !persistedRead(grant.tree) -> "需重新授权"
+                else -> "已授权"
             }
             rows += Node(grant.label, true, Source.Tree(grant.id, rootId), detail, grant.id, id = grant.id)
         }
         if (hasLegacyRead) {
             @Suppress("DEPRECATION")
             val shared = Environment.getExternalStorageDirectory().canonicalFile
-            if (mounted(shared)) rows += Node("电视共享存储", true, Source.Path(shared, shared, shared = true), "Android 9 · 只读", id = "shared")
+            if (mounted(shared)) rows += Node("本机存储", true, Source.Path(shared, shared, shared = true), "本机", id = "shared")
+            val seenPaths = mutableSetOf(shared.path)
+            val sm = context.getSystemService(StorageManager::class.java)
+            if (sm != null) {
+                runCatching {
+                    sm.storageVolumes.filter { it.isRemovable && it.state == Environment.MEDIA_MOUNTED }.forEach { vol ->
+                        val dir = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) vol.directory
+                        else vol.uuid?.let { File("/storage/$it") }
+                        val canonical = dir?.let { runCatching { it.canonicalFile }.getOrNull() }
+                        if (canonical != null && canonical.isDirectory && canonical.canRead() && seenPaths.add(canonical.path)) {
+                            val name = runCatching { vol.getDescription(context) }.getOrNull()?.takeIf(String::isNotBlank)
+                                ?: canonical.name
+                            rows += Node("外接 · $name", true, Source.Path(canonical, canonical, shared = true), "外接 U 盘", id = "ext/${canonical.name}")
+                        }
+                    }
+                }
+            }
+            runCatching {
+                File("/storage").listFiles()?.filter {
+                    it.isDirectory && it.canRead() && it.name !in setOf("emulated", "self", "enc_emulated")
+                }?.forEach { dir ->
+                    val canonical = runCatching { dir.canonicalFile }.getOrNull() ?: return@forEach
+                    if (seenPaths.add(canonical.path)) {
+                        rows += Node("外接 · ${dir.name}", true, Source.Path(canonical, canonical, shared = true), "外接 U 盘", id = "ext/${dir.name}")
+                    }
+                }
+            }
         }
         context.getExternalFilesDirs(null).filterNotNull().forEachIndexed { index, directory ->
             val root = directory.canonicalFile
             if (mounted(root)) rows += Node(
-                if (index == 0) "应用专属目录" else "应用专属目录 ${index + 1}", true,
+                if (index == 0) "应用目录" else "应用目录 ${index + 1}", true,
                 Source.Path(root, root, shared = false), "栖卷 TV", id = "app/$index",
             )
         }

@@ -469,8 +469,6 @@ fun TvMediaDetail(
                             if (metaLine.isNotBlank()) {
                                 Text(metaLine, style = tvTextStyle(13.5f, 19f), color = colors.secondary)
                             }
-                            Text("暂未匹配到在线影视资料，可使用上方「自动匹配」或「手动匹配」完善海报与简介。",
-                                style = tvTextStyle(12.5f, 18f), color = colors.secondary.copy(alpha = .8f))
                         }
                     }
                 }

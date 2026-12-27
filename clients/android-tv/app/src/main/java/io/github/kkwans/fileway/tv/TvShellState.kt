@@ -34,6 +34,7 @@ internal class TvShellState {
         private set
     var topRevision by mutableLongStateOf(0L)
         private set
+    var topTarget by mutableStateOf<TvDestination?>(null)
 
     private var cold = true
     private var awaitingBody = false
@@ -64,6 +65,32 @@ internal class TvShellState {
     fun focusRibbon() {
         awaitingBody = false
         cold = false
+        topTarget = null
+        ribbonFocused = true
+        topRevision++
+    }
+
+    fun focusRibbonAt(ratio: Float) {
+        val clamped = ratio.coerceIn(0f, 1f)
+        val destination = when {
+            clamped >= 0.90f -> TvDestination.SETTINGS
+            clamped >= 0.80f -> TvDestination.HISTORY
+            clamped >= 0.68f -> TvDestination.SEARCH
+            else -> {
+                val primary = listOf(
+                    TvDestination.HOME,
+                    TvDestination.LIBRARY,
+                    TvDestination.FILES,
+                    TvDestination.PHOTOS,
+                    TvDestination.FAVORITES,
+                )
+                val idx = ((clamped / 0.68f) * primary.size).toInt().coerceIn(0, primary.lastIndex)
+                primary[idx]
+            }
+        }
+        awaitingBody = false
+        cold = false
+        topTarget = destination
         ribbonFocused = true
         topRevision++
     }
