@@ -146,6 +146,13 @@ class NasSession private constructor(val profile: ServerProfile, val id: String,
         check(it.id == identity.id) { "服务器返回了其他账号的资料" }
     }
     suspend fun clientCapabilities(): ServerCapabilities = ServerCapabilities.from(request("GET", "/api/client-capabilities"))
+    suspend fun speedTestPing(): Double {
+        val start = System.nanoTime()
+        request("GET", "/api/network/speedtest/ping")
+        return (System.nanoTime() - start) / 1_000_000.0
+    }
+    suspend fun speedTestUploadChunk(bytes: ByteArray): JSONObject =
+        JSONObject(response("POST", "/api/network/speedtest/upload", accepted = setOf(200), rawBody = bytes))
     suspend fun updateOwnAccount(patch: JSONObject, currentPassword: String? = null): AccountWriteAcknowledgement {
         val fields = patch.keys().asSequence().toList()
         require(fields.isNotEmpty() && fields.all { it in ACCOUNT_PREFERENCE_FIELDS || it == "password" })

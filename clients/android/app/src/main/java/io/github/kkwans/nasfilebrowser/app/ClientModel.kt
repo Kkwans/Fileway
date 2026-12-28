@@ -11,6 +11,9 @@ import io.github.kkwans.nasfilebrowser.BuildConfig
 import io.github.kkwans.nasfilebrowser.core.NativeTransport
 import io.github.kkwans.nasfilebrowser.core.EmbeddedNetwork
 import io.github.kkwans.nasfilebrowser.core.NetworkState
+import io.github.kkwans.nasfilebrowser.core.NetworkSpeedTestRunner
+import io.github.kkwans.nasfilebrowser.core.NetworkSpeedTestState
+import io.github.kkwans.nasfilebrowser.core.SpeedTestPreset
 import io.github.kkwans.nasfilebrowser.core.TailscaleSpeedTestResult
 import io.github.kkwans.nasfilebrowser.core.TailscaleTrafficSnapshot
 import io.github.kkwans.nasfilebrowser.core.TailscaleTrafficStore
@@ -237,6 +240,9 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     val pendingDerpGuard = pendingDerpGuardMutable.asStateFlow()
     private val tailscaleSpeedTestMutable = MutableStateFlow(TailscaleSpeedTestUiState())
     val tailscaleSpeedTest = tailscaleSpeedTestMutable.asStateFlow()
+    private val networkSpeedTestMutable = MutableStateFlow(NetworkSpeedTestState())
+    val networkSpeedTest = networkSpeedTestMutable.asStateFlow()
+    private var networkSpeedTestJob: Job? = null
     private var networkJob: Job? = null
     private var networkPollJob: Job? = null
     private var networkActivated = false
@@ -3845,6 +3851,32 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             onProceed = proceed,
         )
         return false
+    }
+    fun startNetworkSpeedTest(preset: SpeedTestPreset = SpeedTestPreset.QUICK) {
+        val session = context?.api
+        if (session == null) {
+            networkSpeedTestMutable.value = networkSpeedTestMutable.value.copy(
+                running = false,
+                phase = io.github.kkwans.nasfilebrowser.core.SpeedTestPhase.ERROR,
+                error = "请先连接服务器后再测速",
+            )
+            return
+        }
+        networkSpeedTestJob?.cancel()
+        networkSpeedTestJob = viewModelScope.launch {
+            NetworkSpeedTestRunner.run(
+                api = session,
+                network = embeddedNetwork,
+                networkState = networkMutable.value,
+                activeTransport = activeTransportNetwork ?: mutable.value.profile?.network,
+                preset = preset,
+                onUpdate = { next -> networkSpeedTestMutable.value = next },
+            )
+        }
+    }
+    fun stopNetworkSpeedTest() {
+        networkSpeedTestJob?.cancel()
+        networkSpeedTestJob = null
     }
     fun runTailscaleSpeedTest() {
         if (tailscaleSpeedTestMutable.value.running) return

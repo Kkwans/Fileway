@@ -155,6 +155,12 @@ internal fun SettingsScreen(
     val details = rememberSaveableStateHolder()
     var selected by rememberSaveable(initialCategory) { mutableStateOf(initialCategory) }
     var restoreFocus by rememberSaveable { mutableStateOf<String?>(null) }
+    var showNetworkDiagnostics by rememberSaveable { mutableStateOf(false) }
+    if (showNetworkDiagnostics) {
+        FilewayBackHandler(enabled = true) { showNetworkDiagnostics = false }
+        NetworkDiagnosticsScreen(model = model, onBack = { showNetworkDiagnostics = false })
+        return
+    }
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding()) {
         // The app rail and cutouts may leave much less space than the window class suggests.
         val areaWidth = maxWidth.value
@@ -203,7 +209,8 @@ internal fun SettingsScreen(
             val content: @Composable () -> Unit = {
                 if (active != null) {
                     details.SaveableStateProvider(active.key) {
-                        SettingsDetail(model, state, active, catalog.managementInAccount, dual, initialCategory)
+                        SettingsDetail(model, state, active, catalog.managementInAccount, dual, initialCategory,
+                            onOpenDiagnostics = { showNetworkDiagnostics = true })
                     }
                 }
             }
@@ -231,6 +238,7 @@ private fun SettingsDetail(
     managementInAccount: Boolean,
     dual: Boolean,
     initialCategory: String?,
+    onOpenDiagnostics: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var profileDetails by remember(state.previewScope) { mutableStateOf(false) }
@@ -265,7 +273,7 @@ private fun SettingsDetail(
                     }
                     item("network") {
                         val network by model.networkState.collectAsStateWithLifecycle()
-                        TailscaleSettingsGroup(model, network)
+                        TailscaleSettingsGroup(model, network, onOpenDiagnostics)
                     }
                     if (managementInAccount) item("management") {
                         AdminSettingsGroup(model, state)
@@ -782,10 +790,11 @@ private fun AccountActionTile(
 private fun TailscaleSettingsGroup(
     model: ClientModel,
     network: NetworkState,
+    onOpenDiagnostics: () -> Unit = {},
 ) {
     SettingsGroup("应用内 Tailscale") {
         Box(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp)) {
-            NetworkSection(model, network)
+            NetworkSection(model, network, onOpenDiagnostics = onOpenDiagnostics)
         }
     }
 }

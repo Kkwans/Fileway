@@ -52,13 +52,18 @@ import kotlin.math.max
     NetworkSection(model, network)
 }
 
-@Composable internal fun NetworkSection(model: ClientModel, network: NetworkState) {
+@Composable internal fun NetworkSection(
+    model: ClientModel,
+    network: NetworkState,
+    onOpenDiagnostics: (() -> Unit)? = null,
+) {
     val context = LocalContext.current
     val traffic by model.tailscaleTraffic.collectAsStateWithLifecycle()
     val trafficStats by model.tailscaleTrafficStats.collectAsStateWithLifecycle()
     val p2pOnly by model.p2pOnlyForHeavyTraffic.collectAsStateWithLifecycle()
     val retryDirect by model.tailscaleRetryDirect.collectAsStateWithLifecycle()
     val speedTest by model.tailscaleSpeedTest.collectAsStateWithLifecycle()
+    val fullSpeedTest by model.networkSpeedTest.collectAsStateWithLifecycle()
     var message by remember(network.authUrl) { mutableStateOf<String?>(null) }
     var confirmLogout by remember { mutableStateOf(false) }
     NetworkConnectionContent(
@@ -107,6 +112,9 @@ import kotlin.math.max
         onRetryDirect = model::retryTailscaleDirect,
         speedTestState = speedTest,
         onRunSpeedTest = model::runTailscaleSpeedTest,
+        onOpenDiagnostics = onOpenDiagnostics,
+        lastDownloadBps = fullSpeedTest.avgDownloadBps,
+        lastUploadBps = fullSpeedTest.avgUploadBps,
         onCopyIp = { ip ->
             try {
                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -144,6 +152,9 @@ import kotlin.math.max
     onRetryDirect: (() -> Unit)? = null,
     speedTestState: TailscaleSpeedTestUiState = TailscaleSpeedTestUiState(),
     onRunSpeedTest: (() -> Unit)? = null,
+    onOpenDiagnostics: (() -> Unit)? = null,
+    lastDownloadBps: Double = 0.0,
+    lastUploadBps: Double = 0.0,
     onCopyIp: ((String) -> Unit)? = null,
 ) {
     var details by remember { mutableStateOf(false) }
@@ -371,25 +382,67 @@ import kotlin.math.max
             }
         }
 
-        // 3. Live Traffic Monitor & Per-channel Stats
+        // 3. Live Traffic Monitor & Dedicated Diagnostics/Stats Entry
         if (network.connected) {
             HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.45f))
             TailscaleTrafficCard(network, trafficSamples)
         }
-        if (network.connected || trafficStats.total.totalBytes > 0L) {
-            if (!network.connected) {
-                HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.45f))
-            }
-            TailscaleTrafficBreakdownSection(
-                stats = trafficStats,
-                onRequestClear = if (onClearTrafficStats != null) ({ confirmClearTraffic = true }) else null,
-            )
-        }
-
-        // 4. One-tap Speed Test (peer RTT + custom DERP latency)
-        if (network.connected && onRunSpeedTest != null) {
+        if (onOpenDiagnostics != null) {
             HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.45f))
-            TailscaleSpeedTestCard(speedTestState, onRunSpeedTest)
+            val summary = buildString {
+                if (lastDownloadBps > 0.0 || lastUploadBps > 0.0) {
+                    append("↓ ${readableSize(lastDownloadBps.toLong())}/s · ↑ ${readableSize(lastUploadBps.toLong())}/s")
+                } else {
+                    append("上传/下载吞吐量与延迟测试")
+                }
+                if (trafficStats.today.totalBytes > 0L) {
+                    append(" · 今日 ${readableSize(trafficStats.today.totalBytes)}")
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.surfaceContainerHighest.copy(alpha = 0.42f))
+                    .clickable(role = Role.Button, onClick = onOpenDiagnostics)
+                    .padding(horizontal = 12.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "测速与流量统计",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = colors.onSurface,
+                    )
+                    Text(
+                        text = summary,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                FilewayIcon(
+                    R.drawable.ic_chevron_right,
+                    "打开测速与流量统计",
+                    Modifier.size(18.dp),
+                    tint = colors.onSurfaceVariant.copy(alpha = 0.6f),
+                )
+            }
+        } else {
+            if (network.connected || trafficStats.total.totalBytes > 0L) {
+                if (!network.connected) {
+                    HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.45f))
+                }
+                TailscaleTrafficBreakdownSection(
+                    stats = trafficStats,
+                    onRequestClear = if (onClearTrafficStats != null) ({ confirmClearTraffic = true }) else null,
+                )
+            }
+            if (network.connected && onRunSpeedTest != null) {
+                HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.45f))
+                TailscaleSpeedTestCard(speedTestState, onRunSpeedTest)
+            }
         }
 
         // 5. Collapsible technical details
