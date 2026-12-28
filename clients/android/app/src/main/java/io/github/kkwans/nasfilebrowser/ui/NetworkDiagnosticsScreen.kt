@@ -41,6 +41,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import android.net.TrafficStats
+import android.os.Process
+import kotlinx.coroutines.delay
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.app.ClientModel
 import io.github.kkwans.nasfilebrowser.core.LinkQualityTier
@@ -123,7 +126,14 @@ internal fun NetworkDiagnosticsScreen(
                 onStop = model::stopNetworkSpeedTest,
             )
 
-            // 3. Per-channel traffic statistics with Today / 7 Days / Month / Custom Range / Total
+            // 3. Live real-time app traffic monitor (1s rolling RX/TX waveform)
+            LiveTrafficMonitorCard(
+                activeTransport = activeTransport,
+                connected = state.connected,
+                network = network,
+            )
+
+            // 4. Per-channel traffic statistics with Today / 7 Days / Month / Custom Range / Total
             DiagnosticsTrafficStatsCard(
                 stats = trafficStats,
                 onRequestClear = { confirmClearTraffic = true },
@@ -589,12 +599,22 @@ private fun ThroughputMetricTile(
     }
 }
 
+private fun formatRateCompact(bps: Double): String {
+    if (bps < 1.0) return "0 KB/s"
+    val kbps = bps / 1024.0
+    if (kbps < 100.0) return String.format(Locale.ROOT, "%.1f KB/s", kbps)
+    if (kbps < 1024.0) return String.format(Locale.ROOT, "%.0f KB/s", kbps)
+    val mbps = kbps / 1024.0
+    return String.format(Locale.ROOT, "%.1f MB/s", mbps)
+}
+
 @Composable
 private fun InteractiveThroughputWaveform(
     samples: List<ThroughputSample>,
     dlColor: Color,
     ulColor: Color,
     modifier: Modifier = Modifier,
+    heightDp: androidx.compose.ui.unit.Dp = 112.dp,
 ) {
     val colors = MaterialTheme.colorScheme
     val gridColor = colors.outlineVariant.copy(alpha = 0.35f)
@@ -614,7 +634,7 @@ private fun InteractiveThroughputWaveform(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(112.dp)
+                .height(heightDp)
                 .clip(RoundedCornerShape(10.dp))
                 .background(colors.surfaceContainerHighest.copy(alpha = 0.32f))
                 .onSizeChanged { chartSize = it }
@@ -672,38 +692,51 @@ private fun InteractiveThroughputWaveform(
                 selectedIdx?.let { idx ->
                     val sample = samples[idx]
                     val x = idx * stepX
-                    val isDl = sample.phase == SpeedTestPhase.DOWNLOAD || sample.downloadBps >= sample.uploadBps
-                    val v = if (isDl) sample.downloadBps else sample.uploadBps
-                    val dotColor = if (isDl) dlColor else ulColor
-                    val y = h - padY - (v / peak).toFloat().coerceIn(0f, 1f) * usableH
                     drawLine(
                         color = colors.onSurfaceVariant.copy(alpha = 0.45f),
                         start = Offset(x, 0f),
                         end = Offset(x, h),
                         strokeWidth = 1.2.dp.toPx(),
                     )
-                    drawCircle(color = Color.White, radius = 5.5.dp.toPx(), center = Offset(x, y))
-                    drawCircle(color = dotColor, radius = 3.6.dp.toPx(), center = Offset(x, y))
+                    if (sample.uploadBps > 0.0) {
+                        val yUl = h - padY - (sample.uploadBps / peak).toFloat().coerceIn(0f, 1f) * usableH
+                        drawCircle(color = Color.White, radius = 5.5.dp.toPx(), center = Offset(x, yUl))
+                        drawCircle(color = ulColor, radius = 3.6.dp.toPx(), center = Offset(x, yUl))
+                    }
+                    if (sample.downloadBps > 0.0) {
+                        val yDl = h - padY - (sample.downloadBps / peak).toFloat().coerceIn(0f, 1f) * usableH
+                        drawCircle(color = Color.White, radius = 5.5.dp.toPx(), center = Offset(x, yDl))
+                        drawCircle(color = dlColor, radius = 3.6.dp.toPx(), center = Offset(x, yDl))
+                    }
+                    if (sample.downloadBps <= 0.0 && sample.uploadBps <= 0.0) {
+                        val yZero = h - padY
+                        drawCircle(color = Color.White, radius = 4.5.dp.toPx(), center = Offset(x, yZero))
+                        drawCircle(color = colors.onSurfaceVariant, radius = 2.8.dp.toPx(), center = Offset(x, yZero))
+                    }
                 }
             }
 
-            // Peak scale label
-            if (samples.size >= 2) {
+            // Peak scale label (hidden while scrubbing so tooltip never overlaps)
+            if (samples.size >= 2 && selectedIdx == null) {
                 Text(
-                    text = "峰值 ${readableSize(peak.toLong())}/s",
+                    text = "峰值 ${formatRateCompact(peak)}",
                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     color = colors.onSurfaceVariant.copy(alpha = 0.72f),
                     modifier = Modifier.align(Alignment.TopStart).padding(horizontal = 8.dp, vertical = 4.dp),
                 )
             }
 
-            // Interactive floating tooltip pill (auto-clamped horizontally)
+            // Interactive floating tooltip pill: KB/s or MB/s only, simultaneous DL + UL when both active
             selectedIdx?.let { idx ->
                 val sample = samples[idx]
-                val isDl = sample.phase == SpeedTestPhase.DOWNLOAD || sample.downloadBps >= sample.uploadBps
-                val bps = if (isDl) sample.downloadBps else sample.uploadBps
-                val dotColor = if (isDl) dlColor else ulColor
-                val phaseLabel = if (isDl) "下载" else "上传"
+                val hasDl = sample.downloadBps > 0.0
+                val hasUl = sample.uploadBps > 0.0
+                val borderColor = when {
+                    hasDl && hasUl -> colors.primary.copy(alpha = 0.35f)
+                    hasDl -> dlColor.copy(alpha = 0.35f)
+                    hasUl -> ulColor.copy(alpha = 0.35f)
+                    else -> colors.outlineVariant.copy(alpha = 0.45f)
+                }
                 val secText = String.format(Locale.ROOT, "+%.1fs", sample.elapsedMs / 1000.0)
                 val stepX = if (samples.size > 1) chartSize.width.toFloat() / (samples.size - 1) else 0f
                 val targetX = (idx * stepX - tooltipSize.width / 2f).roundToInt()
@@ -718,38 +751,261 @@ private fun InteractiveThroughputWaveform(
                         .shadow(4.dp, RoundedCornerShape(8.dp)),
                     shape = RoundedCornerShape(8.dp),
                     color = colors.surface.copy(alpha = 0.96f),
-                    border = BorderStroke(0.6.dp, dotColor.copy(alpha = 0.35f)),
+                    border = BorderStroke(0.6.dp, borderColor),
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
-                        Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
                         Text(
-                            text = "$phaseLabel $secText",
-                            style = MaterialTheme.typography.labelSmall,
+                            text = secText,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                             color = colors.onSurfaceVariant,
                             maxLines = 1,
                         )
-                        Text(
-                            text = "${readableSize(bps.toLong())}/s · ${formatMbps(bps)}",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
-                            color = colors.onSurface,
-                            maxLines = 1,
-                        )
+                        if (hasDl) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Box(Modifier.size(6.dp).clip(CircleShape).background(dlColor))
+                                Text(
+                                    text = "↓ ${formatRateCompact(sample.downloadBps)}",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    color = colors.onSurface,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                        if (hasUl) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Box(Modifier.size(6.dp).clip(CircleShape).background(ulColor))
+                                Text(
+                                    text = "↑ ${formatRateCompact(sample.uploadBps)}",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    color = colors.onSurface,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                        if (!hasDl && !hasUl) {
+                            Text(
+                                text = "0 KB/s",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Medium,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                color = colors.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }
         }
 
-        if (samples.size >= 2 && selectedIdx == null) {
+        // Constant-height footer row so spacing above the action button NEVER jumps on hover
+        Row(
+            modifier = Modifier.fillMaxWidth().height(18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(dlColor))
+                    Text("下载", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(ulColor))
+                    Text("上传", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                }
+            }
             Text(
-                text = "点击或拖动曲线查看各点速率",
+                text = when {
+                    samples.size < 2 -> ""
+                    selectedIdx != null -> "再次点击收起"
+                    else -> "点击或拖动曲线查看速率"
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.onSurfaceVariant.copy(alpha = 0.7f),
-                modifier = Modifier.align(Alignment.End),
+                maxLines = 1,
             )
+        }
+    }
+}
+
+@Composable
+private fun LiveTrafficMonitorCard(
+    activeTransport: ConnectionMode?,
+    connected: Boolean,
+    network: NetworkState,
+) {
+    val colors = MaterialTheme.colorScheme
+    val dlColor = colors.primary
+    val ulColor = Color(0xFF0EA5E9)
+    val tier = resolveLinkQualityTier(connected, activeTransport, network)
+    val accent = tier?.accentColor() ?: colors.outlineVariant
+    var paused by rememberSaveable { mutableStateOf(false) }
+    var samples by remember { mutableStateOf<List<ThroughputSample>>(emptyList()) }
+    var sessionRx by remember { mutableLongStateOf(0L) }
+    var sessionTx by remember { mutableLongStateOf(0L) }
+    var supported by remember { mutableStateOf(true) }
+
+    LaunchedEffect(paused) {
+        if (paused) return@LaunchedEffect
+        val uid = Process.myUid()
+        var lastRx = TrafficStats.getUidRxBytes(uid)
+        var lastTx = TrafficStats.getUidTxBytes(uid)
+        if (lastRx == TrafficStats.UNSUPPORTED.toLong() || lastTx == TrafficStats.UNSUPPORTED.toLong()) {
+            supported = false
+            return@LaunchedEffect
+        }
+        val startMs = System.currentTimeMillis()
+        var lastMs = startMs
+        while (true) {
+            delay(1000L)
+            val nowMs = System.currentTimeMillis()
+            val curRx = TrafficStats.getUidRxBytes(uid)
+            val curTx = TrafficStats.getUidTxBytes(uid)
+            val dtSec = ((nowMs - lastMs).coerceAtLeast(100L)) / 1000.0
+            val dRx = (curRx - lastRx).coerceAtLeast(0L)
+            val dTx = (curTx - lastTx).coerceAtLeast(0L)
+            lastRx = curRx
+            lastTx = curTx
+            lastMs = nowMs
+            sessionRx += dRx
+            sessionTx += dTx
+            val nextSample = ThroughputSample(
+                elapsedMs = nowMs - startMs,
+                phase = SpeedTestPhase.IDLE,
+                downloadBps = dRx / dtSec,
+                uploadBps = dTx / dtSec,
+            )
+            samples = (samples + nextSample).takeLast(40)
+        }
+    }
+
+    val latest = samples.lastOrNull()
+    FilewaySettingsCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "实时流量监控",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                if (tier != null) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = accent.copy(alpha = 0.12f),
+                    ) {
+                        Text(
+                            text = tier.shortLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                            color = accent,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Surface(
+                    onClick = { paused = !paused },
+                    shape = RoundedCornerShape(8.dp),
+                    color = colors.surfaceContainerHighest.copy(alpha = 0.65f),
+                ) {
+                    Text(
+                        text = if (paused) "继续" else "暂停",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                        color = colors.onSurface,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            if (!supported) {
+                Text(
+                    text = "当前设备不支持应用级实时流量采样",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                )
+            } else {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                        color = colors.surfaceContainerHighest.copy(alpha = 0.42f),
+                    ) {
+                        Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Box(Modifier.size(6.dp).clip(CircleShape).background(dlColor))
+                                Text("实时下载", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                            }
+                            Text(
+                                text = formatRateCompact(latest?.downloadBps ?: 0.0),
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
+                                color = colors.onSurface,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = "累计 ${readableSize(sessionRx)}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = colors.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                        color = colors.surfaceContainerHighest.copy(alpha = 0.42f),
+                    ) {
+                        Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Box(Modifier.size(6.dp).clip(CircleShape).background(ulColor))
+                                Text("实时上传", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                            }
+                            Text(
+                                text = formatRateCompact(latest?.uploadBps ?: 0.0),
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
+                                color = colors.onSurface,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = "累计 ${readableSize(sessionTx)}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = colors.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                InteractiveThroughputWaveform(
+                    samples = samples,
+                    dlColor = dlColor,
+                    ulColor = ulColor,
+                    heightDp = 92.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
     }
 }

@@ -8,12 +8,15 @@ import io.github.kkwans.nasfilebrowser.ui.FilewayIconButton
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -65,8 +68,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,6 +84,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -83,11 +93,13 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -672,6 +684,175 @@ fun FilewaySwitch(
                 )
                 .background(if (checked) colors.onPrimary else colors.onSurfaceVariant, CircleShape),
         )
+    }
+}
+
+/**
+ * Custom flagship slider inspired by iOS / HyperOS controls, matching [FilewaySwitch].
+ * - Sleek continuous capsule track (5dp resting -> 6.5dp dragging), zero stop-dot clutter.
+ * - Floating white circular thumb with soft ambient shadow and crisp hairline rim.
+ * - Tap-to-jump + smooth horizontal drag + subtle step haptics.
+ */
+@Composable
+fun FilewaySlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    steps: Int = 0,
+    enabled: Boolean = true,
+    onValueChangeFinished: (() -> Unit)? = null,
+) {
+    val colors = FilewayTheme.colors
+    val reducedMotion = LocalFilewayReducedMotion.current
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val isDark = colors.surface.luminance() < 0.5f
+    val span = (valueRange.endInclusive - valueRange.start).takeIf { it > 0f } ?: 1f
+    val clamped = value.coerceIn(valueRange.start, valueRange.endInclusive)
+    val fraction = ((clamped - valueRange.start) / span).coerceIn(0f, 1f)
+
+    var dragging by remember { mutableStateOf(false) }
+    var trackWidthPx by remember { mutableFloatStateOf(0f) }
+    var lastHapticStep by remember { mutableIntStateOf(-1) }
+    val currentOnChange by rememberUpdatedState(onValueChange)
+    val currentOnFinished by rememberUpdatedState(onValueChangeFinished)
+    val density = LocalDensity.current
+
+    val thumbPadding = 12.dp
+    val thumbPaddingPx = with(density) { thumbPadding.toPx() }
+    val trackHeight by animateDpAsState(
+        targetValue = if (dragging && enabled) 6.5.dp else 5.dp,
+        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.8f, stiffness = 550f),
+        label = "fileway_slider_track_h",
+    )
+    val thumbSize by animateDpAsState(
+        targetValue = if (dragging && enabled) 23.dp else 20.dp,
+        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.78f, stiffness = 580f),
+        label = "fileway_slider_thumb_size",
+    )
+
+    fun valueForX(x: Float): Float {
+        val usable = (trackWidthPx - thumbPaddingPx * 2f).coerceAtLeast(1f)
+        val rawFrac = ((x - thumbPaddingPx) / usable).coerceIn(0f, 1f)
+        return if (steps > 0) {
+            val intervals = steps + 1
+            val snappedIdx = kotlin.math.round(rawFrac * intervals).toInt().coerceIn(0, intervals)
+            if (snappedIdx != lastHapticStep && lastHapticStep != -1) {
+                haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+            }
+            lastHapticStep = snappedIdx
+            (valueRange.start + (snappedIdx.toFloat() / intervals) * span)
+                .coerceIn(valueRange.start, valueRange.endInclusive)
+        } else {
+            (valueRange.start + rawFrac * span).coerceIn(valueRange.start, valueRange.endInclusive)
+        }
+    }
+
+    val inactiveColor = if (isDark) Color.White.copy(alpha = 0.16f) else colors.outlineVariant.copy(alpha = 0.62f)
+    val activeColor = if (enabled) colors.primary else colors.onSurface.copy(alpha = 0.28f)
+    val thumbBorder = if (isDark) Color.White.copy(alpha = 0.20f) else Color.Black.copy(alpha = 0.08f)
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(36.dp)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
+            .semantics {
+                progressBarRangeInfo = androidx.compose.ui.semantics.ProgressBarRangeInfo(
+                    current = clamped,
+                    range = valueRange,
+                    steps = steps,
+                )
+                if (!enabled) disabled()
+                setProgress { target ->
+                    if (!enabled || !target.isFinite()) false
+                    else {
+                        val next = target.coerceIn(valueRange.start, valueRange.endInclusive)
+                        currentOnChange(next)
+                        currentOnFinished?.invoke()
+                        true
+                    }
+                }
+            }
+            .onSizeChanged { trackWidthPx = it.width.toFloat() }
+            .then(
+                if (enabled) {
+                    Modifier
+                        .pointerInput(valueRange, steps, thumbPaddingPx) {
+                            detectTapGestures { offset ->
+                                lastHapticStep = -1
+                                currentOnChange(valueForX(offset.x))
+                                currentOnFinished?.invoke()
+                            }
+                        }
+                        .pointerInput(valueRange, steps, thumbPaddingPx) {
+                            detectHorizontalDragGestures(
+                                onDragStart = { offset ->
+                                    dragging = true
+                                    lastHapticStep = -1
+                                    currentOnChange(valueForX(offset.x))
+                                },
+                                onHorizontalDrag = { change, _ ->
+                                    change.consume()
+                                    currentOnChange(valueForX(change.position.x))
+                                },
+                                onDragEnd = {
+                                    dragging = false
+                                    lastHapticStep = -1
+                                    currentOnFinished?.invoke()
+                                },
+                                onDragCancel = {
+                                    dragging = false
+                                    lastHapticStep = -1
+                                    currentOnFinished?.invoke()
+                                },
+                            )
+                        }
+                } else Modifier,
+            ),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        val usablePx = (trackWidthPx - thumbPaddingPx * 2f).coerceAtLeast(0f)
+        val thumbCenterPx = thumbPaddingPx + usablePx * fraction
+        val thumbSizePx = with(density) { thumbSize.toPx() }
+
+        // Continuous inactive track
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = thumbPadding)
+                .height(trackHeight)
+                .clip(CircleShape)
+                .background(inactiveColor),
+        ) {
+            // Smooth active fill
+            if (fraction > 0f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(fraction)
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .background(activeColor),
+                )
+            }
+        }
+
+        // Floating white circular thumb with ambient shadow & hairline border
+        if (trackWidthPx > 0f) {
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(kotlin.math.round(thumbCenterPx - thumbSizePx / 2f).toInt(), 0) }
+                    .size(thumbSize)
+                    .shadow(
+                        elevation = if (dragging && enabled) 6.dp else 3.5.dp,
+                        shape = CircleShape,
+                        ambientColor = Color.Black.copy(alpha = if (isDark) 0.30f else 0.14f),
+                        spotColor = Color.Black.copy(alpha = if (isDark) 0.42f else 0.22f),
+                    )
+                    .background(Color.White, CircleShape)
+                    .border(BorderStroke(0.6.dp, thumbBorder), CircleShape),
+            )
+        }
     }
 }
 

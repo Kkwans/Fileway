@@ -149,7 +149,7 @@ internal fun AppearanceReadingAndDensityGroup(showDensityControl: Boolean) {
             }
 
             Column {
-                Slider(
+                io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySlider(
                     value = normalizedScale,
                     onValueChange = { AppFontScalePreference.set(context, it) },
                     valueRange = AppFontScalePreference.MIN..AppFontScalePreference.MAX,

@@ -1463,12 +1463,12 @@ private fun ToastDurationSliderRow(
                 color = colors.primary,
             )
         }
-        Slider(
+        io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySlider(
             value = valueMs.toFloat(),
             onValueChange = { onChange(it.toLong()) },
             valueRange = minMs.toFloat()..maxMs.toFloat(),
             steps = ((maxMs - minMs) / 500L).toInt().coerceAtLeast(1) - 1,
-            modifier = Modifier.fillMaxWidth().height(28.dp),
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }

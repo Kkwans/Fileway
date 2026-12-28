@@ -193,14 +193,17 @@ import kotlin.math.max
                         CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 2.dp)
                     }
                     network.shortChannelTag?.let { tag ->
+                        val tierColor = io.github.kkwans.nasfilebrowser.core
+                            .resolveLinkQualityTier(true, io.github.kkwans.nasfilebrowser.data.ConnectionMode.TAILNET, network)
+                            ?.accentColor() ?: colors.primary
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = colors.primary.copy(alpha = 0.12f),
+                            color = tierColor.copy(alpha = 0.13f),
                         ) {
                             Text(
                                 text = tag,
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                                color = colors.primary,
+                                color = tierColor,
                                 maxLines = 1,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                             )
@@ -393,7 +396,7 @@ import kotlin.math.max
                 if (lastDownloadBps > 0.0 || lastUploadBps > 0.0) {
                     append("↓ ${readableSize(lastDownloadBps.toLong())}/s · ↑ ${readableSize(lastUploadBps.toLong())}/s")
                 } else {
-                    append("上传/下载吞吐量与延迟测试")
+                    append("吞吐量测速 · 实时监控 · 历史统计")
                 }
                 if (trafficStats.today.totalBytes > 0L) {
                     append(" · 今日 ${readableSize(trafficStats.today.totalBytes)}")

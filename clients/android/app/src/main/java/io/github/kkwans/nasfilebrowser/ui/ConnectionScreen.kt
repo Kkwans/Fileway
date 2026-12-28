@@ -137,7 +137,7 @@ import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalFilewayWindowLayout
                                     ?: if (profiles.isEmpty()) "填写下方地址与账号" else "选择已保存的服务器档案", style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            FilewayIcon(R.drawable.ic_arrow_forward, null, Modifier.size(18.dp))
+                            FilewayIcon(R.drawable.ic_chevron_right, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
                         }
                         FilewayMenu(profilesOpen, { profilesOpen = false }, items = buildList {
                             add(FilewayMenuEntry("new", "新建服务器", R.drawable.ic_add, selected = state.profile == null))
