@@ -1,6 +1,8 @@
 package io.github.kkwans.nasfilebrowser.app
 
 import android.app.Application
+import android.net.TrafficStats
+import android.os.Process
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.async
@@ -245,6 +247,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
     private var networkSpeedTestJob: Job? = null
     private var networkJob: Job? = null
     private var networkPollJob: Job? = null
+    private var localLanTrafficJob: Job? = null
     private var networkActivated = false
     private var activeTransportNetwork: ConnectionMode? = null
     private var smartRouteCheckJob: Job? = null
@@ -3938,6 +3941,44 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         val next = (history + TailscaleTrafficSample(now, rxRate, txRate, totalRx, totalTx)).takeLast(30)
         tailscaleTrafficMutable.value = next
     }
+    private fun startLocalLanTrafficMonitor() {
+        if (!foreground || localLanTrafficJob?.isActive == true) return
+        localLanTrafficJob = viewModelScope.launch {
+            val uid = Process.myUid()
+            var lastUidRx = TrafficStats.getUidRxBytes(uid)
+            var lastUidTx = TrafficStats.getUidTxBytes(uid)
+            if (lastUidRx == TrafficStats.UNSUPPORTED.toLong() || lastUidTx == TrafficStats.UNSUPPORTED.toLong()) {
+                return@launch
+            }
+            var lastTsRx = networkMutable.value.activeConnections?.totalRxBytes ?: 0L
+            var lastTsTx = networkMutable.value.activeConnections?.totalTxBytes ?: 0L
+            while (isActive && foreground) {
+                delay(1500L)
+                val curUidRx = TrafficStats.getUidRxBytes(uid)
+                val curUidTx = TrafficStats.getUidTxBytes(uid)
+                val uidDeltaRx = (curUidRx - lastUidRx).coerceAtLeast(0L)
+                val uidDeltaTx = (curUidTx - lastUidTx).coerceAtLeast(0L)
+                lastUidRx = curUidRx
+                lastUidTx = curUidTx
+
+                val curTsRx = networkMutable.value.activeConnections?.totalRxBytes ?: 0L
+                val curTsTx = networkMutable.value.activeConnections?.totalTxBytes ?: 0L
+                val tsDeltaRx = if (curTsRx >= lastTsRx) curTsRx - lastTsRx else curTsRx
+                val tsDeltaTx = if (curTsTx >= lastTsTx) curTsTx - lastTsTx else curTsTx
+                lastTsRx = curTsRx
+                lastTsTx = curTsTx
+
+                val mode = activeTransportNetwork ?: mutable.value.profile?.network
+                if (context != null && mode == ConnectionMode.DIRECT) {
+                    val lanRx = (uidDeltaRx - tsDeltaRx).coerceAtLeast(0L)
+                    val lanTx = (uidDeltaTx - tsDeltaTx).coerceAtLeast(0L)
+                    if (lanRx > 0L || lanTx > 0L) {
+                        tailscaleTrafficStatsMutable.value = trafficStore.recordLocalLanDelta(lanRx, lanTx)
+                    }
+                }
+            }
+        }
+    }
     fun connectNetwork() {
         networkActivated = true
         networkJob?.cancel()
@@ -4172,6 +4213,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         pictureForeground.value = active
         syncLibraryObservers()
         if (!active) {
+            localLanTrafficJob?.cancel(); localLanTrafficJob = null
             trafficStore.flush()
             sessionSyncJob?.cancel(); sessionSyncJob = null; sessionSyncBound = null
             if (!wasForeground) { networkPollJob?.cancel(); search.cancel(); return }
@@ -4192,6 +4234,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             scheduleSmartRouteCheck(600L)
         }
         if (networkActivated && networkJob?.isActive != true) observeNetwork()
+        startLocalLanTrafficMonitor()
     }
     fun stopNetwork(logout: Boolean = false) {
         networkJob?.cancel(); networkPollJob?.cancel()
@@ -4211,6 +4254,7 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         registeredNetworkCallback = null
         cleanup.launch { catalogRepositoryLock.withLock { catalogJournal?.close(); catalogJournal = null } }
         trafficStore.flush()
+        localLanTrafficJob?.cancel(); localLanTrafficJob = null
         operation?.cancel(); networkJob?.cancel(); networkPollJob?.cancel(); sessionSyncJob?.cancel(); sessionRecoveryJob?.cancel(); sessionFlushJob?.cancel(); closeSession(); cache.close(); player.checkpoint = null; player.release(); super.onCleared()
     }
 }

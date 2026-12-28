@@ -66,4 +66,63 @@ class TailscaleTrafficStatsTest {
         assertEquals(0L, cleared.total.totalBytes)
         assertTrue(cleared.daily.isEmpty())
     }
+
+    @Test
+    fun localLanDeltaAccumulatesAcrossAllPeriodsAndRoundTripsJson() {
+        val acc = TailscaleTrafficAccumulator(
+            dayKeyProvider = { "2026-12-29" },
+            monthKeyProvider = { "2026-12" },
+            nowMsProvider = { 123456L },
+        )
+        val snap = acc.recordLocalLanDelta(rxDelta = 600L, txDelta = 400L)
+        assertEquals(1000L, snap.session.localLan.totalBytes)
+        assertEquals(1000L, snap.today.localLan.totalBytes)
+        assertEquals(1000L, snap.month.localLan.totalBytes)
+        assertEquals(1000L, snap.total.localLan.totalBytes)
+        assertEquals(1000L, snap.daily["2026-12-29"]?.localLan?.totalBytes)
+        assertEquals(1000L, snap.last7Days("2026-12-29").localLan.totalBytes)
+        assertEquals(1000L, snap.forDateRange("2026-12-29", "2026-12-29").localLan.totalBytes)
+        assertEquals(1.0f, snap.today.shareOf(TailscaleTrafficChannel.LOCAL_LAN), 0.001f)
+
+        val roundTripped = decodePersistedTrafficJson(encodePersistedTrafficJson(snap))
+        assertEquals(600L, roundTripped.daily["2026-12-29"]?.localLan?.rxBytes)
+        assertEquals(400L, roundTripped.daily["2026-12-29"]?.localLan?.txBytes)
+        assertEquals(1000L, roundTripped.total.localLan.totalBytes)
+    }
+
+    @Test
+    fun legacyV2SnapshotWithoutLocalLanDecodesWithZeroLan() {
+        val raw = """
+            {"v":2,"dayKey":"2026-12-28","monthKey":"2026-12","updatedAtMs":2000,
+             "today":{"direct":{"rx":120,"tx":80},"customDerp":{"rx":0,"tx":0},"officialDerp":{"rx":0,"tx":0},"peerRelay":{"rx":0,"tx":0}},
+             "month":{"direct":{"rx":120,"tx":80},"customDerp":{"rx":0,"tx":0},"officialDerp":{"rx":0,"tx":0},"peerRelay":{"rx":0,"tx":0}},
+             "total":{"direct":{"rx":120,"tx":80},"customDerp":{"rx":0,"tx":0},"officialDerp":{"rx":0,"tx":0},"peerRelay":{"rx":0,"tx":0}},
+             "daily":{"2026-12-28":{"direct":{"rx":120,"tx":80},"customDerp":{"rx":0,"tx":0},"officialDerp":{"rx":0,"tx":0},"peerRelay":{"rx":0,"tx":0}}}}
+        """.trimIndent()
+        val decoded = decodePersistedTrafficJson(raw)
+        assertEquals(0L, decoded.total.localLan.totalBytes)
+        assertEquals(200L, decoded.total.direct.totalBytes)
+        assertEquals(200L, decoded.daily["2026-12-28"]?.totalBytes)
+    }
+
+    @Test
+    fun tailscaleConnectPreservesLocalLanSessionTotals() {
+        val acc = TailscaleTrafficAccumulator(
+            dayKeyProvider = { "2026-12-29" },
+            monthKeyProvider = { "2026-12" },
+        )
+        acc.recordLocalLanDelta(rxDelta = 500L, txDelta = 300L)
+        val afterTs = acc.onStatus(
+            NetworkState(
+                state = "Running",
+                activeConnections = ActiveConnections(
+                    direct = 1, derp = 0, peerRelay = 0, unknown = 0,
+                    peers = listOf(ActivePeerSummary(ip = "100.64.0.1", mode = "direct", rxBytes = 200, txBytes = 100)),
+                ),
+            ),
+        )
+        assertEquals(800L, afterTs.session.localLan.totalBytes)
+        assertEquals(300L, afterTs.session.direct.totalBytes)
+        assertEquals(1100L, afterTs.session.totalBytes)
+    }
 }

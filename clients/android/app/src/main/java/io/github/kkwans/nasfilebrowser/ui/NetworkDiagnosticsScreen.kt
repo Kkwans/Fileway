@@ -28,18 +28,22 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.net.TrafficStats
 import android.os.Process
@@ -1079,6 +1083,7 @@ private fun DiagnosticsTrafficStatsCard(
         }
     }
 
+    val lanColor = LinkQualityTier.LOCAL_LAN.accentColor()
     val directColor = LinkQualityTier.IPV4_P2P.accentColor()
     val customColor = LinkQualityTier.CUSTOM_DERP.accentColor()
     val officialColor = LinkQualityTier.OFFICIAL_DERP.accentColor()
@@ -1161,15 +1166,17 @@ private fun DiagnosticsTrafficStatsCard(
             if (dailySeries.size >= 2) {
                 DailyStackedBarChart(
                     points = dailySeries,
+                    lanColor = lanColor,
                     directColor = directColor,
                     customColor = customColor,
                     officialColor = officialColor,
                     relayColor = relayColor,
-                    modifier = Modifier.fillMaxWidth().height(76.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
 
             val rows = buildList {
+                add(Triple(TailscaleTrafficChannel.LOCAL_LAN, "内网直连", lanColor))
                 add(Triple(TailscaleTrafficChannel.DIRECT, "P2P 直连", directColor))
                 add(Triple(TailscaleTrafficChannel.CUSTOM_DERP, "自建 DERP", customColor))
                 add(Triple(TailscaleTrafficChannel.OFFICIAL_DERP, "官方 DERP", officialColor))
@@ -1283,6 +1290,7 @@ private fun DiagnosticsTrafficStatsCard(
 @Composable
 private fun DailyStackedBarChart(
     points: List<Pair<String, PeriodTrafficBreakdown>>,
+    lanColor: Color,
     directColor: Color,
     customColor: Color,
     officialColor: Color,
@@ -1290,43 +1298,338 @@ private fun DailyStackedBarChart(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
-    val maxBytes = remember(points) { max(1L, points.maxOf { it.second.totalBytes }) }
-    val track = colors.surfaceContainerHighest.copy(alpha = 0.45f)
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Canvas(Modifier.fillMaxWidth().weight(1f)) {
-            val count = points.size.coerceAtLeast(1)
-            val gap = (if (count > 14) 2.dp else 6.dp).toPx()
-            val barW = ((size.width - gap * (count - 1)) / count).coerceAtLeast(2f)
-            points.forEachIndexed { idx, (_, item) ->
-                val x = idx * (barW + gap)
-                drawRoundRect(
-                    color = track,
-                    topLeft = Offset(x, 0f),
-                    size = Size(barW, size.height),
-                    cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
-                )
-                if (item.totalBytes > 0L) {
-                    val totalH = (item.totalBytes.toFloat() / maxBytes.toFloat()).coerceIn(0.06f, 1f) * size.height
-                    var yCursor = size.height
-                    val segments = listOf(
-                        directColor to item.direct.totalBytes,
-                        customColor to item.customDerp.totalBytes,
-                        officialColor to item.officialDerp.totalBytes,
-                        relayColor to item.peerRelay.totalBytes,
+    val maxBytes = remember(points) { points.maxOfOrNull { it.second.totalBytes } ?: 0L }
+    val hasAnyData = maxBytes > 0L
+    var selectedIdx by remember(points) { mutableStateOf<Int?>(null) }
+
+    val baselineColor = colors.outlineVariant.copy(alpha = 0.45f)
+    val guideColor = colors.outlineVariant.copy(alpha = 0.25f)
+    val zeroTickColor = colors.outlineVariant.copy(alpha = 0.32f)
+    val highlightBandColor = colors.primary.copy(alpha = 0.08f)
+
+    if (!hasAnyData) {
+        Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Box(
+                modifier = Modifier.fillMaxWidth().height(56.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(Modifier.fillMaxSize()) {
+                    val dash = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()), 0f)
+                    val topY = 8.dp.toPx()
+                    val baseY = size.height - 2.dp.toPx()
+                    drawLine(
+                        color = guideColor,
+                        start = Offset(0f, topY),
+                        end = Offset(size.width, topY),
+                        strokeWidth = 0.8.dp.toPx(),
+                        pathEffect = dash,
                     )
-                    segments.forEach { (c, bytes) ->
-                        if (bytes > 0L) {
-                            val h = (bytes.toFloat() / item.totalBytes.toFloat()) * totalH
-                            yCursor -= h
-                            drawRect(color = c, topLeft = Offset(x, yCursor), size = Size(barW, h))
+                    drawLine(
+                        color = baselineColor,
+                        start = Offset(0f, baseY),
+                        end = Offset(size.width, baseY),
+                        strokeWidth = 1.dp.toPx(),
+                    )
+                    val count = points.size.coerceAtLeast(1)
+                    val slotW = size.width / count
+                    points.indices.forEach { idx ->
+                        val cx = idx * slotW + slotW / 2f
+                        drawCircle(
+                            color = baselineColor.copy(alpha = 0.65f),
+                            radius = 1.8.dp.toPx(),
+                            center = Offset(cx, baseY),
+                        )
+                    }
+                }
+                Text(
+                    text = "本周期暂无流量记录",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant.copy(alpha = 0.72f),
+                )
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(
+                    text = points.first().first.drop(5).replace('-', '/'),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = colors.onSurfaceVariant.copy(alpha = 0.75f),
+                )
+                Text(
+                    text = points.last().first.drop(5).replace('-', '/'),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = colors.onSurfaceVariant.copy(alpha = 0.75f),
+                )
+            }
+        }
+        return
+    }
+
+    val safeMax = max(1L, maxBytes)
+    val selectedPoint = selectedIdx?.let { points.getOrNull(it) }
+
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        // Constant-height header row so layout never jumps when selecting a day
+        Row(
+            modifier = Modifier.fillMaxWidth().height(20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            if (selectedPoint != null) {
+                val (dayKey, item) = selectedPoint
+                val shortDay = dayKey.drop(5).replace('-', '/')
+                val channels = listOf(
+                    Triple("内网", lanColor, item.localLan),
+                    Triple("P2P", directColor, item.direct),
+                    Triple("自建", customColor, item.customDerp),
+                    Triple("官方", officialColor, item.officialDerp),
+                    Triple("中继", relayColor, item.peerRelay),
+                ).filter { it.third.totalBytes > 0L }
+                    .sortedByDescending { it.third.totalBytes }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = shortDay,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = colors.primary,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = readableSize(item.totalBytes),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = colors.onSurface,
+                        maxLines = 1,
+                    )
+                }
+                if (channels.isNotEmpty()) {
+                    val primary = channels.first()
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Box(Modifier.size(6.dp).clip(CircleShape).background(primary.second))
+                        Text(
+                            text = if (channels.size == 1) {
+                                "${primary.first} ↓ ${readableSize(primary.third.rxBytes)} ↑ ${readableSize(primary.third.txBytes)}"
+                            } else {
+                                "↓ ${readableSize(item.totalRxBytes)} ↑ ${readableSize(item.totalTxBytes)}"
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "0 B",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+            } else {
+                Text(
+                    text = "每日趋势",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                )
+                Text(
+                    text = "峰值 ${readableSize(maxBytes)}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = colors.onSurfaceVariant.copy(alpha = 0.85f),
+                    maxLines = 1,
+                )
+            }
+        }
+
+        // Interactive slim stacked bars
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(88.dp)
+                .pointerInput(points) {
+                    detectTapGestures { offset ->
+                        if (size.width <= 0 || points.isEmpty()) return@detectTapGestures
+                        val idx = ((offset.x / size.width.toFloat()) * points.size)
+                            .toInt()
+                            .coerceIn(0, points.lastIndex)
+                        selectedIdx = if (selectedIdx == idx) null else idx
+                    }
+                }
+                .pointerInput(points) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            if (size.width <= 0 || points.isEmpty()) return@detectHorizontalDragGestures
+                            selectedIdx = ((offset.x / size.width.toFloat()) * points.size)
+                                .toInt()
+                                .coerceIn(0, points.lastIndex)
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            if (size.width <= 0 || points.isEmpty()) return@detectHorizontalDragGestures
+                            selectedIdx = ((change.position.x / size.width.toFloat()) * points.size)
+                                .toInt()
+                                .coerceIn(0, points.lastIndex)
+                        },
+                    )
+                },
+        ) {
+            Canvas(Modifier.fillMaxSize()) {
+                val count = points.size.coerceAtLeast(1)
+                val topPad = 4.dp.toPx()
+                val baseY = size.height - 2.dp.toPx()
+                val plotH = (baseY - topPad).coerceAtLeast(1f)
+                val dash = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()), 0f)
+
+                // Subtle dashed top and 50% scale lines + solid baseline
+                drawLine(
+                    color = guideColor,
+                    start = Offset(0f, topPad),
+                    end = Offset(size.width, topPad),
+                    strokeWidth = 0.7.dp.toPx(),
+                    pathEffect = dash,
+                )
+                drawLine(
+                    color = guideColor,
+                    start = Offset(0f, topPad + plotH * 0.5f),
+                    end = Offset(size.width, topPad + plotH * 0.5f),
+                    strokeWidth = 0.7.dp.toPx(),
+                    pathEffect = dash,
+                )
+                drawLine(
+                    color = baselineColor,
+                    start = Offset(0f, baseY),
+                    end = Offset(size.width, baseY),
+                    strokeWidth = 1.dp.toPx(),
+                )
+
+                val slotW = size.width / count
+                val maxBarW = when {
+                    count <= 7 -> 16.dp.toPx()
+                    count <= 15 -> 10.dp.toPx()
+                    else -> (slotW * 0.62f).coerceAtLeast(3.dp.toPx())
+                }
+                val barW = minOf(maxBarW, (slotW * 0.65f).coerceAtLeast(3.dp.toPx()))
+                val cornerR = CornerRadius(5.dp.toPx(), 5.dp.toPx())
+
+                points.forEachIndexed { idx, (_, item) ->
+                    val slotLeft = idx * slotW
+                    val barLeft = slotLeft + (slotW - barW) / 2f
+                    val isSelected = selectedIdx == idx
+                    val dimAlpha = if (selectedIdx != null && !isSelected) 0.45f else 1f
+
+                    if (isSelected) {
+                        val bandW = minOf(slotW - 2.dp.toPx(), barW + 14.dp.toPx()).coerceAtLeast(barW)
+                        val bandLeft = slotLeft + (slotW - bandW) / 2f
+                        drawRoundRect(
+                            color = highlightBandColor,
+                            topLeft = Offset(bandLeft, 0f),
+                            size = Size(bandW, baseY),
+                            cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx()),
+                        )
+                    }
+
+                    if (item.totalBytes <= 0L) {
+                        val tickH = 2.dp.toPx()
+                        drawRoundRect(
+                            color = zeroTickColor.copy(alpha = zeroTickColor.alpha * dimAlpha),
+                            topLeft = Offset(barLeft, baseY - tickH),
+                            size = Size(barW, tickH),
+                            cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx()),
+                        )
+                    } else {
+                        val minBarH = 6.dp.toPx()
+                        val totalH = ((item.totalBytes.toFloat() / safeMax.toFloat()) * plotH)
+                            .coerceIn(minBarH, plotH)
+                        val barTop = baseY - totalH
+                        val clipShape = Path().apply {
+                            addRoundRect(
+                                androidx.compose.ui.geometry.RoundRect(
+                                    left = barLeft,
+                                    top = barTop,
+                                    right = barLeft + barW,
+                                    bottom = baseY,
+                                    topLeftCornerRadius = cornerR,
+                                    topRightCornerRadius = cornerR,
+                                ),
+                            )
+                        }
+                        clipPath(clipShape) {
+                            var yCursor = baseY
+                            val segments = listOf(
+                                lanColor to item.localLan.totalBytes,
+                                directColor to item.direct.totalBytes,
+                                customColor to item.customDerp.totalBytes,
+                                officialColor to item.officialDerp.totalBytes,
+                                relayColor to item.peerRelay.totalBytes,
+                            )
+                            segments.forEach { (c, bytes) ->
+                                if (bytes > 0L) {
+                                    val h = (bytes.toFloat() / item.totalBytes.toFloat()) * totalH
+                                    yCursor -= h
+                                    drawRect(
+                                        color = c.copy(alpha = dimAlpha),
+                                        topLeft = Offset(barLeft, yCursor),
+                                        size = Size(barW, h + 0.5f),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(points.first().first.drop(5), style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"), color = colors.onSurfaceVariant)
-            Text(points.last().first.drop(5), style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"), color = colors.onSurfaceVariant)
+
+        // Bottom date tick labels
+        if (points.size <= 7) {
+            Row(Modifier.fillMaxWidth().height(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                points.forEachIndexed { idx, (dayKey, _) ->
+                    val isSelected = selectedIdx == idx
+                    Text(
+                        text = dayKey.drop(5).replace('-', '/'),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = if (isSelected) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.78f),
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        } else {
+            val midIdx = points.size / 2
+            Row(
+                modifier = Modifier.fillMaxWidth().height(18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = points.first().first.drop(5).replace('-', '/'),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontFeatureSettings = "tnum"),
+                    color = colors.onSurfaceVariant.copy(alpha = 0.78f),
+                )
+                Text(
+                    text = points[midIdx].first.drop(5).replace('-', '/'),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontFeatureSettings = "tnum"),
+                    color = colors.onSurfaceVariant.copy(alpha = 0.65f),
+                )
+                Text(
+                    text = points.last().first.drop(5).replace('-', '/'),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontFeatureSettings = "tnum"),
+                    color = colors.onSurfaceVariant.copy(alpha = 0.78f),
+                )
+            }
         }
     }
 }

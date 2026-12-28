@@ -8,6 +8,7 @@ import java.util.Date
 import java.util.Locale
 
 enum class TailscaleTrafficChannel {
+    LOCAL_LAN,
     DIRECT,
     CUSTOM_DERP,
     OFFICIAL_DERP,
@@ -40,9 +41,10 @@ data class PeriodTrafficBreakdown(
     val customDerp: ChannelTrafficTotals = ChannelTrafficTotals(),
     val officialDerp: ChannelTrafficTotals = ChannelTrafficTotals(),
     val peerRelay: ChannelTrafficTotals = ChannelTrafficTotals(),
+    val localLan: ChannelTrafficTotals = ChannelTrafficTotals(),
 ) {
-    val totalRxBytes: Long get() = direct.rxBytes + customDerp.rxBytes + officialDerp.rxBytes + peerRelay.rxBytes
-    val totalTxBytes: Long get() = direct.txBytes + customDerp.txBytes + officialDerp.txBytes + peerRelay.txBytes
+    val totalRxBytes: Long get() = localLan.rxBytes + direct.rxBytes + customDerp.rxBytes + officialDerp.rxBytes + peerRelay.rxBytes
+    val totalTxBytes: Long get() = localLan.txBytes + direct.txBytes + customDerp.txBytes + officialDerp.txBytes + peerRelay.txBytes
     val totalBytes: Long get() = totalRxBytes + totalTxBytes
 
     operator fun plus(other: PeriodTrafficBreakdown): PeriodTrafficBreakdown = PeriodTrafficBreakdown(
@@ -50,9 +52,11 @@ data class PeriodTrafficBreakdown(
         customDerp = customDerp + other.customDerp,
         officialDerp = officialDerp + other.officialDerp,
         peerRelay = peerRelay + other.peerRelay,
+        localLan = localLan + other.localLan,
     )
 
     fun forChannel(channel: TailscaleTrafficChannel): ChannelTrafficTotals = when (channel) {
+        TailscaleTrafficChannel.LOCAL_LAN -> localLan
         TailscaleTrafficChannel.DIRECT -> direct
         TailscaleTrafficChannel.CUSTOM_DERP -> customDerp
         TailscaleTrafficChannel.OFFICIAL_DERP -> officialDerp
@@ -71,6 +75,7 @@ data class PeriodTrafficBreakdown(
         if (safeRx == 0L && safeTx == 0L) return this
         val delta = ChannelTrafficTotals(safeRx, safeTx)
         return when (channel) {
+            TailscaleTrafficChannel.LOCAL_LAN -> copy(localLan = localLan + delta)
             TailscaleTrafficChannel.DIRECT -> copy(direct = direct + delta)
             TailscaleTrafficChannel.CUSTOM_DERP -> copy(customDerp = customDerp + delta)
             TailscaleTrafficChannel.OFFICIAL_DERP -> copy(officialDerp = officialDerp + delta)
@@ -193,7 +198,6 @@ class TailscaleTrafficAccumulator(
         }
 
         if (!wasConnected) {
-            next = next.copy(session = PeriodTrafficBreakdown())
             wasConnected = true
         }
 
@@ -236,6 +240,31 @@ class TailscaleTrafficAccumulator(
         } else {
             next
         }
+        return current
+    }
+
+    /** Records LAN direct Rx/Tx delta bytes across all periods and today's daily bucket. */
+    fun recordLocalLanDelta(rxDelta: Long, txDelta: Long): TailscaleTrafficSnapshot {
+        val safeRx = rxDelta.coerceAtLeast(0L)
+        val safeTx = txDelta.coerceAtLeast(0L)
+        val now = nowMsProvider()
+        val day = dayKeyProvider()
+        val month = monthKeyProvider()
+        val next = rollBuckets(current, day, month)
+        if (safeRx == 0L && safeTx == 0L) {
+            current = next
+            return current
+        }
+        val dayBucket = (next.daily[day] ?: PeriodTrafficBreakdown()).add(TailscaleTrafficChannel.LOCAL_LAN, safeRx, safeTx)
+        val updatedDaily = pruneDaily(next.daily + (day to dayBucket), day)
+        current = next.copy(
+            session = next.session.add(TailscaleTrafficChannel.LOCAL_LAN, safeRx, safeTx),
+            today = next.today.add(TailscaleTrafficChannel.LOCAL_LAN, safeRx, safeTx),
+            month = next.month.add(TailscaleTrafficChannel.LOCAL_LAN, safeRx, safeTx),
+            total = next.total.add(TailscaleTrafficChannel.LOCAL_LAN, safeRx, safeTx),
+            daily = updatedDaily,
+            updatedAtMs = now,
+        )
         return current
     }
 
@@ -287,6 +316,7 @@ internal fun encodePersistedTrafficJson(snapshot: TailscaleTrafficSnapshot): Str
         .put("tx", c.txBytes)
 
     fun encodePeriod(p: PeriodTrafficBreakdown) = JSONObject()
+        .put("localLan", encodeChannel(p.localLan))
         .put("direct", encodeChannel(p.direct))
         .put("customDerp", encodeChannel(p.customDerp))
         .put("officialDerp", encodeChannel(p.officialDerp))
@@ -327,6 +357,7 @@ internal fun decodePersistedTrafficJson(raw: String?): TailscaleTrafficSnapshot 
                 customDerp = decodeChannel(obj.optJSONObject("customDerp")),
                 officialDerp = decodeChannel(obj.optJSONObject("officialDerp")),
                 peerRelay = decodeChannel(obj.optJSONObject("peerRelay")),
+                localLan = decodeChannel(obj.optJSONObject("localLan")),
             )
 
         val dayKey = root.optString("dayKey", "")
@@ -375,6 +406,20 @@ class TailscaleTrafficStore(context: Context) {
         val prevUpdated = accumulator.snapshot.updatedAtMs
         val prevDay = accumulator.snapshot.dayKey
         val next = accumulator.onStatus(status)
+        if (next.updatedAtMs != prevUpdated || next.dayKey != prevDay) {
+            dirty = true
+            val now = System.currentTimeMillis()
+            if (now - lastPersistedAtMs >= PERSIST_INTERVAL_MS || next.dayKey != prevDay) {
+                persist(next, now)
+            }
+        }
+        return currentSnapshot()
+    }
+
+    fun recordLocalLanDelta(rxDelta: Long, txDelta: Long): TailscaleTrafficSnapshot {
+        val prevUpdated = accumulator.snapshot.updatedAtMs
+        val prevDay = accumulator.snapshot.dayKey
+        val next = accumulator.recordLocalLanDelta(rxDelta, txDelta)
         if (next.updatedAtMs != prevUpdated || next.dayKey != prevDay) {
             dirty = true
             val now = System.currentTimeMillis()

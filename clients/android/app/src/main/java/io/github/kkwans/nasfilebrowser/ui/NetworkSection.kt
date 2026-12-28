@@ -37,6 +37,7 @@ import io.github.kkwans.nasfilebrowser.app.ClientModel
 import io.github.kkwans.nasfilebrowser.app.TailscaleRetryDirectUiState
 import io.github.kkwans.nasfilebrowser.app.TailscaleSpeedTestUiState
 import io.github.kkwans.nasfilebrowser.app.TailscaleTrafficSample
+import io.github.kkwans.nasfilebrowser.core.LinkQualityTier
 import io.github.kkwans.nasfilebrowser.core.NetworkState
 import io.github.kkwans.nasfilebrowser.core.TailscaleRoutingMode
 import io.github.kkwans.nasfilebrowser.core.TailscaleTrafficChannel
@@ -549,6 +550,7 @@ private fun TailscaleTrafficBreakdownSection(
         )
     }
     val breakdown = stats.forPeriod(period)
+    val lanColor = LinkQualityTier.LOCAL_LAN.accentColor()
     val directColor = FilewayTheme.status.success
     val customColor = colors.primary
     val officialColor = FilewayTheme.status.warning
@@ -600,6 +602,7 @@ private fun TailscaleTrafficBreakdownSection(
             }
         }
         val rows = buildList {
+            add(Triple(TailscaleTrafficChannel.LOCAL_LAN, "内网直连", lanColor))
             add(Triple(TailscaleTrafficChannel.DIRECT, "P2P 直连", directColor))
             add(Triple(TailscaleTrafficChannel.CUSTOM_DERP, "自建 DERP", customColor))
             add(Triple(TailscaleTrafficChannel.OFFICIAL_DERP, "官方 DERP", officialColor))
