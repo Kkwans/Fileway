@@ -130,7 +130,7 @@ private fun TvSettingsIndex(
     val cache = snapshot.content.optJSONObject("cache")
     val updates = snapshot.content.optJSONObject("updates")
     val hasInterface = listOf("dark", "gridColumns", "safePercent", "fontPercent", "hideHashFolders", "castAvatarCircle").any(preferences::has)
-    val hasMotion = listOf("motionMode", "speedPercent", "focusPercent", "fadeBackground", "rotateHome", "transparency").any(preferences::has)
+    val hasMotion = listOf("motionMode", "speedPercent", "focusPercent", "fadeBackground", "rotateHome", "transparency", "overlayStyle", "overlayOpacityPercent", "overlayBlurDp").any(preferences::has)
     val hasPlayback = hud.modern || hud.clockAlways != null || hud.speedAlways != null ||
         listOf("seekStepSeconds", "detailsHoldMillis", "controlsTimeoutSeconds", "pauseInfoMode", "decoder").any(preferences::has)
     val hasCache = cache != null && cache.length() > 0
@@ -319,7 +319,27 @@ private fun TvSettingsDetailPage(
                             toggle("fadeBackground", "背景淡入淡出", true)
                             toggle("rotateHome", "首页自动轮播", true)
                             slider("homeRotateSeconds", "自动轮播间隔", 1..6, " 秒", 5)
-                            toggle("transparency", "面板透明效果", true)
+                            if (preferences.has("overlayStyle")) {
+                                choices(
+                                    "overlayStyle",
+                                    "弹窗与面板材质",
+                                    listOf(
+                                        "solid" to "深邃不透明",
+                                        "translucent" to "轻盈透光",
+                                        "frosted" to "影院毛玻璃",
+                                        "custom" to "自定义",
+                                    ),
+                                )
+                                val currentStyle = preferences.optString("overlayStyle", "solid")
+                                if (currentStyle == "custom") {
+                                    slider("overlayOpacityPercent", "面板不透明度", 9..20, "%", 5)
+                                    slider("overlayBlurDp", "背景模糊度", 0..12, step = 2) {
+                                        if (it == 0) "关闭" else "$it dp"
+                                    }
+                                }
+                            } else {
+                                toggle("transparency", "面板透明效果", true)
+                            }
                         }
                     }
                 }

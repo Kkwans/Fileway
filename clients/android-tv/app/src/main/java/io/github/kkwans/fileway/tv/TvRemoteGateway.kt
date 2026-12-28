@@ -213,6 +213,9 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
                 .put("fadeBackground", ui.display.fadeBackground).put("rotateHome", ui.display.rotateHome)
                 .put("homeRotateSeconds", ui.display.homeRotateSeconds)
                 .put("transparency", ui.display.transparency)
+                .put("overlayStyle", ui.display.overlayStyle.key)
+                .put("overlayOpacityPercent", ui.display.overlayOpacityPercent)
+                .put("overlayBlurDp", ui.display.overlayBlurDp)
                 .put("clockAlways", ui.clockAlways).put("speedAlways", ui.speedAlways)
                 .put("clockDisplay", ui.clockDisplay.name).put("speedDisplay", ui.speedDisplay.name)
                 .put("timeReadoutKind", ui.timeReadoutKind.name)
@@ -419,6 +422,27 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
                     model.state.value.display.copy(rotateHome = p.get("value") as? Boolean ?: error("首页自动轮播设置无效")))
                 "transparency" -> model.setDisplayPreferences(
                     model.state.value.display.copy(transparency = p.get("value") as? Boolean ?: error("面板透明效果设置无效")))
+                "overlayStyle" -> {
+                    val style = TvOverlayStyle.entries.firstOrNull { it.key == p.getString("value") }
+                        ?: error("不支持此弹窗材质")
+                    model.setDisplayPreferences(model.state.value.display.copy(
+                        overlayStyle = style,
+                        transparency = style != TvOverlayStyle.SOLID,
+                    ))
+                }
+                "overlayOpacityPercent" -> {
+                    val value = p.getInt("value")
+                    require(value in 45..100 && value % 5 == 0) { "面板不透明度超出范围" }
+                    model.setDisplayPreferences(model.state.value.display.copy(
+                        overlayOpacityPercent = value,
+                        transparency = value < 95,
+                    ))
+                }
+                "overlayBlurDp" -> {
+                    val value = p.getInt("value")
+                    require(value in 0..24 && value % 2 == 0) { "背景模糊度超出范围" }
+                    model.setDisplayPreferences(model.state.value.display.copy(overlayBlurDp = value))
+                }
                 "homeRotateSeconds" -> {
                     val value = p.getInt("value")
                     require(value in 5..30)

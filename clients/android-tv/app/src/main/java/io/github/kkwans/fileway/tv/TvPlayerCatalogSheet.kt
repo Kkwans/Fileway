@@ -58,10 +58,12 @@ internal fun TvPlayerCatalogSheet(
     onBack: () -> Unit, onMenu: (TvPlayerPage) -> Unit,
 ) {
     val layout = LocalTvLayout.current
+    val overlaySpec = LocalTvDisplay.current.resolvedOverlaySpec()
     Dialog(onDismissRequest = onBack, properties = DialogProperties(
         usePlatformDefaultWidth = false, decorFitsSystemWindows = false, dismissOnClickOutside = false,
     )) {
         TvTheme(dark = true, media = true) {
+            TvApplyDialogBlur(overlaySpec.blurDp)
             TvRemoteDialogKeys(onBack)
             val view = LocalView.current
             DisposableEffect(view) {
@@ -89,7 +91,7 @@ internal fun TvPlayerCatalogSheet(
                 Column(Modifier.align(Alignment.CenterEnd)
                     .padding(end = layout.playerHorizontal, top = layout.playerVertical, bottom = layout.playerVertical)
                     .width(layout.storyWidth())
-                    .clip(PanelShape).background(PanelSurface).border(1.dp, TvPlayerDesign.divider, PanelShape)
+                    .tvOverlayGlassSurface(PanelSurface, PanelShape, overlaySpec)
                     .pointerInput(Unit) { detectTapGestures { } }.padding(horizontal = StoryPadding, vertical = 8.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text("作品详情", Modifier.weight(1f), style = tvTextStyle(17, 24, FontWeight.Medium),

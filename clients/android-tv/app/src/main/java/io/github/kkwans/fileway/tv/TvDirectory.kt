@@ -225,7 +225,7 @@ internal fun TvDirectoryPreview(
                     Icon(
                         painterResource(Art.drawable.fileway_ic_folder),
                         null,
-                        Modifier.size(74.dp),
+                        Modifier.size(92.dp),
                         tint = Color(0xFF8AB5BF),
                     )
                 }

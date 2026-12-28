@@ -34,7 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Text
-import io.github.kkwans.fileway.tv.LocalTvInteractive
+import io.github.kkwans.fileway.tv.*
 import io.github.kkwans.fileway.tv.TvRemoteDialogKeys
 import io.github.kkwans.nasfilebrowser.data.MediaCatalogFacetFilter
 import io.github.kkwans.nasfilebrowser.data.MediaCatalogFilterPresets
@@ -63,14 +63,16 @@ internal fun TvMediaFilterDialog(
         add(Triple("更早", 1800, decade - 51))
     }
     val layout = LocalTvLayout.current
+    val overlaySpec = LocalTvDisplay.current.resolvedOverlaySpec()
     Dialog(onDismissRequest = { if (interactive) onDismiss() }, properties = DialogProperties(
         usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
+        TvApplyDialogBlur(overlaySpec.blurDp)
         if (interactive) TvRemoteDialogKeys(onDismiss)
         LaunchedEffect(interactive) { if (interactive) withFrameNanos { firstFocus.requestFocus() } }
-        Box(Modifier.fillMaxSize().background(Color(0x8803090C)).padding(horizontal = layout.horizontal, vertical = layout.vertical), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize().background(Color(0xFF03090C).copy(alpha = overlaySpec.scrimAlpha)).padding(horizontal = layout.horizontal, vertical = layout.vertical), contentAlignment = Alignment.Center) {
             Column(
                 Modifier.widthIn(max = 760.dp).heightIn(max = 620.dp)
-                    .clip(RoundedCornerShape(19.dp)).background(colors.surface).padding(22.dp),
+                    .tvOverlayGlassSurface(colors.surface, RoundedCornerShape(19.dp), overlaySpec).padding(22.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Text("筛选影视", style = MediaType.sectionTitle, color = colors.text)

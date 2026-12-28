@@ -322,10 +322,14 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
         val lines = ((room - footer + rowGap) / rowStride).toInt().coerceIn(1, if (tracks) 4 else 6)
         val bodyHeight = (footer + rowStride * lines - rowGap).coerceAtMost(availableBody)
         val dismiss by rememberUpdatedState { onBack("quick-outside") }
-        val translucent = LocalTvDisplay.current.transparency
-        val quickSurface = remember(translucent) {
-            if (translucent) Brush.verticalGradient(listOf(Color(0xEA182224), Color(0xDC0B1418)))
-            else Brush.verticalGradient(listOf(Color(0xFF182224), Color(0xFF0B1418)))
+        val overlaySpec = LocalTvDisplay.current.resolvedOverlaySpec()
+        val quickTint = remember(overlaySpec.alpha) {
+            Brush.verticalGradient(
+                listOf(
+                    Color(0xFF182224).copy(alpha = (overlaySpec.alpha + 0.04f).coerceAtMost(1f)),
+                    Color(0xFF0B1418).copy(alpha = overlaySpec.alpha),
+                ),
+            )
         }
         Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { dismiss() } })
         key(page) {
@@ -341,8 +345,7 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
                         scaleX = .986f + .014f * amount
                         scaleY = scaleX
                         translationY = (1f - amount) * 6.dp.toPx()
-                    }.clip(PanelShape).background(quickSurface)
-                    .border(.75.dp, Color.White.copy(alpha = .14f), PanelShape)
+                    }.tvOverlayGlassSurface(Color.Transparent, PanelShape, overlaySpec, tintBrush = quickTint)
                     .panelUserInput(focus)
                     .semantics { contentDescription = "${page.title}快捷菜单" }
                     .pointerInput(Unit) { detectTapGestures { } },
@@ -433,11 +436,11 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
                 val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
                 // One group geometry for every tab and child. Only viewport/font changes resize it.
                 val panelHeight = tvPanelHeight(maxHeight - bottom * 2, fontScale)
-                val surface = if (LocalTvDisplay.current.transparency) PanelSurface else PanelSurface.copy(alpha = 1f)
+                val overlaySpec = LocalTvDisplay.current.resolvedOverlaySpec()
                 val dismiss by rememberUpdatedState(if (child) ({ onBack("dialog-outside") }) else onClose)
                 Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { dismiss() } })
                 Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(panelHeight + bottom + 80.dp)
-                    .graphicsLayer { alpha = if (positionPreview == null) 1f else 0f }
+                    .graphicsLayer { alpha = if (positionPreview == null) (overlaySpec.scrimAlpha / 0.60f).coerceIn(0.28f, 1f) else 0f }
                     .background(PanelScrim))
                 run {
                     val focus = remember(page, category, child) { TvPlayerPanelFocus(initialKey, onFocused,
@@ -458,8 +461,7 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
                             alpha = if (positionPreview == null) enter else 0f
                             translationY = (1f - enter) * 18.dp.toPx()
                         }
-                        .clip(PanelShape).background(surface).background(PanelWash)
-                        .border(1.dp, Color.White.copy(alpha = .12f), PanelShape)
+                        .tvOverlayGlassSurface(PanelSurface, PanelShape, overlaySpec, tintBrush = PanelWash)
                         .panelUserInput(focus)
                         .pointerInput(Unit) { detectTapGestures { } }) {
                         Row(Modifier.fillMaxWidth().height(60.dp).padding(start = 12.dp, end = 12.dp),

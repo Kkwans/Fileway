@@ -47,8 +47,10 @@ internal fun TvMediaPopup(
     val interactive = LocalTvInteractive.current
     val close = remember { FocusRequester() }
     val dismiss by rememberUpdatedState(onDismiss)
+    val overlaySpec = LocalTvDisplay.current.resolvedOverlaySpec()
     Dialog(onDismissRequest = { if (interactive) dismiss() }, properties = DialogProperties(
         usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
+        TvApplyDialogBlur(overlaySpec.blurDp)
         if (interactive) TvRemoteDialogKeys(onDismiss)
         LaunchedEffect(interactive) {
             if (interactive) {
@@ -65,9 +67,8 @@ internal fun TvMediaPopup(
         }
         val compact = safe.contentWidth < 645.dp || safe.height - safe.vertical * 2 < 340.dp
         val colors = LocalMediaColors.current
-        val fill = if (LocalTvRibbonDark.current && !motion.lite) Modifier.background(PopupTint)
-            else Modifier.background(colors.surface)
-        Box(Modifier.fillMaxSize().background(Color(0x4503090C)), contentAlignment = Alignment.Center) {
+        val tintBrush = if (LocalTvRibbonDark.current && !motion.lite && overlaySpec.alpha >= 0.94f) PopupTint else null
+        Box(Modifier.fillMaxSize().background(Color(0xFF03090C).copy(alpha = overlaySpec.scrimAlpha)), contentAlignment = Alignment.Center) {
             Box(Modifier.matchParentSize().pointerInput(interactive) {
                 if (interactive) detectTapGestures { dismiss() }
             })
@@ -77,7 +78,7 @@ internal fun TvMediaPopup(
                     alpha = appearance.value
                     translationY = (1f - appearance.value) * 10.dp.toPx()
                 }
-                .clip(PopupShape).then(fill).border(.75.dp, colors.secondary.copy(alpha = .2f), PopupShape)
+                .tvOverlayGlassSurface(colors.surface, PopupShape, overlaySpec, tintBrush = tintBrush)
                 .pointerInput(Unit) { detectTapGestures { } }.then(modifier)
                 .padding(horizontal = if (compact) 14.dp else 26.dp, vertical = if (compact) 8.dp else 17.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

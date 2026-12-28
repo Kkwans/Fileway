@@ -628,16 +628,30 @@ private fun TvShelfHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+        Text(
+            title,
+            Modifier.semantics { heading() },
+            style = MaterialTheme.typography.titleLarge.copy(
+                platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+            ),
+        )
         if (action != null && onAction != null) {
-            TvBrowseAction(onAction, Modifier.semantics { contentDescription = "$title$action" },
-                contentColor = LocalTvSurfaces.current.secondaryText) {
+            TvBrowseAction(
+                onAction,
+                Modifier.offset(y = 1.5.dp).semantics { contentDescription = "$title$action" },
+                contentColor = LocalTvSurfaces.current.secondaryText,
+            ) {
                 Row(
                     Modifier.height(34.dp).padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    Text(action, style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        action,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+                        ),
+                    )
                     Icon(painterResource(Art.drawable.fileway_ic_expand_more), null, Modifier.size(16.dp).rotate(-90f))
                 }
             }
@@ -982,21 +996,29 @@ private fun TvFileCard(
                 TvThumbnail(model, file, Modifier.fillMaxSize(), sourceIdentity, shape = RoundedCornerShape(0.dp), contentScale = ContentScale.Crop)
                 if (playback != null) TvPlaybackIndicator(playback)
             }
+            if (!directoryCard && file.directory) {
+                Box(Modifier.fillMaxWidth().height(0.5.dp).background(Color.White.copy(alpha = 0.06f)))
+            }
+            val isFolderHomeCard = !directoryCard && file.directory
+            val alignCenter = (directoryCard || file.directory) && centered
             Column(
-                Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 8.dp),
+                Modifier.fillMaxWidth().padding(
+                    horizontal = if (isFolderHomeCard) 12.dp else 9.dp,
+                    vertical = if (isFolderHomeCard) 11.dp else 8.dp,
+                ),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
-                horizontalAlignment = if (directoryCard && centered) Alignment.CenterHorizontally else Alignment.Start,
+                horizontalAlignment = if (alignCenter) Alignment.CenterHorizontally else Alignment.Start,
             ) {
                 Text(
                     file.name,
                     Modifier.fillMaxWidth(),
-                    minLines = if (directoryCard) 1 else 2,
-                    maxLines = if (directoryCard) 1 else 2,
-                    textAlign = if (directoryCard && centered) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start,
-                    overflow = if (directoryCard) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis,
-                    style = (if (directoryCard) tvTextStyle(13, 18, FontWeight.Medium) else MaterialTheme.typography.bodyMedium)
+                    minLines = if (directoryCard || file.directory) 1 else 2,
+                    maxLines = if (directoryCard || file.directory) 1 else 2,
+                    textAlign = if (alignCenter) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start,
+                    overflow = if (directoryCard || file.directory) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis,
+                    style = (if (directoryCard || file.directory) tvTextStyle(if (isFolderHomeCard) 14f else 13f, if (isFolderHomeCard) 20f else 18f, FontWeight.Medium) else MaterialTheme.typography.bodyMedium)
                         .copy(lineBreak = androidx.compose.ui.text.style.LineBreak.Simple),
-                    color = if (focused || directoryCard) colors.onSurface else LocalTvSurfaces.current.secondaryText,
+                    color = if (focused || directoryCard || file.directory) colors.onSurface else LocalTvSurfaces.current.secondaryText,
                 )
                 if (directoryCard) {
                     Row(
@@ -1272,7 +1294,7 @@ fun TvThumbnail(
                         Icon(
                             painterResource(Art.drawable.fileway_ic_folder),
                             null,
-                            Modifier.size(if (large) 74.dp else 62.dp),
+                            Modifier.size(if (large) 92.dp else 78.dp),
                             tint = Color(0xFF8AB5BF),
                         )
                     }

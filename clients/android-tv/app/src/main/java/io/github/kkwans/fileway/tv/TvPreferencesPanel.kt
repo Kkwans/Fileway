@@ -226,8 +226,22 @@ internal fun TvPreferencesPanel(
                     PreferenceSlider("自动轮播间隔", display.homeRotateSeconds, 5..30 step 5, " 秒", done, save = {
                         model.setDisplayPreferences(display.copy(homeRotateSeconds = it))
                     })
-                    PreferenceSwitch("面板透明效果", display.transparency) {
-                        model.setDisplayPreferences(display.copy(transparency = it))
+                    val overlayLabels = remember {
+                        TvOverlayStyle.entries.associateWith { it.label }
+                    }
+                    PreferenceChoices(overlayLabels, display.overlayStyle, remember { FocusRequester() }, title = "弹窗与面板材质") {
+                        model.setDisplayPreferences(display.copy(
+                            overlayStyle = it,
+                            transparency = it != TvOverlayStyle.SOLID,
+                        ))
+                    }
+                    if (display.overlayStyle == TvOverlayStyle.CUSTOM) {
+                        PreferenceSlider("面板不透明度", display.overlayOpacityPercent, 45..100 step 5, "%", done, save = {
+                            model.setDisplayPreferences(display.copy(overlayOpacityPercent = it, transparency = it < 95))
+                        })
+                        PreferenceSlider("背景模糊度", display.overlayBlurDp, 0..24 step 2, " dp", done, save = {
+                            model.setDisplayPreferences(display.copy(overlayBlurDp = it))
+                        }, format = { if (it == 0) "关闭" else "$it dp" })
                     }
                 }
                 TvSettingsSection.PLAYBACK -> {
@@ -269,8 +283,11 @@ private fun PreferencePreview(model: TvModel, state: TvState, section: TvSetting
         state.dark -> "深色外观"
         else -> "浅色外观"
     }
-    val summary = if (motion) "动效 ${prefs.speedPercent}% · 焦点 ${prefs.focusPercent}%"
-        else "界面字号 ${prefs.fontPercent}% · 安全区 ${state.safePercent}%"
+    val summary = if (motion) {
+        val spec = prefs.resolvedOverlaySpec()
+        val blurTag = if (spec.blurDp > 0) " · 模糊 ${spec.blurDp}dp" else ""
+        "动效 ${prefs.speedPercent}% · ${prefs.overlayStyle.label}$blurTag"
+    } else "界面字号 ${prefs.fontPercent}% · 安全区 ${state.safePercent}%"
     val cards = LocalTvPreviewCards.current
     val count = if (motion) 2 else state.gridColumns
     val art = remember(cards, count) {
@@ -308,9 +325,13 @@ private fun PreferencePreview(model: TvModel, state: TvState, section: TvSetting
             }
             var selected by remember { mutableIntStateOf(0) }
             val tileShape = RoundedCornerShape(8.dp)
+            val previewOverlay = if (motion) prefs.resolvedOverlaySpec() else null
             Row(Modifier.fillMaxWidth(.42f).height(minOf(88.dp, height - 16.dp))
-                .background(colors.canvas.copy(alpha = .32f), TvShape)
-                .border(1.dp, colors.secondary.copy(alpha = .5f), TvShape)
+                .then(
+                    if (previewOverlay != null) Modifier.tvOverlayGlassSurface(colors.surface, TvShape, previewOverlay)
+                    else Modifier.background(colors.canvas.copy(alpha = .32f), TvShape)
+                        .border(1.dp, colors.secondary.copy(alpha = .5f), TvShape),
+                )
                 .padding(if (motion) 6.dp else (5 + state.safePercent).dp),
                 horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                 repeat(count) { index ->

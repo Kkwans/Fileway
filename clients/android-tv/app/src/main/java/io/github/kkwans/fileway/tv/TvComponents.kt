@@ -283,13 +283,15 @@ data class TvActiveInput(
 }
 
 @Composable fun TvPanel(title: String, onDismiss: () -> Unit, onBack: () -> Unit = onDismiss, content: @Composable ColumnScope.() -> Unit) {
+    val overlaySpec = LocalTvDisplay.current.resolvedOverlaySpec()
     Dialog(onDismissRequest = onBack, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
+        TvApplyDialogBlur(overlaySpec.blurDp)
         TvRemoteDialogKeys(onBack)
         val body=remember { FocusRequester() }
         LaunchedEffect(title) { androidx.compose.runtime.withFrameNanos {};body.requestFocus() }
-        BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xFF03090C).copy(alpha = .60f))) {
+        BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xFF03090C).copy(alpha = overlaySpec.scrimAlpha))) {
             Column(Modifier.align(Alignment.CenterEnd).width((maxWidth * .46f).coerceIn(320.dp, 460.dp)).fillMaxHeight()
-                .background(MaterialTheme.colorScheme.surface.copy(alpha = .97f), RoundedCornerShape(topStart = 19.dp, bottomStart = 19.dp))
+                .tvOverlayGlassSurface(MaterialTheme.colorScheme.surface, RoundedCornerShape(topStart = 19.dp, bottomStart = 19.dp), overlaySpec)
                 .padding(start = 20.dp, end = LocalTvLayout.current.horizontal, top = LocalTvLayout.current.vertical,
                     bottom = LocalTvLayout.current.vertical), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

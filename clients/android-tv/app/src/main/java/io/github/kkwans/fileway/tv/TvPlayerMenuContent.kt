@@ -2267,92 +2267,190 @@ private fun ColumnScope.TvPlayerSingleQueueCard(
     catalog: TvPlayerCatalog?,
     focus: TvPlayerPanelFocus,
 ) {
+    val interfaceState by model.state.collectAsStateWithLifecycle()
+    val listMode = interfaceState.display.playerQueueListMode
+    val toggleFocus = remember { FocusRequester() }
     val displayTitle = catalog?.title?.takeIf(String::isNotBlank) ?: file.name
+    val resolutionLabel = if (player.width > 0 && player.height > 0) when {
+        player.height >= 2000 || player.width >= 3800 -> "4K"
+        player.height >= 1000 || player.width >= 1900 -> "1080P"
+        player.height >= 700 || player.width >= 1200 -> "720P"
+        else -> "${player.height}P"
+    } else null
     val metaParts = buildList {
         add("第 1 / 1 项")
-        if (player.width > 0 && player.height > 0) {
-            add(when {
-                player.height >= 2000 || player.width >= 3800 -> "4K"
-                player.height >= 1000 || player.width >= 1900 -> "1080P"
-                player.height >= 700 || player.width >= 1200 -> "720P"
-                else -> "${player.height}P"
-            })
-        }
+        resolutionLabel?.let(::add)
         if (file.size > 0) add(tvSize(file.size))
         add(player.phase)
     }
     Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
-            Modifier.fillMaxWidth().height(26.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text("当前播放 · 1 项", style = tvTextStyle(12.5f, 17f, FontWeight.Medium), color = TvPlayerDesign.secondary)
-        }
+        TvPanelViewModeBar(
+            leading = {
+                Text(
+                    "第 1 / 1 项",
+                    style = tvTextStyle(13.5f, 18f, FontWeight.Medium).copy(fontFeatureSettings = "tnum"),
+                    color = TvPlayerDesign.secondary,
+                    maxLines = 1,
+                )
+            },
+            firstLabel = "卡片",
+            secondLabel = "列表",
+            secondActive = listMode,
+            onSelectSecond = model::setPlayerQueueListMode,
+            toggleKey = "header/single-queue-mode",
+            toggleRequester = toggleFocus,
+            focus = focus,
+        )
         val interaction = remember { MutableInteractionSource() }
         val focused by interaction.collectIsFocusedAsState()
-        Surface(
-            onClick = {},
-            interactionSource = interaction,
-            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(14.dp)),
-            scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = 1f),
-            border = ClickableSurfaceDefaults.border(focusedBorder = Border.None),
-            colors = ClickableSurfaceDefaults.colors(
-                containerColor = Color(0x45122024),
-                focusedContainerColor = Color(0x701B2E34),
-                contentColor = TvPlayerDesign.text,
-                focusedContentColor = TvPlayerDesign.text,
-            ),
-            modifier = focus.target("single-queue", true,
-                Modifier.widthIn(max = 620.dp).fillMaxWidth()
-                    .border(
-                        if (focused) 2.dp else .75.dp,
-                        if (focused) Color(0xFFF6FBFA) else Color.White.copy(alpha = .12f),
-                        RoundedCornerShape(14.dp),
-                    )),
-        ) {
-            Row(
-                Modifier.fillMaxWidth().padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+        val itemShape = RoundedCornerShape(if (listMode) 12.dp else 14.dp)
+        if (!listMode) {
+            Surface(
+                onClick = {},
+                interactionSource = interaction,
+                shape = ClickableSurfaceDefaults.shape(itemShape),
+                scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = 1f),
+                border = ClickableSurfaceDefaults.border(focusedBorder = Border.None),
+                colors = ClickableSurfaceDefaults.colors(
+                    containerColor = Color(0x45122024),
+                    focusedContainerColor = Color(0x701B2E34),
+                    contentColor = TvPlayerDesign.text,
+                    focusedContentColor = TvPlayerDesign.text,
+                ),
+                modifier = focus.target(
+                    "single-queue",
+                    focus.initialKey == null || focus.initialKey == "single-queue",
+                    Modifier.widthIn(max = 620.dp).fillMaxWidth()
+                        .focusProperties { up = toggleFocus }
+                        .border(
+                            if (focused) 2.dp else .75.dp,
+                            if (focused) Color(0xFFF6FBFA) else Color.White.copy(alpha = .12f),
+                            itemShape,
+                        ),
+                ),
             ) {
-                Box(Modifier.width(176.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp))) {
-                    TvThumbnail(model, file, Modifier.fillMaxSize(), shape = RoundedCornerShape(0.dp), contentScale = ContentScale.Crop)
-                    Text(
-                        "播放中",
-                        Modifier.align(Alignment.BottomStart).padding(6.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color(0xD80A1417))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                        style = tvTextStyle(11f, 14f, FontWeight.Medium),
-                        color = TvPlayerDesign.accent,
-                    )
-                }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        displayTitle,
-                        Modifier.then(if (focused) Modifier.basicMarquee() else Modifier),
-                        style = tvTextStyle(17, 23, FontWeight.SemiBold),
-                        color = TvPlayerDesign.text,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        metaParts.joinToString("  ·  "),
-                        style = tvTextStyle(13, 18),
-                        color = TvPlayerDesign.secondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (displayTitle != file.name) {
+                Row(
+                    Modifier.fillMaxWidth().padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Box(Modifier.width(176.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp))) {
+                        TvThumbnail(model, file, Modifier.fillMaxSize(), shape = RoundedCornerShape(0.dp), contentScale = ContentScale.Crop)
                         Text(
-                            file.name,
-                            style = tvTextStyle(12, 16),
-                            color = TvPlayerDesign.muted,
-                            maxLines = 1,
-                            overflow = TextOverflow.MiddleEllipsis,
+                            "播放中",
+                            Modifier.align(Alignment.BottomStart).padding(6.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color(0xD80A1417))
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                            style = tvTextStyle(11f, 14f, FontWeight.Medium),
+                            color = TvPlayerDesign.accent,
                         )
                     }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            displayTitle,
+                            Modifier.then(if (focused) Modifier.basicMarquee() else Modifier),
+                            style = tvTextStyle(17, 23, FontWeight.SemiBold),
+                            color = TvPlayerDesign.text,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            metaParts.joinToString("  ·  "),
+                            style = tvTextStyle(13, 18),
+                            color = TvPlayerDesign.secondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (displayTitle != file.name) {
+                            Text(
+                                file.name,
+                                style = tvTextStyle(12, 16),
+                                color = TvPlayerDesign.muted,
+                                maxLines = 1,
+                                overflow = TextOverflow.MiddleEllipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            val compactMeta = buildList {
+                resolutionLabel?.let(::add)
+                if (file.size > 0) add(tvSize(file.size))
+                add(player.phase)
+            }.joinToString(" · ")
+            Surface(
+                onClick = {},
+                interactionSource = interaction,
+                shape = ClickableSurfaceDefaults.shape(itemShape),
+                scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = 1f),
+                border = ClickableSurfaceDefaults.border(focusedBorder = Border.None),
+                colors = ClickableSurfaceDefaults.colors(
+                    containerColor = Color(0x45122024),
+                    focusedContainerColor = Color(0x701B2E34),
+                    contentColor = TvPlayerDesign.text,
+                    focusedContentColor = TvPlayerDesign.text,
+                ),
+                modifier = focus.target(
+                    "single-queue",
+                    focus.initialKey == null || focus.initialKey == "single-queue",
+                    Modifier.fillMaxWidth().heightIn(min = 58.dp)
+                        .focusProperties { up = toggleFocus }
+                        .border(
+                            if (focused) 2.dp else .75.dp,
+                            if (focused) Color(0xFFF6FBFA) else Color.White.copy(alpha = .12f),
+                            itemShape,
+                        ),
+                ),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Text(
+                        "01",
+                        style = tvTextStyle(14f, 18f, FontWeight.SemiBold).copy(fontFeatureSettings = "tnum"),
+                        color = TvPlayerDesign.accent,
+                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            displayTitle,
+                            Modifier.then(if (focused) Modifier.basicMarquee() else Modifier),
+                            style = tvTextStyle(15.5f, 21f, FontWeight.Medium),
+                            color = TvPlayerDesign.text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (displayTitle != file.name) {
+                            Text(
+                                file.name,
+                                style = tvTextStyle(11.5f, 15f),
+                                color = TvPlayerDesign.muted,
+                                maxLines = 1,
+                                overflow = TextOverflow.MiddleEllipsis,
+                            )
+                        }
+                    }
+                    if (compactMeta.isNotBlank()) {
+                        Text(
+                            compactMeta,
+                            style = tvTextStyle(12.5f, 17f).copy(fontFeatureSettings = "tnum"),
+                            color = TvPlayerDesign.secondary,
+                            maxLines = 1,
+                        )
+                    }
+                    Text(
+                        "播放中",
+                        Modifier.clip(RoundedCornerShape(6.dp))
+                            .background(TvPlayerDesign.selected)
+                            .border(.75.dp, TvPlayerDesign.accent.copy(alpha = .5f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                        style = tvTextStyle(11.5f, 15f, FontWeight.Medium),
+                        color = TvPlayerDesign.accent,
+                        maxLines = 1,
+                    )
                 }
             }
         }

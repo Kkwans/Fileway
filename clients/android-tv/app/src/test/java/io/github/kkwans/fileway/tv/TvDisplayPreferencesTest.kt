@@ -64,4 +64,27 @@ class TvDisplayPreferencesTest {
         ))
         assertFalse(explicitOff.rotateHome)
     }
+
+    @Test fun overlayMaterialDefaultsToSolidAndNormalizesCustomRange() {
+        val defaults = TvDisplayPreferences()
+        assertEquals(TvOverlayStyle.SOLID, defaults.overlayStyle)
+        assertEquals(0.98f, defaults.resolvedOverlaySpec().alpha, 0.001f)
+        assertEquals(0, defaults.resolvedOverlaySpec().blurDp)
+
+        val custom = TvDisplayPreferences.restore(mapOf(
+            "ui_overlay_style" to "custom",
+            "ui_overlay_opacity" to 20,
+            "ui_overlay_blur_dp" to 31,
+        ))
+        assertEquals(TvOverlayStyle.CUSTOM, custom.overlayStyle)
+        assertEquals(45, custom.overlayOpacityPercent)
+        assertEquals(24, custom.overlayBlurDp)
+        assertEquals(0.45f, custom.resolvedOverlaySpec().alpha, 0.001f)
+        assertEquals(24, custom.resolvedOverlaySpec().blurDp)
+
+        val reset = custom.resetMotion()
+        assertEquals(TvOverlayStyle.SOLID, reset.overlayStyle)
+        assertEquals(80, reset.overlayOpacityPercent)
+        assertEquals(14, reset.overlayBlurDp)
+    }
 }

@@ -234,7 +234,7 @@ fun TvMediaDetail(
             DetailBackdrop(item, imageLoader, Modifier.matchParentSize().offset { androidx.compose.ui.unit.IntOffset(0, -scrollState.firstVisibleItemScrollOffset) }, preview = framePreview)
         }
         LazyColumn(state = scrollState, modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = safe.vertical + 18.dp)) {
+            contentPadding = PaddingValues(bottom = (safe.vertical * 0.3f).coerceIn(8.dp, 16.dp))) {
             item(key = "hero:${item.id}", contentType = "hero") {
                 Column(Modifier.fillMaxWidth()
                     .onFocusChanged { heroFocused = it.hasFocus }
@@ -531,9 +531,9 @@ fun TvMediaDetail(
                 Column(Modifier.padding(top = 12.dp)) {
                     MediaSectionTitle("演职人员", if (onAllPeople != null) "查看全部" else null, onAllPeople)
                     val castGap = 16.dp
-                    val targetCols = if (safe.contentWidth >= 1000.dp) 8 else 6
-                    val width = ((safe.contentWidth - castGap * (targetCols - 1)) / targetCols)
-                        .coerceIn(if (circleAvatar) 114.dp else 118.dp, if (circleAvatar) 136.dp else 142.dp)
+                    val maxAvatar = if (circleAvatar) 136.dp else 142.dp
+                    val targetCols = kotlin.math.ceil(((safe.contentWidth + castGap) / (maxAvatar + castGap)).toDouble()).toInt().coerceAtLeast(5)
+                    val width = ((safe.contentWidth - castGap * (targetCols - 1)) / targetCols).coerceAtLeast(96.dp)
                     val castRow = remember { BringIntoViewRequester() }
                     var focusedPerson by remember { mutableStateOf<String?>(null) }
                     LaunchedEffect(focusedPerson) {

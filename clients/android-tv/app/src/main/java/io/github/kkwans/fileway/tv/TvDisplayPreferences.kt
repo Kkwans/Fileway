@@ -7,6 +7,21 @@ enum class TvMotionMode(internal val key: String) {
     AUTO("auto"), FULL("full"), SMOOTH("smooth"), REDUCED("reduced"),
 }
 
+enum class TvOverlayStyle(internal val key: String, val label: String) {
+    SOLID("solid", "深邃不透明"),
+    TRANSLUCENT("translucent", "轻盈透光"),
+    FROSTED("frosted", "影院毛玻璃"),
+    CUSTOM("custom", "自定义"),
+}
+
+data class TvOverlaySurfaceSpec(
+    val alpha: Float,
+    val blurDp: Int,
+    val scrimAlpha: Float,
+    val borderAlpha: Float,
+    val sheenAlpha: Float,
+)
+
 enum class TvPosterSubtitleMode(internal val key: String) {
     YEAR_GENRE("year_genre"),
     YEAR_COUNTRY("year_country"),
@@ -32,7 +47,32 @@ data class TvDisplayPreferences(
     val fileGridTitleCenter: Boolean = true,
     val fileShowInspector: Boolean = true,
     val posterSubtitleMode: TvPosterSubtitleMode = TvPosterSubtitleMode.YEAR_GENRE,
+    val overlayStyle: TvOverlayStyle = TvOverlayStyle.SOLID,
+    val overlayOpacityPercent: Int = 80,
+    val overlayBlurDp: Int = 14,
 ) {
+    internal fun resolvedOverlaySpec(): TvOverlaySurfaceSpec = when (overlayStyle) {
+        TvOverlayStyle.SOLID -> TvOverlaySurfaceSpec(
+            alpha = 0.98f, blurDp = 0, scrimAlpha = 0.60f, borderAlpha = 0.12f, sheenAlpha = 0f,
+        )
+        TvOverlayStyle.TRANSLUCENT -> TvOverlaySurfaceSpec(
+            alpha = 0.76f, blurDp = 0, scrimAlpha = 0.36f, borderAlpha = 0.22f, sheenAlpha = 0.08f,
+        )
+        TvOverlayStyle.FROSTED -> TvOverlaySurfaceSpec(
+            alpha = 0.64f, blurDp = 18, scrimAlpha = 0.30f, borderAlpha = 0.28f, sheenAlpha = 0.12f,
+        )
+        TvOverlayStyle.CUSTOM -> {
+            val a = overlayOpacityPercent.coerceIn(45, 100) / 100f
+            TvOverlaySurfaceSpec(
+                alpha = a,
+                blurDp = overlayBlurDp.coerceIn(0, 24),
+                scrimAlpha = (0.24f + (1f - a) * 0.26f).coerceIn(0.24f, 0.56f),
+                borderAlpha = if (a < 0.94f) 0.24f else 0.12f,
+                sheenAlpha = if (a < 0.94f) 0.10f else 0f,
+            )
+        }
+    }
+
     internal fun normalized() = copy(
         fontPercent = fontPercent.roundStep(90, 115, 5),
         speedPercent = speedPercent.roundStep(60, 160, 10),
@@ -40,6 +80,8 @@ data class TvDisplayPreferences(
         homeRotateSeconds = homeRotateSeconds.roundStep(5, 30, 5),
         libraryColumns = if (libraryColumns == 0) 0 else libraryColumns.coerceIn(4, 8),
         homeColumns = if (homeColumns == 0) 0 else homeColumns.coerceIn(5, 9),
+        overlayOpacityPercent = overlayOpacityPercent.roundStep(45, 100, 5),
+        overlayBlurDp = overlayBlurDp.roundStep(0, 24, 2),
     )
 
     internal fun resetMotion(): TvDisplayPreferences =
@@ -76,6 +118,9 @@ data class TvDisplayPreferences(
             .putBoolean(FILE_GRID_TITLE_CENTER, fileGridTitleCenter)
             .putBoolean(FILE_SHOW_INSPECTOR, fileShowInspector)
             .putString(POSTER_SUBTITLE_MODE, posterSubtitleMode.key)
+            .putString(OVERLAY_STYLE, overlayStyle.key)
+            .putInt(OVERLAY_OPACITY, overlayOpacityPercent)
+            .putInt(OVERLAY_BLUR_DP, overlayBlurDp)
             .apply()
     }
 
@@ -98,6 +143,9 @@ data class TvDisplayPreferences(
         private const val FILE_GRID_TITLE_CENTER = "ui_file_grid_title_center"
         private const val FILE_SHOW_INSPECTOR = "ui_file_show_inspector"
         private const val POSTER_SUBTITLE_MODE = "ui_poster_subtitle_mode"
+        private const val OVERLAY_STYLE = "ui_overlay_style"
+        private const val OVERLAY_OPACITY = "ui_overlay_opacity"
+        private const val OVERLAY_BLUR_DP = "ui_overlay_blur_dp"
 
         fun restore(values: Map<String, *>): TvDisplayPreferences {
             val defaults = TvDisplayPreferences()
@@ -121,6 +169,10 @@ data class TvDisplayPreferences(
                 fileShowInspector = values[FILE_SHOW_INSPECTOR] as? Boolean ?: defaults.fileShowInspector,
                 posterSubtitleMode = TvPosterSubtitleMode.entries.find { it.key == values[POSTER_SUBTITLE_MODE] }
                     ?: defaults.posterSubtitleMode,
+                overlayStyle = TvOverlayStyle.entries.find { it.key == values[OVERLAY_STYLE] }
+                    ?: defaults.overlayStyle,
+                overlayOpacityPercent = values[OVERLAY_OPACITY] as? Int ?: defaults.overlayOpacityPercent,
+                overlayBlurDp = values[OVERLAY_BLUR_DP] as? Int ?: defaults.overlayBlurDp,
             ).normalized()
         }
     }

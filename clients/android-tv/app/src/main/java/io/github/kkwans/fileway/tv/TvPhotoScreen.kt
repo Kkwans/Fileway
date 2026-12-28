@@ -246,7 +246,7 @@ internal fun TvPhotoScreen(
                                     Icon(
                                         painterResource(Art.drawable.fileway_ic_folder),
                                         null,
-                                        Modifier.padding(bottom = 18.dp).size(62.dp),
+                                        Modifier.padding(bottom = 18.dp).size(78.dp),
                                         tint = Color(0xFF8AB5BF),
                                     )
                                 }

@@ -33,6 +33,7 @@ import coil3.ImageLoader
 import io.github.kkwans.fileway.tv.LocalTvSurfaces
 import io.github.kkwans.fileway.tv.TvField
 import io.github.kkwans.fileway.tv.TvRibbonColors
+import io.github.kkwans.fileway.tv.tvOverlayGlassSurface
 import io.github.kkwans.fileway.tv.tvTextStyle
 import io.github.kkwans.nasfilebrowser.data.*
 import kotlinx.coroutines.CancellationException
@@ -179,15 +180,17 @@ internal fun TvMediaMatchDialog(
         }
     }
 
+    val overlaySpec = io.github.kkwans.fileway.tv.LocalTvDisplay.current.resolvedOverlaySpec()
     Dialog(
         onDismissRequest = { if (!applying) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        io.github.kkwans.fileway.tv.TvApplyDialogBlur(overlaySpec.blurDp)
         if (!applying) io.github.kkwans.fileway.tv.TvRemoteDialogKeys(onDismiss)
         BackHandler(enabled = !applying) { onDismiss() }
         Box(
             Modifier.fillMaxSize()
-                .background(Color(0xC2050B0E))
+                .background(Color(0xFF050B0E).copy(alpha = overlaySpec.scrimAlpha))
                 .padding(horizontal = 56.dp, vertical = 32.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -195,9 +198,7 @@ internal fun TvMediaMatchDialog(
                 Modifier.fillMaxWidth()
                     .widthIn(max = 920.dp)
                     .heightIn(max = 620.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(Color(0xF5111C21))
-                    .border(1.dp, surfaces.outline, RoundedCornerShape(20.dp))
+                    .tvOverlayGlassSurface(Color(0xFF111C21), RoundedCornerShape(20.dp), overlaySpec)
                     .padding(horizontal = 24.dp, vertical = 20.dp)
                     .focusGroup(),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
