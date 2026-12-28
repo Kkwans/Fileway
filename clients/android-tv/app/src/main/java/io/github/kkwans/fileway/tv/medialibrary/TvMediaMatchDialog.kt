@@ -183,6 +183,7 @@ internal fun TvMediaMatchDialog(
         onDismissRequest = { if (!applying) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        if (!applying) io.github.kkwans.fileway.tv.TvRemoteDialogKeys(onDismiss)
         BackHandler(enabled = !applying) { onDismiss() }
         Box(
             Modifier.fillMaxSize()

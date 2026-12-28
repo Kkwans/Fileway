@@ -257,71 +257,46 @@ internal fun TvEpisodeJumpDialog(jump: TvEpisodeJumpState?, onCancelJump: (() ->
                 onImeAction(ImeAction.Done) { if (valid) activate(CONFIRM); valid }
             }
         }
-        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f, fill = false)) {
-            val compact = maxHeight < 300.dp
-            val info = if (compact) 58.dp else 86.dp
-            val gap = if (compact) 5.dp else 8.dp
-            val keyHeight = ((maxHeight - info - gap * 4) / 4).coerceIn(30.dp, 48.dp)
+        Box(Modifier.fillMaxWidth()) {
             val statusColor = if (failure != null || digits.warning != null) colors.text else colors.secondary
             val loading = delayedBusy(busy)
-            @Composable fun Label() {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                io.github.kkwans.fileway.tv.TvField(
+                    label = "集数",
+                    value = digits.text,
+                    onValueChange = { raw: String -> replace(raw.filter(Char::isDigit).take(4)) },
+                    modifier = Modifier.fillMaxWidth().focusRequester(center),
+                    options = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                        onDone = { if (valid) activate(CONFIRM) },
+                    ),
+                    placeholder = "输入 1–9999",
+                )
                 if (loading) TvLoadingLabel("正在查找")
-                else Text(status, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                    style = MediaType.secondary, color = statusColor, textAlign = TextAlign.Center)
-            }
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(gap)) {
-                if (compact) Row(Modifier.fillMaxWidth().height(info), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(digits.text.ifEmpty { "—" }, number.width(80.dp * scale), style = MediaType.pageTitle,
-                        textAlign = TextAlign.Center, color = colors.accent)
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { Label() }
-                } else Column(Modifier.fillMaxWidth().height(info), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(digits.text.ifEmpty { "—" }, number, style = tvTextStyle(27, 34), color = colors.accent)
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { Label() }
+                else Text(
+                    status,
+                    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MediaType.secondary,
+                    color = statusColor,
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    MediaAction(
+                        when {
+                            blocked -> "关闭"
+                            failure?.canEdit == true -> "重输"
+                            failure?.canRetry == true -> "重试"
+                            else -> "跳转"
+                        },
+                        { activate(CONFIRM) },
+                        Modifier.weight(1f).focusRequester(confirm),
+                        enabled = episodeKeyEnabled(CONFIRM, digits.text, busy, blocked),
+                        primary = true,
+                    )
+                    MediaAction("取消", dismiss, Modifier.weight(1f))
                 }
-                repeat(4) { row ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        repeat(3) { col ->
-                            val index = row * 3 + col
-                            val focus = when (index) {
-                                FIVE -> Modifier.focusRequester(center)
-                                CONFIRM -> Modifier.focusRequester(confirm)
-                                else -> Modifier
-                            }
-                            JumpKey(index, Modifier.weight(1f).height(keyHeight).then(focus),
-                                when {
-                                    blocked -> "关闭"
-                                    failure?.canEdit == true -> "重输"
-                                    failure?.canRetry == true -> "重试"
-                                    else -> "确认"
-                                }, episodeKeyEnabled(index, digits.text, busy, blocked)) { activate(index) }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun JumpKey(index: Int, modifier: Modifier, action: String, enabled: Boolean, click: () -> Unit) {
-    val colors = LocalMediaColors.current
-    var focused by remember { mutableStateOf(false) }
-    val submit = index == CONFIRM
-    val ink = when {
-        focused -> colors.onPlay
-        !enabled -> colors.secondary.copy(alpha = .55f)
-        submit -> colors.accent
-        else -> colors.text
-    }
-    MediaSurface(click, modifier.onFocusChanged { focused = it.isFocused },
-        enabled = enabled, container = if (submit) colors.selected else colors.text.copy(alpha = .065f)) {
-        Box(Modifier.fillMaxSize().background(if (focused) colors.play else androidx.compose.ui.graphics.Color.Transparent,
-            MediaLayout.shape), contentAlignment = Alignment.Center) {
-            when (index) {
-                ERASE -> Icon(painterResource(Art.drawable.fileway_ic_backspace), "退格", Modifier.size(22.dp), tint = ink)
-                CONFIRM -> Text(action, style = MediaType.action, color = ink)
-                else -> Text(if (index == ZERO) "0" else (index + 1).toString(), style = MediaType.sectionTitle, color = ink)
             }
         }
     }

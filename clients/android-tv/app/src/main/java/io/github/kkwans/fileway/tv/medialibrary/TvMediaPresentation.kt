@@ -247,6 +247,7 @@ data class TvMediaPerson(
     val name: String,
     val roleLabel: String,
     val portrait: TvMediaArtwork? = null,
+    val kind: String = "",
 )
 
 data class TvMediaSeason(val id: String, val label: String)

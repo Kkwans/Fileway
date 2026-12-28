@@ -50,12 +50,18 @@ internal fun tvEpisodeProgress(episode: MediaCatalogEpisode): Float? {
 }
 
 internal fun tvSideCollections(cards: List<MediaCatalogCard>, toCard: (MediaCatalogCard) -> TvMediaCard): List<TvMediaCollectionResult> {
-    val seen = mutableSetOf<MediaCatalogCollectionRef>()
-    return cards.mapNotNull { card ->
-        val collection = card.officialCollection ?: return@mapNotNull null
+    val grouped = linkedMapOf<MediaCatalogCollectionRef, MutableList<MediaCatalogCard>>()
+    cards.forEach { card ->
+        val collection = card.officialCollection ?: return@forEach
         val ref = collection.ref
-        if (card.ref.libraryId != ref.libraryId || !seen.add(ref)) return@mapNotNull null
-        TvMediaCollectionResult(ref.libraryId, ref.collectionId, collection.name, toCard(card))
+        if (card.ref.libraryId == ref.libraryId) {
+            grouped.getOrPut(ref) { mutableListOf() }.add(card)
+        }
+    }
+    return grouped.map { (ref, members) ->
+        val first = members.first()
+        val name = first.officialCollection?.name ?: "合集"
+        TvMediaCollectionResult(ref.libraryId, ref.collectionId, name, toCard(first), itemCount = members.size.takeIf { it > 0 })
     }
 }
 private val partNumber = Regex("""第\s*\d+\s*集""")

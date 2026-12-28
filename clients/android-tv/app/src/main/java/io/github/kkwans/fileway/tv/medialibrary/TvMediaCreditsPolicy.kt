@@ -8,7 +8,7 @@ import kotlin.coroutines.coroutineContext
 internal data class TvPersonOrigin(val work: MediaCatalogRef, val revision: Long, val creditIds: Set<String>)
 
 internal data class TvCreditProfile(
-    val id: String, val name: String, val roles: List<String>, val portraitEndpoint: String?,
+    val id: String, val name: String, val roles: List<String>, val portraitEndpoint: String?, val kind: String = "",
 ) {
     override fun toString() = "TvCreditProfile(redacted)"
 }
@@ -33,13 +33,19 @@ private fun MediaCredit.roleLabels(): List<String> {
 
 internal fun tvCreditProfiles(credits: List<MediaCredit>): List<TvCreditProfile> =
     credits.groupBy { it.personId }.map { (id, rows) ->
+        val kind = when {
+            rows.any { it.kind.equals("director", true) } -> "director"
+            rows.any { it.kind.equals("actor", true) } -> "actor"
+            rows.any { it.kind.equals("writer", true) } -> "writer"
+            else -> rows.firstOrNull()?.kind?.lowercase().orEmpty()
+        }
         TvCreditProfile(id, rows.firstNotNullOfOrNull { it.name.trim().takeIf(String::isNotEmpty) } ?: "演职人员",
-            rows.flatMap { it.roleLabels() }.distinct(), rows.firstNotNullOfOrNull { it.portraitEndpoint })
+            rows.flatMap { it.roleLabels() }.distinct(), rows.firstNotNullOfOrNull { it.portraitEndpoint }, kind)
     }
 
 internal fun TvCatalogArtworkRequests.peopleFromCredits(credits: List<MediaCredit>): List<TvMediaPerson> =
     tvCreditProfiles(credits).map {
-        TvMediaPerson(it.id, it.name, it.roles.joinToString(" · "), portrait = it.portraitEndpoint?.let(::forEndpoint))
+        TvMediaPerson(it.id, it.name, it.roles.joinToString(" · "), portrait = it.portraitEndpoint?.let(::forEndpoint), kind = it.kind)
     }
 
 internal fun tvPersonError(kind: MediaFailureKind): String? = when (kind) {

@@ -40,6 +40,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Shape
@@ -538,7 +539,7 @@ private fun TvHome(
             Modifier.fillMaxSize(),
             state = list,
             verticalArrangement = Arrangement.spacedBy(14.dp),
-            contentPadding = PaddingValues(bottom = 8.dp),
+            contentPadding = PaddingValues(top = 12.dp, bottom = 44.dp),
         ) {
             itemsIndexed(shelves, key = { _, (shelf, _) -> shelf.name }) { index, (shelf, tiles) ->
                 val isRestoreShelf = index == shelfIndex
@@ -549,14 +550,16 @@ private fun TvHome(
                         restorePending = result == BrowseFocusRestore.DEFERRED
                     }
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TvShelfHeader(
-                        shelf.title, shelf.action, shelf.route?.let { route -> { selectRoute(route) } },
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Box(Modifier.padding(vertical = 4.dp)) {
+                        TvShelfHeader(
+                            shelf.title, shelf.action, shelf.route?.let { route -> { selectRoute(route) } },
+                        )
+                    }
                     LazyRow(
                         state = row,
                         horizontalArrangement = Arrangement.spacedBy(tileGap),
-                        contentPadding = PaddingValues(horizontal = tileFocusInset, vertical = tileFocusInset),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         modifier = Modifier.focusRestorer().focusGroup(),
                     ) {
                         itemsIndexed(tiles, key = { _, tile -> tile.file.mediaKey }) { tileIndex, tile ->
@@ -787,7 +790,7 @@ private fun TvFiles(
         } else restorePending = true
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val split = maxWidth >= 600.dp && maxHeight >= 206.dp
+        val split = maxWidth >= 600.dp && maxHeight >= 206.dp && LocalTvDisplay.current.fileShowInspector
         val previewWidth = maxWidth * .34f
         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(19.dp)) {
             Column(Modifier.weight(1f).fillMaxHeight().tvDirectoryPane().padding(horizontal = 7.dp, vertical = 4.dp)) {
@@ -819,9 +822,9 @@ private fun TvFiles(
                         }
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(columns), state = grid,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(if (state.grid) 9.dp else 2.dp),
-                            contentPadding = PaddingValues(horizontal = if (state.grid) tileFocusInset else 0.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (state.grid) 12.dp else 4.dp),
+                            contentPadding = PaddingValues(horizontal = if (state.grid) 12.dp else 4.dp, vertical = 14.dp),
                             modifier = Modifier.fillMaxSize().focusGroup(),
                         ) {
                             gridIndexed(files, key = { _, file -> file.mediaKey }) { index, file ->
@@ -948,32 +951,75 @@ private fun TvFileCard(
 ) {
     var focused by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
+    val centered = LocalTvDisplay.current.fileGridTitleCenter
+    val dateLabel = remember(file.modified) { file.modified.takeIf { it.isNotBlank() }?.let { tvDate(it).take(10) } }
     TvBrowseAction(
         onClick, modifier.onFocusChanged { focused = it.isFocused }, enabled,
         showFocusFill = false, focusedScale = focusedScale, onHold = onDetails, longPressMillis = detailHoldMillis,
         containerColor = if (selected) LocalTvSurfaces.current.raised else Color.Transparent,
     ) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(Modifier.fillMaxWidth().height(artworkHeight).clip(TvShape)) {
-                TvThumbnail(model, file, Modifier.fillMaxSize(), sourceIdentity, contentScale = ContentScale.Crop)
+        Column(
+            Modifier.fillMaxWidth()
+                .clip(TvShape)
+                .background(when {
+                    focused -> Color(0xFF1A2A30)
+                    selected -> Color(0xFF142126)
+                    else -> Color(0x66101B20)
+                })
+                .border(
+                    width = if (focused) 2.dp else .75.dp,
+                    color = if (focused) Color(0xFFF6FBFA) else Color.White.copy(alpha = if (selected) .18f else .07f),
+                    shape = TvShape,
+                ),
+        ) {
+            Box(Modifier.fillMaxWidth().height(artworkHeight).clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))) {
+                TvThumbnail(model, file, Modifier.fillMaxSize(), sourceIdentity, shape = RoundedCornerShape(0.dp), contentScale = ContentScale.Crop)
                 if (playback != null) TvPlaybackIndicator(playback)
-                if (focused) {
-                    Box(Modifier.matchParentSize().border(3.dp, Color.Black.copy(alpha = .55f), TvShape))
-                    Box(Modifier.matchParentSize().border(1.5.dp, Color.White.copy(alpha = .96f), TvShape))
-                }
             }
-            Text(file.name, Modifier.fillMaxWidth().padding(horizontal = 2.dp),
-                minLines = if (directoryCard) 1 else 2, maxLines = if (directoryCard) 1 else 2,
-                overflow = if (directoryCard) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis,
-                style = if (directoryCard) tvTextStyle(13, 18) else MaterialTheme.typography.bodyMedium,
-                color = if (focused || directoryCard) colors.onSurface else LocalTvSurfaces.current.secondaryText)
-            if (directoryCard) {
-                Text(when {
-                    showPath -> file.path.substringBeforeLast('/').ifBlank { "/" }
-                    file.directory -> "文件夹"
-                    else -> tvSize(file.size)
-                }, Modifier.fillMaxWidth().padding(horizontal = 2.dp), maxLines = 1, style = tvTextStyle(12, 16),
-                    color = LocalTvSurfaces.current.secondaryText, overflow = TextOverflow.StartEllipsis)
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 7.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+                horizontalAlignment = if (directoryCard && centered) Alignment.CenterHorizontally else Alignment.Start,
+            ) {
+                Text(
+                    file.name,
+                    Modifier.fillMaxWidth(),
+                    minLines = if (directoryCard) 1 else 2,
+                    maxLines = if (directoryCard) 1 else 2,
+                    textAlign = if (directoryCard && centered) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start,
+                    overflow = if (directoryCard) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis,
+                    style = if (directoryCard) tvTextStyle(13, 18, FontWeight.Medium) else MaterialTheme.typography.bodyMedium,
+                    color = if (focused || directoryCard) colors.onSurface else LocalTvSurfaces.current.secondaryText,
+                )
+                if (directoryCard) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            when {
+                                showPath -> file.path.substringBeforeLast('/').ifBlank { "/" }
+                                file.directory -> "文件夹"
+                                else -> tvSize(file.size)
+                            },
+                            Modifier.weight(1f, fill = false),
+                            maxLines = 1,
+                            style = tvTextStyle(11.5f, 15f),
+                            color = if (focused) colors.onSurface.copy(alpha = .78f) else LocalTvSurfaces.current.secondaryText,
+                            overflow = TextOverflow.StartEllipsis,
+                        )
+                        if (dateLabel != null && !showPath) {
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                dateLabel,
+                                maxLines = 1,
+                                style = tvTextStyle(11.5f, 15f),
+                                color = if (focused) colors.onSurface.copy(alpha = .70f) else LocalTvSurfaces.current.secondaryText.copy(alpha = .8f),
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -1209,13 +1255,32 @@ fun TvThumbnail(
                 if (!file.directory && kind == MediaKind.VIDEO) {
                     val ext = file.name.substringAfterLast('.', "").uppercase().takeIf { it.length in 2..4 }
                     TvVideoFallbackArtwork(Modifier.fillMaxSize(), badge = ext, compact = !large)
+                } else if (file.directory) {
+                    Box(
+                        Modifier.fillMaxSize().background(
+                            Brush.verticalGradient(listOf(Color(0xFF283236), Color(0xFF141E22)))
+                        ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            Modifier.size(if (large) 76.dp else 64.dp).clip(RoundedCornerShape(16.dp)).background(Color(0x20E9CA90)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painterResource(Art.drawable.fileway_ic_folder_filled),
+                                null,
+                                Modifier.size(if (large) 56.dp else 46.dp),
+                                tint = Color(0xFFEEC982),
+                            )
+                        }
+                    }
                 } else {
-                    val icon = if (file.directory) Art.drawable.fileway_ic_folder else when (kind) {
+                    val icon = when (kind) {
                         MediaKind.AUDIO -> Art.drawable.fileway_ic_audio
                         MediaKind.IMAGE -> Art.drawable.fileway_ic_image
                         else -> Art.drawable.fileway_ic_file
                     }
-                    Icon(painterResource(icon), null, Modifier.size(if (large) 56.dp else 40.dp),
+                    Icon(painterResource(icon), null, Modifier.size(if (large) 56.dp else 42.dp),
                         tint = LocalTvSurfaces.current.secondaryText)
                 }
             }

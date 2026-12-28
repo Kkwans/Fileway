@@ -53,7 +53,9 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -232,7 +234,7 @@ fun TvMediaDetail(
             DetailBackdrop(item, imageLoader, Modifier.matchParentSize().offset { androidx.compose.ui.unit.IntOffset(0, -scrollState.firstVisibleItemScrollOffset) }, preview = framePreview)
         }
         LazyColumn(state = scrollState, modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = safe.vertical + MediaLayout.focusGutter)) {
+            contentPadding = PaddingValues(bottom = safe.vertical + 52.dp)) {
             item(key = "hero:${item.id}", contentType = "hero") {
                 Column(Modifier.fillMaxWidth()
                     .onFocusChanged { heroFocused = it.hasFocus }
@@ -540,10 +542,10 @@ fun TvMediaDetail(
                             castRow.bringIntoView()
                         }
                     }
-                    LazyRow(state = casts, modifier = Modifier.padding(horizontal = safe.horizontal)
+                    LazyRow(state = casts, modifier = Modifier
                         .bringIntoViewRequester(castRow)
                         .onFocusChanged { if (!it.hasFocus) focusedPerson = null }.focusGroup(),
-                        contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp),
+                        contentPadding = PaddingValues(horizontal = safe.horizontal, vertical = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(castGap)) {
                         items(state.people, key = { it.id }, contentType = { "person" }) { person ->
                             DetailPortrait(person, imageLoader, onPerson, width, circleAvatar) { focusedPerson = person.id }
@@ -613,37 +615,46 @@ fun TvMediaCredits(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalMediaColors.current
-    val closeFocus = remember { FocusRequester() }
+    val firstFocus = remember { FocusRequester() }
     val gridState = rememberLazyGridState()
     val focus = LocalTvMediaFocusBinding.current
     val interactive = LocalTvInteractive.current
     val restorePerson = focus?.targetId?.takeIf { focus.targetOrigin == "person" }
-    LaunchedEffect(interactive) {
-        if (interactive && restorePerson == null) withFrameNanos { closeFocus.requestFocus() }
+    val directors = remember(people) { people.filter { it.kind == "director" } }
+    val actors = remember(people) { people.filter { it.kind == "actor" || (it.kind.isBlank() && it.roleLabel.contains("演员")) } }
+    val writersAndOthers = remember(people) {
+        val taken = (directors + actors).mapTo(mutableSetOf()) { it.id }
+        people.filterNot { it.id in taken }
     }
-    LaunchedEffect(restorePerson, people.size) {
-        if (restorePerson == null) return@LaunchedEffect
-        val index = people.indexOfFirst { it.id == restorePerson }
-        if (index >= 0 && gridState.layoutInfo.visibleItemsInfo.none { it.index == index }) gridState.scrollToItem(index)
+    val sections = remember(directors, actors, writersAndOthers) {
+        listOf(
+            "导演" to directors,
+            "演员" to actors,
+            "编剧与其他" to writersAndOthers,
+        ).filter { it.second.isNotEmpty() }
     }
-    val currentOnMore by rememberUpdatedState(onMore)
-    LaunchedEffect(gridState, hasMore, loading, error, people.isEmpty()) {
-        if (!hasMore || loading || error != null) return@LaunchedEffect
-        if (people.isEmpty() && tvMediaShouldLoadEmptyPage(hasMore, loading, error)) {
-            currentOnMore()
-            return@LaunchedEffect
+    val firstPersonId = sections.firstOrNull()?.second?.firstOrNull()?.id
+    LaunchedEffect(interactive, firstPersonId) {
+        if (interactive && restorePerson == null && firstPersonId != null) {
+            withFrameNanos { runCatching { firstFocus.requestFocus() } }
         }
-        snapshotFlow {
-            (gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) to gridState.layoutInfo.totalItemsCount
-        }.collect { (lastVisible, itemCount) ->
-            if (tvMediaShouldLoadMore(lastVisible, itemCount, hasMore, loading, error)) currentOnMore()
-        }
+    }
+    LaunchedEffect(hasMore, loading, error) {
+        // Automatically load remaining credit pages so directors, actors, and writers are grouped completely.
+        if (hasMore && !loading && error == null) onMore()
     }
     Column(modifier.fillMaxSize().background(colors.canvas)) {
-        Row(Modifier.fillMaxWidth().padding(start = MediaLayout.pageInset, end = MediaLayout.pageInset,
-            top = LocalTvLayout.current.vertical, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Column(Modifier.focusRequester(closeFocus), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(
+                start = MediaLayout.pageInset,
+                end = MediaLayout.pageInset,
+                top = LocalTvLayout.current.vertical,
+                bottom = 12.dp,
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("演职人员", style = MediaType.pageTitle, color = colors.text)
                 Text(title, style = MediaType.secondary, color = colors.secondary, maxLines = 1,
                     overflow = TextOverflow.Ellipsis)
@@ -654,11 +665,44 @@ fun TvMediaCredits(
             return@Column
         }
         val circleAvatar = LocalTvDisplay.current.castAvatarCircle
-        LazyVerticalGrid(columns = GridCells.Adaptive(minSize = if (circleAvatar) 148.dp else 152.dp), state = gridState,
-            contentPadding = PaddingValues(start = MediaLayout.pageInset, end = MediaLayout.pageInset,
-                bottom = LocalTvLayout.current.vertical + 16.dp), horizontalArrangement = Arrangement.spacedBy(18.dp),
-            verticalArrangement = Arrangement.spacedBy(22.dp)) {
-            items(people, key = { it.id }, contentType = { "person" }) { person -> TvCreditCard(person, imageLoader, circleAvatar, { onPerson(person.id) }, Modifier.fillMaxWidth()) }
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = if (circleAvatar) 144.dp else 150.dp),
+            state = gridState,
+            contentPadding = PaddingValues(
+                start = MediaLayout.pageInset,
+                end = MediaLayout.pageInset,
+                top = 12.dp,
+                bottom = LocalTvLayout.current.vertical + 44.dp,
+            ),
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            sections.forEach { (sectionTitle, members) ->
+                item(key = "section:$sectionTitle", span = { GridItemSpan(maxLineSpan) }, contentType = "section") {
+                    Text(
+                        sectionTitle,
+                        Modifier.padding(top = 6.dp, bottom = 2.dp),
+                        style = tvTextStyle(18, 24, FontWeight.SemiBold),
+                        color = colors.text.copy(alpha = .92f),
+                    )
+                }
+                items(members, key = { "$sectionTitle:${it.id}" }, contentType = { "person" }) { person ->
+                    val cleanedRole = remember(person.roleLabel, sectionTitle) {
+                        when (sectionTitle) {
+                            "演员" -> person.roleLabel.split(" · ").filterNot { it == "演员" }.joinToString(" · ")
+                            "导演" -> person.roleLabel.split(" · ").filterNot { it == "导演" }.joinToString(" · ")
+                            else -> person.roleLabel
+                        }
+                    }
+                    TvCreditCard(
+                        person = person.copy(roleLabel = cleanedRole),
+                        imageLoader = imageLoader,
+                        circleAvatar = circleAvatar,
+                        onClick = { onPerson(person.id) },
+                        modifier = Modifier.fillMaxWidth().then(if (person.id == firstPersonId) Modifier.focusRequester(firstFocus) else Modifier),
+                    )
+                }
+            }
             if (loading) item(key = "loading", span = { GridItemSpan(maxLineSpan) }) {
                 MediaLoadingStatus("正在加载演职人员", compact = true)
             }
@@ -667,9 +711,6 @@ fun TvMediaCredits(
                     Text(error, style = MediaType.body, color = colors.secondary)
                     MediaAction("重试", onRetry, icon = Art.drawable.fileway_ic_refresh)
                 }
-            }
-            if (hasMore) item(key = "more", span = { GridItemSpan(maxLineSpan) }) {
-                MediaAction("加载更多演职人员", onMore, enabled = !loading)
             }
             if (people.isEmpty() && !hasMore && !loading && error == null) item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
                 Text("暂无演职员资料", style = MediaType.body, color = colors.secondary)
@@ -682,38 +723,53 @@ fun TvMediaCredits(
 private fun TvCreditCard(person: TvMediaPerson, imageLoader: ImageLoader, circleAvatar: Boolean, onClick: () -> Unit, modifier: Modifier) {
     val colors = LocalMediaColors.current
     val focus = LocalTvMediaFocusBinding.current
+    val motion = LocalTvMotion.current
     val shape = if (circleAvatar) CircleShape else RoundedCornerShape(12.dp)
     val align = if (circleAvatar) TextAlign.Center else TextAlign.Start
-    var cardFocused by remember { mutableStateOf(false) }
-    val tileShape = RoundedCornerShape(14.dp)
+    val interaction = remember { MutableInteractionSource() }
+    val cardFocused by interaction.collectIsFocusedAsState()
+    val scale = androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (cardFocused && !motion.lite) 1.06f else 1f,
+        animationSpec = if (motion.lite) androidx.compose.animation.core.tween(motion.duration(90))
+        else androidx.compose.animation.core.spring(dampingRatio = .74f, stiffness = 460f),
+        label = "credit-avatar-scale",
+    )
     Column(
         modifier
-            .clip(tileShape)
-            .background(if (cardFocused) Color(0x28F6FBFA) else Color.Transparent)
-            .border(if (cardFocused) 2.dp else 0.dp, if (cardFocused) colors.focus else Color.Transparent, tileShape)
-            .padding(horizontal = 8.dp, vertical = 10.dp),
-        horizontalAlignment = if (circleAvatar) Alignment.CenterHorizontally else Alignment.Start,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        MediaSurface(
-            { focus?.onOpen?.invoke(person.id, "person"); onClick() },
-            Modifier.fillMaxWidth(.86f).aspectRatio(if (circleAvatar) 1f else 3f / 4f)
-                .onFocusChanged { cardFocused = it.isFocused }
-                .tvMediaReturnFocus(person.id, "person")
-                .semantics { contentDescription = "${person.name} ${person.roleLabel}" },
-            artworkStyle = MediaArtworkStyle.Detail,
-        ) {
-            Box(Modifier.fillMaxSize().clip(shape)
-                .border(if (cardFocused) 2.5.dp else 1.dp,
-                    if (cardFocused) colors.focus else Color.White.copy(alpha = .12f), shape)) {
-                MediaArtwork(person.portrait, imageLoader, Modifier.fillMaxSize(), Art.drawable.fileway_ic_person,
-                    imageAlignment = androidx.compose.ui.BiasAlignment(0f, -0.45f))
+            .focusProperties { canFocus = true }
+            .clickable(interactionSource = interaction, indication = null) {
+                focus?.onOpen?.invoke(person.id, "person")
+                onClick()
             }
+            .tvMediaReturnFocus(person.id, "person")
+            .semantics { contentDescription = "${person.name} ${person.roleLabel}" }
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        horizontalAlignment = if (circleAvatar) Alignment.CenterHorizontally else Alignment.Start,
+        verticalArrangement = Arrangement.spacedBy(9.dp),
+    ) {
+        Box(
+            Modifier.fillMaxWidth(.86f).aspectRatio(if (circleAvatar) 1f else 3f / 4f)
+                .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
+                .clip(shape)
+                .background(Color(0xFF1A282D))
+                .border(
+                    width = if (cardFocused) 3.dp else 1.dp,
+                    color = if (cardFocused) colors.focus else Color.White.copy(alpha = .12f),
+                    shape = shape,
+                ),
+        ) {
+            MediaArtwork(
+                person.portrait,
+                imageLoader,
+                Modifier.fillMaxSize(),
+                Art.drawable.fileway_ic_person,
+                imageAlignment = androidx.compose.ui.BiasAlignment(0f, -0.45f),
+            )
         }
         Text(
             person.name,
             Modifier.fillMaxWidth(),
-            style = tvTextStyle(14.5f, 20f, FontWeight.Medium),
+            style = tvTextStyle(14.5f, 20f, if (cardFocused) FontWeight.SemiBold else FontWeight.Medium),
             color = if (cardFocused) colors.accent else colors.text,
             textAlign = align,
             maxLines = 2,

@@ -2,6 +2,8 @@ package io.github.kkwans.fileway.tv
 
 import android.view.KeyEvent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -74,7 +76,7 @@ internal fun TvPhotoScreen(
         if (model.context === owner && page == model.anchorKey()) albums = verified
     }
     val covers = remember(albums) { albums.orEmpty().associate { it.directory.mediaKey to it.cover } }
-    val gallery = remember(images, albums) { images + albums.orEmpty().map { it.directory } }
+    val gallery = remember(folders, images) { folders + images }
     var picker by remember(page, interactive, blocked, state.hideHashFolders) { mutableStateOf(false) }
     var large by remember { mutableStateOf(false) }
     // Full-screen playback retains the page anchor, not active grid leases.
@@ -119,25 +121,21 @@ internal fun TvPhotoScreen(
                     enter++
                     true
                 } else false
-            }, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            }, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             if (state.path != "/") TvToolbarAction("上一级", Art.drawable.fileway_ic_arrow_back, { model.backDirectory() })
             Column(Modifier.weight(1f)) {
                 Text(if (state.path == "/") "图片" else state.path.trim('/').replace("/", "  /  "),
-                    style = tvTextStyle(22, 30, FontWeight.Medium),
+                    style = tvTextStyle(22, 30, FontWeight.SemiBold),
                     maxLines = 1, overflow = TextOverflow.StartEllipsis)
                 if (gallery.isNotEmpty()) Text(listOfNotNull(
+                    "${folders.size} 个相册".takeIf { folders.isNotEmpty() },
                     "${images.size} 张照片".takeIf { images.isNotEmpty() },
-                    "${covers.size} 个相册".takeIf { covers.isNotEmpty() },
                 ).joinToString("  ·  "), style = tvTextStyle(13, 18), color = LocalTvSurfaces.current.secondaryText)
             }
-            if (folders.isNotEmpty() && gallery.isNotEmpty()) TvButton("相册目录", { picker = true },
-                icon = Art.drawable.fileway_ic_folder, enabled = !loading)
             if (current != null) {
-                TvToolbarAction("查看详情", Art.drawable.fileway_ic_info, { details(current) })
                 TvButton(if (state.sortAscending) "名称升序" else "名称降序", model::toggleOrder, icon = Art.drawable.fileway_ic_sort)
-                TvToolbarAction(if (large) "切换网格" else "显示大图",
-                    if (large) Art.drawable.fileway_ic_layout_cover else Art.drawable.fileway_ic_layout_list,
-                    { large = !large })
+                TvButton(if (large) "4 列" else "3 列", { large = !large },
+                    icon = if (large) Art.drawable.fileway_ic_layout_cover else Art.drawable.fileway_ic_layout_list)
             }
             TvToolbarAction("刷新", Art.drawable.fileway_ic_refresh, onRetry, enabled = !loading)
         }
@@ -173,11 +171,7 @@ internal fun TvPhotoScreen(
                 }
             }
         } else key(page, large) {
-            // A small album should fill the room it has. Count known candidates
-            // before verification so a late cover cannot resize every photo.
-            val slots = images.size + hints.size
-            val columns = if (large) 3 else slots.coerceIn(1, 4)
-            val single = columns == 1
+            val columns = if (large) 3 else 4
             val anchor = remember(active, restoreRequest, enter, ribbon.enterRevision, state.sortAscending) { model.anchor() }
             val target = remember(gallery, anchor) { gallery.indexOfFirst { it.mediaKey == anchor.key }
                 .takeIf { it >= 0 } ?: anchor.index.coerceIn(gallery.indices) }
@@ -188,55 +182,110 @@ internal fun TvPhotoScreen(
                 mutableStateOf(active)
             }
             LaunchedEffect(active, restoring, target, loading, albums == null, restoreRequest, enter, ribbon.enterRevision) {
-                if (!active || !restoring || loading || (albums == null && anchor.key.isNotBlank() && images.none { it.mediaKey == anchor.key }))
-                    return@LaunchedEffect
+                if (!active || !restoring || loading) return@LaunchedEffect
                 restoreBrowseFocus(requester, { focused == gallery[target].mediaKey }, ::canUse) { grid.scrollToItem(target) }
                 restoring = false
             }
-            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally)) {
-                if (large) Column(Modifier.weight(1.2f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TvThumbnail(model, covers[current.mediaKey] ?: current, Modifier.weight(1f).fillMaxWidth(), large = true)
-                    Text(current.name, style = tvTextStyle(16, 22, FontWeight.Medium), maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                }
-                val gridWidth = if (single) Modifier.widthIn(max = (layout.height - layout.contentTop -
-                    layout.vertical - 82.dp).coerceAtLeast(100.dp) * (16f / 9f)).fillMaxWidth()
-                    else Modifier.weight(1f)
-                LazyVerticalGrid(GridCells.Fixed(columns), gridWidth.fillMaxHeight(), state = grid,
-                    contentPadding = PaddingValues(5.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    itemsIndexed(gallery, key = { _, file -> file.mediaKey }) { index, file ->
-                        val id = file.mediaKey
-                        val focus = if (index == target) Modifier.focusRequester(requester) else Modifier
-                        fun select() {
-                            selected = TvDirectorySelection(id, index)
-                            model.rememberAnchor(id, grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset)
-                        }
-                        TvBrowseAction({ if (canUse()) { select(); open(file) } },
-                            focus.fillMaxWidth().aspectRatio(when {
-                                single -> 16f / 9f
-                                large || columns == 2 -> 1.3f
-                                else -> 1.55f
-                            })
-                                .focusProperties { if (index < columns) up = header }
-                                .onFocusChanged {
-                                    if (it.isFocused) {
-                                        focused = id
-                                        if ((!restoring || index == target) && canUse()) select()
-                                    } else if (focused == id) focused = null
-                                }.semantics { contentDescription = file.name },
-                            onHold = { if (canUse()) { select(); details(file) } }, longPressMillis = state.detailsHoldMillis,
-                            focusedScale = 1.025f) {
-                            Box(Modifier.fillMaxSize().clip(TvShape)) {
-                                TvThumbnail(model, covers[id] ?: file, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                                if (file.directory || (focused == id && !large)) {
-                                    Row(Modifier.align(Alignment.BottomStart).fillMaxWidth()
-                                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .82f))))
-                                        .padding(start = 10.dp, top = 20.dp, end = 10.dp, bottom = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        if (file.directory) Icon(painterResource(Art.drawable.fileway_ic_folder),
-                                            "相册", Modifier.size(17.dp), tint = Color.White)
-                                        Text(file.name, style = tvTextStyle(14, 20, FontWeight.Medium), color = Color.White,
-                                            maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            LazyVerticalGrid(
+                GridCells.Fixed(columns),
+                Modifier.fillMaxSize(),
+                state = grid,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                itemsIndexed(gallery, key = { _, file -> file.mediaKey }) { index, file ->
+                    val id = file.mediaKey
+                    val isFocused = focused == id
+                    val cover = covers[id]
+                    val focus = if (index == target) Modifier.focusRequester(requester) else Modifier
+                    fun select() {
+                        selected = TvDirectorySelection(id, index)
+                        model.rememberAnchor(id, grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset)
+                    }
+                    TvBrowseAction(
+                        { if (canUse()) { select(); open(file) } },
+                        focus.fillMaxWidth().aspectRatio(if (large) 1.32f else 1.42f)
+                            .focusProperties { if (index < columns) up = header }
+                            .onFocusChanged {
+                                if (it.isFocused) {
+                                    focused = id
+                                    if ((!restoring || index == target) && canUse()) select()
+                                } else if (focused == id) focused = null
+                            }.semantics { contentDescription = file.name },
+                        showFocusFill = false,
+                        onHold = { if (canUse()) { select(); details(file) } },
+                        longPressMillis = state.detailsHoldMillis,
+                        focusedScale = 1.035f,
+                    ) {
+                        Box(
+                            Modifier.fillMaxSize()
+                                .clip(TvShape)
+                                .background(Color(0xFF132026))
+                                .border(
+                                    width = if (isFocused) 2.5.dp else .75.dp,
+                                    color = if (isFocused) Color(0xFFF6FBFA) else Color.White.copy(alpha = .09f),
+                                    shape = TvShape,
+                                ),
+                        ) {
+                            if (cover != null || !file.directory) {
+                                TvThumbnail(model, cover ?: file, Modifier.fillMaxSize(), shape = RoundedCornerShape(0.dp), contentScale = ContentScale.Crop)
+                            } else {
+                                Box(
+                                    Modifier.fillMaxSize().background(
+                                        Brush.verticalGradient(listOf(Color(0xFF283439), Color(0xFF141E22)))
+                                    ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Box(
+                                        Modifier.padding(bottom = 22.dp).size(64.dp).clip(RoundedCornerShape(16.dp)).background(Color(0x22E9CA90)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            painterResource(Art.drawable.fileway_ic_folder_filled),
+                                            null,
+                                            Modifier.size(44.dp),
+                                            tint = Color(0xFFEEC982),
+                                        )
+                                    }
+                                }
+                            }
+                            if (file.directory || isFocused) {
+                                val dateText = file.modified.takeIf { it.isNotBlank() }?.let { tvDate(it).take(10) }
+                                Row(
+                                    Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .85f))))
+                                        .padding(start = 12.dp, top = 26.dp, end = 12.dp, bottom = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Row(
+                                        Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        if (file.directory) Icon(
+                                            painterResource(Art.drawable.fileway_ic_folder_filled),
+                                            "相册",
+                                            Modifier.size(16.dp),
+                                            tint = Color(0xFFEEC982),
+                                        )
+                                        Text(
+                                            file.name,
+                                            style = tvTextStyle(13.5f, 18f, FontWeight.Medium),
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.MiddleEllipsis,
+                                        )
+                                    }
+                                    if (dateText != null && file.directory) {
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            dateText,
+                                            style = tvTextStyle(11.5f, 15f),
+                                            color = Color.White.copy(alpha = .68f),
+                                            maxLines = 1,
+                                        )
                                     }
                                 }
                             }

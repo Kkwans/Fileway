@@ -175,9 +175,10 @@ class TvCinemaPolicyTest {
             shelves = listOf(TvMediaShelf("private", "私人片库", listOf(film)),
                 TvMediaShelf("catalog", "片库", listOf(film))))
         val bands = cinemaBands(state)
-        assertEquals(listOf("continue", "band:recent", "band:private", "band:favorites"), bands.map { it.origin })
-        assertEquals("watch", bands.first().keyAt(0))
-        assertEquals(-1, bands.first().find(film.id))
+        assertEquals(listOf("band:recent", "continue", "band:private", "band:favorites"), bands.map { it.origin })
+        assertEquals(film.id, bands.first().keyAt(0))
+        assertEquals("watch", bands[1].keyAt(0))
+        assertEquals(-1, bands[1].find(film.id))
         assertEquals(film.id, bands.last().keyAt(0))
     }
 

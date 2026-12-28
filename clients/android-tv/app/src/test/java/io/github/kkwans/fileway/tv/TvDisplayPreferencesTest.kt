@@ -21,7 +21,7 @@ class TvDisplayPreferencesTest {
             "ui_focus_scale" to 92, "ui_background_fade" to false,
             "ui_home_rotate" to true, "ui_motion_mode" to "smooth", "ui_transparency" to false,
         ))
-        assertEquals(TvDisplayPreferences(90, TvMotionMode.SMOOTH, 160, 100, false, true, false), restored)
+        assertEquals(TvDisplayPreferences(90, TvMotionMode.SMOOTH, 160, 100, false, true, transparency = false), restored)
         val lower = restored.copy(fontPercent = 116, speedPercent = 49, focusPercent = 110).normalized()
         assertEquals(115, lower.fontPercent)
         assertEquals(60, lower.speedPercent)

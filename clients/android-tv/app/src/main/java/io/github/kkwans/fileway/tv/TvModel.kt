@@ -889,8 +889,12 @@ class TvModel(application: Application) : AndroidViewModel(application) {
         mutable.update { it.copy(hideHashFolders = value) }
     }
     fun setClockDisplay(mode: TvReadoutMode) {
-        preferences.edit().putString("clock_display", mode.name).putBoolean("clock_always", mode.persistent).apply()
-        mutable.update { it.copy(clockDisplay = mode) }
+        val currentSpeed = state.value.speedDisplay
+        val nextSpeed = if (mode.persistent && mode == currentSpeed) TvReadoutMode.CONTROLS else currentSpeed
+        val editor = preferences.edit().putString("clock_display", mode.name).putBoolean("clock_always", mode.persistent)
+        if (nextSpeed != currentSpeed) editor.putString("speed_display", nextSpeed.name).putBoolean("speed_always", nextSpeed.persistent)
+        editor.apply()
+        mutable.update { it.copy(clockDisplay = mode, speedDisplay = nextSpeed) }
     }
     fun setReadoutCorners(value: TvReadoutCorners) {
         if (value == state.value.readoutCorners) return
@@ -898,8 +902,12 @@ class TvModel(application: Application) : AndroidViewModel(application) {
         mutable.update { it.copy(readoutCorners = value) }
     }
     fun setSpeedDisplay(mode: TvReadoutMode) {
-        preferences.edit().putString("speed_display", mode.name).putBoolean("speed_always", mode.persistent).apply()
-        mutable.update { it.copy(speedDisplay = mode) }
+        val currentClock = state.value.clockDisplay
+        val nextClock = if (mode.persistent && mode == currentClock) TvReadoutMode.CONTROLS else currentClock
+        val editor = preferences.edit().putString("speed_display", mode.name).putBoolean("speed_always", mode.persistent)
+        if (nextClock != currentClock) editor.putString("clock_display", nextClock.name).putBoolean("clock_always", nextClock.persistent)
+        editor.apply()
+        mutable.update { it.copy(speedDisplay = mode, clockDisplay = nextClock) }
     }
     fun setTimeReadoutKind(kind: TvTimeReadoutKind) {
         preferences.edit().putString("time_readout_kind", kind.name).apply()

@@ -376,22 +376,19 @@ internal fun tvSubtitleGroupKey(page: TvPlayerPage) = "group/${page.name}"
             initialKey, onFocused, onBack, feedback, content)
         return
     }
-    Dialog(
-        onDismissRequest = { onBack("dialog-window") },
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false, decorFitsSystemWindows = false, dismissOnClickOutside = false,
-        ),
-    ) {
+    Box(Modifier.fillMaxSize().onPreviewKeyEvent { event ->
+        if (event.nativeKeyEvent.keyCode != KeyEvent.KEYCODE_ESCAPE) false
+        else {
+            if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) onBack("dialog-keyboard")
+            true
+        }
+    }) {
+        androidx.activity.compose.BackHandler { onBack("dialog-window") }
         TvTheme(dark = true, media = true) {
             TvRemoteDialogKeys { onBack("dialog-phone") }
             val view = LocalView.current
             val windowFocused = remember(view) { mutableStateOf(view.hasWindowFocus()) }
             DisposableEffect(view) {
-                (view.parent as? DialogWindowProvider)?.window?.let { window ->
-                    window.setDimAmount(0f)
-                    window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
-                    WindowCompat.getInsetsController(window, view).hide(WindowInsetsCompat.Type.systemBars())
-                }
                 val observer = android.view.ViewTreeObserver.OnWindowFocusChangeListener { windowFocused.value = it }
                 view.viewTreeObserver.addOnWindowFocusChangeListener(observer)
                 windowFocused.value = view.hasWindowFocus()

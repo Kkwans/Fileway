@@ -508,8 +508,8 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
                 AndroidKey.KEYCODE_MEDIA_REWIND -> {requestSeek(-tvSeekDelta(event.nativeKeyEvent,interfaceState.seekStepSeconds));true}
                 AndroidKey.KEYCODE_DPAD_LEFT -> if(!controls){requestSeek(-tvSeekDelta(event.nativeKeyEvent,interfaceState.seekStepSeconds));true}else false
                 AndroidKey.KEYCODE_DPAD_RIGHT -> if(!controls){requestSeek(tvSeekDelta(event.nativeKeyEvent,interfaceState.seekStepSeconds));true}else false
-                AndroidKey.KEYCODE_DPAD_UP -> if (!controls) { returnToTimeline = true; controls = true; true } else false
-                AndroidKey.KEYCODE_DPAD_DOWN -> if (!controls) { showPanel(TvPlayerPage.QUEUE); true } else false
+                AndroidKey.KEYCODE_DPAD_UP -> if (!controls) { showPanel(TvPlayerPage.QUEUE); true } else false
+                AndroidKey.KEYCODE_DPAD_DOWN -> if (!controls) { returnToTimeline = true; controls = true; true } else false
                 AndroidKey.KEYCODE_MENU -> { showPanel(TvPlayerPage.SETTINGS); true }
                 AndroidKey.KEYCODE_INFO -> { showPanel(TvPlayerPage.INFO, origin = actions.getValue(TvPlayerPage.INFO)); true }
                 AndroidKey.KEYCODE_ESCAPE -> { if (event.nativeKeyEvent.repeatCount == 0) back("keyboard"); true }
@@ -798,10 +798,16 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
             }
         }
         panel?.let { page ->
-            val trackRows = tvPlayerTrackRows(model, page, state, player) { select ->
-                lastTrackOperation = page
-                select()
-                if (quickPanel) backPanel("dialog-choice")
+            val trackRows = remember(
+                page, state.compatible, state.sourceAudio, state.selectedSourceAudio, state.sourceAudioOff,
+                state.sourceText, state.selectedSourceSubtitle, player.audio, player.selectedAudio,
+                player.subtitles, player.selectedSubtitle, quickPanel,
+            ) {
+                tvPlayerTrackRows(model, page, state, player) { select ->
+                    lastTrackOperation = page
+                    select()
+                    if (quickPanel) backPanel("dialog-choice")
+                }
             }
             val quickLabels = if (!quickPanel) emptyList() else when (page) {
                 TvPlayerPage.QUEUE -> state.queue?.items.orEmpty().map { TvQuickLine(it.name) }

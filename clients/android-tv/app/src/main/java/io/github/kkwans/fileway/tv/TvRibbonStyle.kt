@@ -14,6 +14,8 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -116,32 +118,51 @@ internal fun TvRibbonAction(
     val pressed by interaction.collectIsPressedAsState()
     val motion = LocalTvMotion.current
     val scale = animateFloatAsState(
-        if (active && pressed && motion.focusScale > 1f) .975f else 1f,
-        tween(motion.duration(80), easing = TvRibbonEasing), label = "action-press",
+        targetValue = when {
+            active && pressed && motion.focusScale > 1f -> .965f
+            active && focused && motion.focusScale > 1f -> 1.035f
+            else -> 1f
+        },
+        animationSpec = if (motion.lite) tween(motion.duration(90), easing = TvRibbonEasing)
+        else spring(dampingRatio = .74f, stiffness = 480f),
+        label = "action-scale",
     )
-    val fill = when {
-        !enabled -> if (quiet) Color.Transparent else colors.surface
-        pressed -> if (dark) colors.accent else colors.selected
-        focused -> if (dark) Color(0xFFF6FBFA) else colors.surface
-        primary -> if (hovered && dark) Color.White else colors.play
-        hovered -> colors.raised
-        selected -> colors.selected
-        quiet -> Color.Transparent
-        else -> LocalTvSurfaces.current.chrome
-    }
-    val foreground = when {
-        !enabled -> colors.secondary.copy(alpha = .65f)
-        pressed || focused -> if (dark) Color(0xFF101D20) else colors.text
-        primary -> colors.onPlay
-        selected -> colors.accent
-        else -> colors.text
-    }
-    val edge = when {
-        focused && active -> colors.focus
-        selected -> colors.accent.copy(alpha = .55f)
-        quiet || primary -> Color.Transparent
-        else -> LocalTvSurfaces.current.outline
-    }
+    val fill by animateColorAsState(
+        targetValue = when {
+            !enabled -> if (quiet) Color.Transparent else colors.surface
+            pressed -> if (dark) colors.accent else colors.selected
+            focused -> if (dark) Color(0xFFF6FBFA) else colors.surface
+            primary -> if (hovered && dark) Color(0x5236C5A2) else if (dark) Color(0x3836C5A2) else colors.play
+            hovered -> colors.raised
+            selected -> colors.selected
+            quiet -> Color.Transparent
+            else -> LocalTvSurfaces.current.chrome
+        },
+        animationSpec = tween(motion.duration(120), easing = TvRibbonEasing),
+        label = "action-fill",
+    )
+    val foreground by animateColorAsState(
+        targetValue = when {
+            !enabled -> colors.secondary.copy(alpha = .65f)
+            pressed || focused -> if (dark) Color(0xFF0E1A1D) else colors.text
+            primary -> if (dark) Color(0xFFF2FBF8) else colors.onPlay
+            selected -> colors.accent
+            else -> colors.text
+        },
+        animationSpec = tween(motion.duration(120), easing = TvRibbonEasing),
+        label = "action-fg",
+    )
+    val edge by animateColorAsState(
+        targetValue = when {
+            focused && active -> colors.focus
+            primary && dark && enabled -> Color(0x806CE6C5)
+            selected -> colors.accent.copy(alpha = .55f)
+            quiet || primary -> Color.Transparent
+            else -> LocalTvSurfaces.current.outline
+        },
+        animationSpec = tween(motion.duration(120), easing = TvRibbonEasing),
+        label = "action-edge",
+    )
     // Use a non-clipping Box instead of TV Surface so the 3dp outer focus halo renders unclipped
     // while keeping the button fill strictly flush-left. Compose clickable owns pointer + D-pad input.
     Box(
@@ -178,16 +199,16 @@ internal fun TvRibbonAction(
                 val p = progress?.takeIf { it.isFinite() && it > 0f }?.coerceIn(0f, 1f) ?: return@drawBehind
                 val fillW = size.width * p
                 val tone = if (primary && dark) {
-                    if (focused) Color(0xFFB4E2CE) else Color(0xFFBCE6D3)
+                    if (focused) Color(0xFFB4E2CE) else Color(0x406CE6C5)
                 } else colors.accent.copy(alpha = .24f)
                 drawRect(tone, size = Size(fillW, size.height))
                 if (p < .995f) {
-                    val edgeColor = if (primary && dark) Color(0xFF3E8C72).copy(alpha = .32f)
+                    val edgeColor = if (primary && dark) Color(0xFF6CE6C5).copy(alpha = .45f)
                     else colors.accent.copy(alpha = .45f)
                     drawLine(edgeColor, Offset(fillW, 0f), Offset(fillW, size.height), strokeWidth = 1.dp.toPx())
                 }
             }
-            .border(if (focused) 2.dp else .75.dp, edge, buttonShape)
+            .border(if (focused) 2.dp else if (primary && dark) 1.dp else .75.dp, edge, buttonShape)
             .then(if (iconLabel == null) Modifier.padding(horizontal = if (quiet) 12.dp else 17.dp, vertical = 6.dp) else Modifier),
             horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
         ) {

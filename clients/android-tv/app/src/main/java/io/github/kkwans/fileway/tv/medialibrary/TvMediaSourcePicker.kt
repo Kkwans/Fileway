@@ -134,7 +134,7 @@ fun TvMediaSourcePicker(
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(state.title, style = MediaType.sectionTitle, color = colors.text, maxLines = 2,
                         overflow = TextOverflow.Ellipsis)
-                    val summary = listOfNotNull(edition?.title, edition?.runtimeLabel, state.confirmHint)
+                    val summary = listOfNotNull(edition?.title, edition?.runtimeLabel)
                         .filter(String::isNotBlank).distinct().joinToString(" · ")
                     Text(summary, style = MediaType.secondary, color = colors.secondary, maxLines = 1,
                         overflow = TextOverflow.Ellipsis)

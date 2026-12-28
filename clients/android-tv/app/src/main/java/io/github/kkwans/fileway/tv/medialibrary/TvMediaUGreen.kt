@@ -441,7 +441,7 @@ private fun UGreenGrid(
         }
     }
     LazyVerticalGrid(GridCells.Fixed(columns), state = grid, verticalArrangement = Arrangement.spacedBy(19.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 11.dp)) {
+        horizontalArrangement = Arrangement.spacedBy(16.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 14.dp)) {
         itemsIndexed(videos, key = { _, video -> "${video.libraryId}/${video.id}" }) { index, video ->
             val card = remember(video, requests) {
                 TvMediaCard("${video.libraryId}/${video.id}", video.name,

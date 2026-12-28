@@ -122,11 +122,19 @@ internal fun TvRemoteHudSettings(model: TvControlModel, snapshot: RemoteSnapshot
             TvSettingError(error)
         }
         clock?.let { (value, change, error) ->
-            TvRemoteChoices("时间显示", value, options, busy, change = change)
+            val other = speed?.component1()
+            val clockOptions = options.filterNot { (id, _) ->
+                (id == TvReadoutMode.TOP_LEFT.name || id == TvReadoutMode.TOP_RIGHT.name) && id == other
+            }
+            TvRemoteChoices("时间显示", value, clockOptions, busy, change = change)
             TvSettingError(error)
         }
         speed?.let { (value, change, error) ->
-            TvRemoteChoices("实时缓冲速度", value, options, busy, change = change)
+            val other = clock?.component1()
+            val speedOptions = options.filterNot { (id, _) ->
+                (id == TvReadoutMode.TOP_LEFT.name || id == TvReadoutMode.TOP_RIGHT.name) && id == other
+            }
+            TvRemoteChoices("实时缓冲速度", value, speedOptions, busy, change = change)
             TvSettingError(error)
         }
         bottomBar?.let { (value, change, error) ->

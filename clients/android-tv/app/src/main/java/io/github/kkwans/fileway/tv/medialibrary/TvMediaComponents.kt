@@ -1,7 +1,9 @@
 package io.github.kkwans.fileway.tv.medialibrary
 
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -214,35 +216,59 @@ internal fun MediaSurface(
     val hovered by interaction.collectIsHoveredAsState()
     val highlighted = focused && interactive
     val shape = MediaLayout.shape
-    val surface = when {
-        selected && selectionContainer -> colors.selected
-        hovered && interactive -> colors.raised
-        else -> container
-    }
+    val motion = LocalTvMotion.current
+    val surface by animateColorAsState(
+        targetValue = when {
+            selected && selectionContainer -> colors.selected
+            hovered && interactive -> colors.raised
+            else -> container
+        },
+        animationSpec = tween(motion.duration(120), easing = TvRibbonEasing),
+        label = "media-surface-fill",
+    )
     val frame = if (artworkStyle == null) {
+        val ringAlpha by animateFloatAsState(
+            if (highlighted) 1f else 0f,
+            animationSpec = tween(motion.duration(120), easing = TvRibbonEasing),
+            label = "media-surface-ring",
+        )
         Modifier.drawBehind {
-            if (highlighted) drawRoundRect(colors.focus, cornerRadius = CornerRadius(MediaLayout.radius.toPx()),
-                style = Stroke(4.dp.toPx()))
+            if (ringAlpha > 0.01f) drawRoundRect(colors.focus.copy(alpha = ringAlpha), cornerRadius = CornerRadius(MediaLayout.radius.toPx()),
+                style = Stroke(3.5.dp.toPx()))
         }
     } else {
-        val motion = LocalTvMotion.current
         val scale = animateFloatAsState(
-            if (highlighted && !pressed) motion.focusScale else 1f,
-            tween(motion.duration(if (pressed) 80 else 155), easing = TvRibbonEasing), label = "artwork-focus",
+            targetValue = when {
+                highlighted && !pressed -> motion.focusScale.coerceAtLeast(if (motion.lite) 1f else 1.04f)
+                highlighted && pressed -> .98f
+                else -> 1f
+            },
+            animationSpec = if (motion.lite) tween(motion.duration(if (pressed) 80 else 130), easing = TvRibbonEasing)
+            else spring(dampingRatio = .74f, stiffness = 460f),
+            label = "artwork-focus",
+        )
+        val ringAlpha by animateFloatAsState(
+            targetValue = when {
+                highlighted -> 1f
+                interactive && hovered -> .55f
+                else -> 0f
+            },
+            animationSpec = tween(motion.duration(120), easing = TvRibbonEasing),
+            label = "artwork-ring-alpha",
         )
         Modifier.zIndex(if (highlighted) 1f else 0f)
             .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
             .drawBehind {
-                if (highlighted || (interactive && hovered)) {
+                if (ringAlpha > 0.01f) {
                     fun frame(outset: Dp, color: Color) {
                         val d = outset.toPx()
                         drawRoundRect(color, Offset(-d, -d), Size(size.width + 2 * d, size.height + 2 * d),
                             CornerRadius(MediaLayout.radius.toPx() + d))
                     }
                     if (highlighted) {
-                        frame(4.5.dp, artworkStyle.ring)
-                        frame(artworkStyle.gap, artworkStyle.separation)
-                    } else frame(1.dp, artworkStyle.ring.copy(alpha = .55f))
+                        frame(4.dp, artworkStyle.ring.copy(alpha = ringAlpha))
+                        frame(artworkStyle.gap, artworkStyle.separation.copy(alpha = ringAlpha))
+                    } else frame(1.5.dp, artworkStyle.ring.copy(alpha = ringAlpha))
                 }
             }
     }

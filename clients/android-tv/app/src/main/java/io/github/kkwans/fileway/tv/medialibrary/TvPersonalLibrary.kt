@@ -290,8 +290,8 @@ internal fun TvPersonalLibrary(
                             MediaAction(label, play, first, icon = Art.drawable.fileway_ic_play_filled, primary = true)
                         } else MediaIconAction(label, play, Art.drawable.fileway_ic_play_filled, first)
                     }
-                    MediaIconAction("作品详情", { track(index); onOpen(card.id) }, Art.drawable.fileway_ic_info,
-                        if (card.canPlay) controls else first)
+                    MediaAction("详情", { track(index); onOpen(card.id) },
+                        if (card.canPlay) controls else first, icon = Art.drawable.fileway_ic_info)
                 }
                 MediaIconAction("刷新影视收藏", {
                     header.requestFocus()
@@ -321,7 +321,8 @@ internal fun TvPersonalLibrary(
             return@Column
         }
         LazyVerticalGrid(GridCells.Fixed(columns), state = grid, verticalArrangement = Arrangement.spacedBy(TvFavoriteGrid.rowGap),
-            horizontalArrangement = Arrangement.spacedBy(gap), contentPadding = PaddingValues(vertical = TvFavoriteGrid.inset),
+            horizontalArrangement = Arrangement.spacedBy(gap),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = TvFavoriteGrid.inset.coerceAtLeast(12.dp)),
             modifier = Modifier.weight(1f).fillMaxWidth()) {
             itemsIndexed(records, key = { i, _ -> identifiers[i] }, contentType = { _, _ -> kind }) { i, item ->
                 val id = identifiers[i]

@@ -1230,9 +1230,10 @@ private fun TvSpeedEditor(
         val gap = 14.dp
         val count = if (LocalDensity.current.fontScale >= 1.1f) 3 else 4
         val cardWidth = ((maxWidth - gap * (count - 1)) / count).coerceIn(156.dp, 260.dp)
-        val artworkHeight = minOf(cardWidth * (9f / 16f), (maxHeight - 46.dp).coerceAtLeast(80.dp))
+        val textReserve = 58.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val artworkHeight = minOf(cardWidth * (9f / 16f), (maxHeight - textReserve).coerceAtLeast(68.dp))
         LazyRow(Modifier.fillMaxSize(), state = scroll,
-            contentPadding = PaddingValues(vertical = 2.dp),
+            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
             itemsIndexed(items, key = { index, file -> "queue/$index/${file.mediaKey}" }) { index, file ->
                 val row = rows.getOrNull(index) ?: return@itemsIndexed
@@ -1394,9 +1395,6 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
     val hdrAvailable = !confirmedNonHdr
     val canSwitchSdr = !state.fileSource || state.sdrAvailable || android.os.Build.VERSION.SDK_INT >= 31
     val pictureRows = listOf(
-        SettingRow("ratio", "画面比例", TvRatioLabels.mapIndexed { index, title ->
-            Option("ratio/$index", title, resize == index) { onResize(index) }
-        }),
         SettingRow("hdr", "动态范围", TvHdrMode.entries.map { mode ->
             Option(
                 "hdr/${mode.name}",
@@ -1447,12 +1445,22 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
             },
         )),
         SettingRow("clock", "时间显示", TvReadoutMode.entries.map { mode ->
-            Option("clock/${mode.name}", mode.shortLabel(), interfaceState.clockDisplay == mode) {
+            Option(
+                "clock/${mode.name}",
+                mode.shortLabel(),
+                selected = interfaceState.clockDisplay == mode,
+                enabled = !(mode.persistent && interfaceState.speedDisplay == mode),
+            ) {
                 model.setClockDisplay(mode)
             }
         }),
         SettingRow("net", "缓冲速度", TvReadoutMode.entries.map { mode ->
-            Option("net/${mode.name}", mode.shortLabel(), interfaceState.speedDisplay == mode) {
+            Option(
+                "net/${mode.name}",
+                mode.shortLabel(),
+                selected = interfaceState.speedDisplay == mode,
+                enabled = !(mode.persistent && interfaceState.clockDisplay == mode),
+            ) {
                 model.setSpeedDisplay(mode)
             }
         }),
@@ -1479,7 +1487,7 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
                 Text(row.label, Modifier.width(68.dp * scale),
                     style = tvTextStyle(13.5f, 18f, FontWeight.Medium), color = TvPlayerDesign.text, maxLines = 1)
                 Row(
-                    Modifier.weight(1f).height(26.dp)
+                    Modifier.weight(1f).height(30.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(Color(0x550A1316))
                         .border(.75.dp, Color.White.copy(alpha = .08f), RoundedCornerShape(8.dp))
@@ -2189,8 +2197,13 @@ internal fun tvAudioInfo(state: TvMediaState, player: PlayerState): String? {
             if (isCurrent(token, requested)) busy = false
         }
     }
+    fun stepUp() {
+        if (history.isNotEmpty()) open(history.removeAt(history.lastIndex))
+        else if (location.wire != "/") open(Location(location.path.substringBeforeLast('/').ifBlank { "/" },
+            location.wire.substringBeforeLast('/').ifBlank { "/" }, "parent"))
+    }
     DisposableEffect(history.size, location.wire) {
-        onBrowserBack(if (history.isNotEmpty()) ::previous else null)
+        onBrowserBack(if (history.isNotEmpty() || location.wire != "/") ::stepUp else null)
         onDispose { onBrowserBack(null) }
     }
     val selected = model.media.player.importedSubtitleIdentity(player.selectedSubtitle)?.sourceKey
@@ -2229,10 +2242,8 @@ internal fun tvAudioInfo(state: TvMediaState, player: PlayerState): String? {
             tiles = tiles,
             focus = focus,
             onBack = {
-                if (history.isNotEmpty()) previous()
-                else if (location.wire != "/") open(Location(location.path.substringBeforeLast('/').ifBlank { "/" },
-                    location.wire.substringBeforeLast('/').ifBlank { "/" }, "parent"))
-                else onBack()
+                onBrowserBack(null)
+                onBack()
             },
             statusText = if (delayedBusy(busy)) "正在读取…" else null,
             errorText = error,

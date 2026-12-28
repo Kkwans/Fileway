@@ -6,7 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
 internal enum class TvDestination(val title: String, val route: TvRoute? = null) {
-    HOME("影视"), LIBRARY("片库"), FILES("文件", TvRoute.FILES), PHOTOS("图片", TvRoute.IMAGES),
+    HOME("影视"), LIBRARY("片库"), FILES("文件", TvRoute.HOME), PHOTOS("图片", TvRoute.IMAGES),
     FAVORITES("收藏", TvRoute.FAVORITES), SEARCH("搜索"), HISTORY("历史记录", TvRoute.RECENT),
     SETTINGS("设置", TvRoute.SETTINGS)
 }

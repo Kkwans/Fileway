@@ -27,6 +27,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
@@ -66,7 +67,7 @@ internal fun TvMediaFilterDialog(
         usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
         if (interactive) TvRemoteDialogKeys(onDismiss)
         LaunchedEffect(interactive) { if (interactive) withFrameNanos { firstFocus.requestFocus() } }
-        Box(Modifier.fillMaxSize().padding(horizontal = layout.horizontal, vertical = layout.vertical), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize().background(Color(0x8803090C)).padding(horizontal = layout.horizontal, vertical = layout.vertical), contentAlignment = Alignment.Center) {
             Column(
                 Modifier.widthIn(max = 760.dp).heightIn(max = 620.dp)
                     .clip(RoundedCornerShape(19.dp)).background(colors.surface).padding(22.dp),

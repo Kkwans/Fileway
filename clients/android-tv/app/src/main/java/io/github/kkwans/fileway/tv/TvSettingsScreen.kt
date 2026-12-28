@@ -158,6 +158,7 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit, initialSection: 
         }
     }
     if (clearConfirm) Dialog(onDismissRequest = { clearConfirm = false }) {
+        TvRemoteDialogKeys { clearConfirm = false }
         Surface(shape = TvShape) {
             Column(Modifier.widthIn(max = 440.dp).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("清理视频缓存？", style = MaterialTheme.typography.titleLarge)

@@ -572,8 +572,13 @@ import java.util.Locale
                     if (collectionPage != null && route.supported) {
                         val cursor = route.collectionWorksCursor
                         val works = route.collectionWorks
+                        val countLabel = when {
+                            works.isEmpty() -> null
+                            cursor == null -> "共 ${works.size} 部"
+                            else -> "已加载 ${works.size} 部"
+                        }
                         TvMediaWorksPage(
-                            header = { TvMediaCollectionWorksHeader(route.collectionName, ::back) },
+                            header = { TvMediaCollectionWorksHeader(route.collectionName, countLabel, ::back) },
                             cards = remember(works, art) { works.map { tvCard(it, art) } },
                             imageLoader = imageLoader,
                             loading = route.collectionWorksLoading,
@@ -689,7 +694,7 @@ import java.util.Locale
                             remember(files, art) { files.map { TvMediaFileResult(it.fileId, it.fileName, tvCard(it.card, art)) } },
                             route.filesLoading, route.filesError, route.filesCursor != null,
                             remember(collections, art) { collections.map { TvMediaCollectionResult(it.ref.libraryId, it.ref.collectionId, it.name,
-                                tvMediaFirstPreview(it.preview) { card -> tvCard(card, art) }) } },
+                                tvMediaFirstPreview(it.preview) { card -> tvCard(card, art) }, itemCount = it.itemCount) } },
                             route.collectionsLoading, route.collectionsError, route.collectionsCursor != null,
                             route.home?.capabilities?.get("fileSearch") == true,
                             route.home?.capabilities?.get("collections") == true, imageLoader,
@@ -861,6 +866,31 @@ import java.util.Locale
                         }
                         val checkpoint = episodeResume ?: card?.ref?.let(progressByRef::get)
                         val collection = card?.officialCollection?.takeIf { it.ref.libraryId == libraryId }
+                        var seriesSiblings by remember(collection?.ref) { mutableStateOf<List<MediaCatalogCard>>(emptyList()) }
+                        LaunchedEffect(collection?.ref, card?.ref) {
+                            val col = collection ?: return@LaunchedEffect
+                            val currentRef = card?.ref ?: return@LaunchedEffect
+                            val result = repository.collectionWorks(col.ref, limit = 50)
+                            if (result is MediaReadResult.Success) {
+                                seriesSiblings = result.value.items
+                                    .filter { it.ref != currentRef }
+                                    .sortedWith(compareBy<MediaCatalogCard>({ it.year ?: Long.MAX_VALUE }, { it.title }))
+                            }
+                        }
+                        val seriesItems = remember(collection, seriesSiblings, card, art) {
+                            val col = collection ?: return@remember emptyList()
+                            val totalCount = if (seriesSiblings.isNotEmpty()) seriesSiblings.size + 1 else 0
+                            val entry = TvMediaCard(
+                                col.ref.collectionId,
+                                col.name,
+                                art.forArtwork(card?.artwork),
+                                art.forArtwork(card?.backdrop),
+                                yearLabel = if (totalCount > 0) "共 $totalCount 部 · 查看合集" else "查看合集",
+                            )
+                            listOf(entry) + seriesSiblings.map { sib ->
+                                tvCard(sib, art).copy(id = tvMediaKey(sib.ref))
+                            }
+                        }
                         val offlineEpisodeIds = remember(downloadItems, session, libraryId) {
                             if (libraryId == null) emptySet()
                             else downloadItems.asSequence()
@@ -886,9 +916,7 @@ import java.util.Locale
                                 else -> "播放"
                             },
                             progress = checkpoint?.progress?.coerceIn(0f, 1f),
-                            collectionItems = listOfNotNull(collection?.let { group ->
-                                TvMediaCard(group.ref.collectionId, group.name, art.forArtwork(card?.artwork), art.forArtwork(card?.backdrop))
-                            }),
+                            collectionItems = seriesItems,
                             titleArtwork = remember(detail, art) { titleArtwork(detail) },
                             item = if (card != null) tvCard(card, art).copy(
                                 overview = detail?.fields?.get("plot")?.values?.firstOrNull(),
@@ -1015,7 +1043,13 @@ import java.util.Locale
                                 else restore(state.item.id, "episodes-back")
                             }) else null,
                             onCollection = collection?.let { group -> { id ->
-                                if (group.ref.collectionId == id) push(TvMediaPage.Collection(group.ref, group.name))
+                                if (group.ref.collectionId == id) {
+                                    push(TvMediaPage.Collection(group.ref, group.name))
+                                } else {
+                                    seriesSiblings.firstOrNull { tvMediaKey(it.ref) == id }?.let { sib ->
+                                        push(TvMediaPage.Detail(sib.ref, sib.structureKind == MediaItemKind.EPISODE))
+                                    }
+                                }
                             } },
                             onPlay = if (episodeResume != null) ({ playContinue(episodeResume, false) }) else if (playable && reference != null) ({
                                 if (checkpoint != null && pendingSource == null && checkpoint.variant.available) playContinue(checkpoint, false)

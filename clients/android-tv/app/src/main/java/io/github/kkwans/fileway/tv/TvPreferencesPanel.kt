@@ -182,6 +182,12 @@ internal fun TvPreferencesPanel(
                     })
                     PreferenceSlider("屏幕安全区", state.safePercent, 0..8, "%", done, model::setSafePercent)
                     PreferenceSlider("文件网格列数", state.gridColumns, 2..6, " 列", done, model::setColumns)
+                    PreferenceSwitch("文件右侧详情栏", display.fileShowInspector) {
+                        model.setDisplayPreferences(display.copy(fileShowInspector = it))
+                    }
+                    PreferenceSwitch("网格名称居中", display.fileGridTitleCenter) {
+                        model.setDisplayPreferences(display.copy(fileGridTitleCenter = it))
+                    }
                     PreferenceSlider("片库海报列数", if (display.libraryColumns == 0) 3 else display.libraryColumns, 3..8, " 列", done,
                         save = { model.setDisplayPreferences(display.copy(libraryColumns = if (it == 3) 0 else it)) },
                         format = { if (it == 3) "自动" else "$it 列" })

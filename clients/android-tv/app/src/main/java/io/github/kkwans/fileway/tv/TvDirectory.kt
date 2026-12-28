@@ -192,6 +192,7 @@ internal fun TvDirectoryPreview(
 ) {
     val dark = LocalTvRibbonDark.current
     val colors = if (dark) TvRibbonColors.dark else TvRibbonColors.light
+    val centered = LocalTvDisplay.current.fileGridTitleCenter
     val kind = file.mediaKind()
     val label = when {
         file.directory -> "打开目录"
@@ -200,51 +201,129 @@ internal fun TvDirectoryPreview(
         kind == MediaKind.IMAGE -> "查看图片"
         else -> "打开"
     }
+    val displayTitle = if (file.directory) file.name else file.name.substringBeforeLast('.').ifBlank { file.name }
+    val metaLine = listOfNotNull(
+        if (file.directory) "文件夹" else tvSize(file.size),
+        file.name.substringAfterLast('.', "").takeIf { !file.directory && it.isNotEmpty() }?.uppercase(),
+        file.modified.takeIf { it.isNotEmpty() }?.let { tvDate(it).take(10) },
+    ).joinToString("  ·  ")
     BoxWithConstraints(modifier) {
         val compact = maxHeight < 305.dp || maxWidth < 245.dp
-        val artHeight = minOf(maxWidth / (if (LocalTvDisplay.current.fontPercent >= 110) 2.02f else 1.87f),
-            (maxHeight - if (compact) 121.dp else 157.dp).coerceAtLeast(50.dp))
-        Column(Modifier.fillMaxWidth().tvDirectoryPane()) {
-            Box(Modifier.fillMaxWidth().height(artHeight)) {
-                if (file.directory) {
-                    Box(Modifier.matchParentSize().background(remember { Brush.linearGradient(
-                        listOf(Color(0xFF524E40), Color(0xFF29393A), Color(0xFF142729))) }))
-                    Icon(painterResource(Art.drawable.fileway_ic_folder_filled), null,
-                        Modifier.align(Alignment.Center).padding(bottom = 22.dp).size(minOf(60.dp, artHeight * .42f)),
-                        tint = Color(0xFFE9CA90))
-                } else {
+        val maxImageHeight = (maxHeight - if (compact) 128.dp else 174.dp).coerceAtLeast(100.dp)
+        val artHeight = minOf(maxWidth / 1.85f, maxImageHeight)
+        Column(
+            Modifier.fillMaxWidth().tvDirectoryPane(),
+            horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start,
+        ) {
+            if (file.directory) {
+                Box(
+                    Modifier.fillMaxWidth().height(minOf(148.dp, artHeight)).background(remember {
+                        Brush.linearGradient(listOf(Color(0xFF3E3B31), Color(0xFF1F2F33), Color(0xFF112024)))
+                    }),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        Modifier.size(72.dp).clip(RoundedCornerShape(18.dp)).background(Color(0x28E9CA90)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painterResource(Art.drawable.fileway_ic_folder_filled),
+                            null,
+                            Modifier.size(48.dp),
+                            tint = Color(0xFFEEC982),
+                        )
+                    }
+                }
+            } else if (kind == MediaKind.IMAGE) {
+                Box(
+                    Modifier.fillMaxWidth().heightIn(min = 120.dp, max = maxImageHeight)
+                        .background(Color(0xFF0A1014)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    TvThumbnail(
+                        model, file,
+                        Modifier.fillMaxWidth().heightIn(max = maxImageHeight),
+                        shape = RoundedCornerShape(0.dp),
+                        large = true,
+                        contentScale = ContentScale.Fit,
+                    )
+                }
+            } else {
+                Box(
+                    Modifier.fillMaxWidth().height(artHeight).background(Color(0xFF0B1216)),
+                    contentAlignment = Alignment.Center,
+                ) {
                     TvThumbnail(model, file, Modifier.fillMaxSize(), shape = RoundedCornerShape(0.dp), large = true, contentScale = ContentScale.Crop)
                 }
-                Box(Modifier.matchParentSize().background(remember { Brush.verticalGradient(
-                    .44f to Color.Transparent, 1f to Color(0xBD060D10)) }))
-                Text(if (file.directory) file.name else file.name.substringBeforeLast('.').ifBlank { file.name },
-                    Modifier.align(Alignment.BottomStart).padding(horizontal = 16.dp, vertical = 11.dp),
-                    color = Color.White, fontSize = 21.sp, lineHeight = 26.5.sp, fontWeight = FontWeight.Medium,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Column(Modifier.padding(horizontal = if (compact) 9.dp else 16.dp, vertical = if (compact) 6.dp else 12.dp)) {
-                Text(listOfNotNull(if (file.directory) "文件夹" else tvSize(file.size),
-                    file.name.substringAfterLast('.', "").takeIf { !file.directory && it.isNotEmpty() }?.uppercase(),
-                    file.modified.takeIf { it.isNotEmpty() }?.let { tvDate(it).take(10) }).joinToString("  ·  "),
-                    color = colors.secondary, fontSize = 13.5.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(if (file.directory) file.path else file.name, Modifier.padding(top = if (compact) 3.dp else 8.dp),
-                    fontSize = 13.5.sp, lineHeight = 19.sp, color = colors.text,
-                    maxLines = if (compact || file.directory) 1 else 2,
-                    overflow = if (file.directory) TextOverflow.StartEllipsis else TextOverflow.Ellipsis)
-                Row(Modifier.padding(top = if (compact) 5.dp else 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TvRibbonAction(onOpen, Modifier.weight(1f, fill = false).height(41.dp).focusRequester(preview).tvRemoteKeys {
-                        if (it.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) { onLeft(); true } else false
-                    }, enabled, primary = true) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = if (compact) 10.dp else 16.dp, vertical = if (compact) 8.dp else 14.dp),
+                horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start,
+            ) {
+                Text(
+                    displayTitle,
+                    color = colors.text,
+                    fontSize = if (compact) 16.sp else 18.sp,
+                    lineHeight = if (compact) 21.sp else 24.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = if (centered) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (metaLine.isNotBlank()) {
+                    Text(
+                        metaLine,
+                        Modifier.padding(top = 5.dp),
+                        color = colors.secondary,
+                        fontSize = 12.5.sp,
+                        lineHeight = 17.sp,
+                        textAlign = if (centered) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (file.directory && file.path.isNotBlank()) {
+                    Text(
+                        file.path,
+                        Modifier.padding(top = 6.dp),
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        color = colors.secondary.copy(alpha = .78f),
+                        textAlign = if (centered) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start,
+                        maxLines = 1,
+                        overflow = TextOverflow.StartEllipsis,
+                    )
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(top = if (compact) 8.dp else 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    TvRibbonAction(
+                        onOpen,
+                        Modifier.weight(1f).focusRequester(preview).tvRemoteKeys {
+                            if (it.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) { onLeft(); true } else false
+                        },
+                        enabled,
+                        primary = true,
+                    ) {
                         if (!compact) {
-                            Icon(painterResource(if (file.directory) Art.drawable.fileway_ic_folder else
-                                if (kind == MediaKind.VIDEO || kind == MediaKind.AUDIO) Art.drawable.fileway_ic_play_arrow
-                                else Art.drawable.fileway_ic_file), null, Modifier.size(18.dp))
+                            Icon(
+                                painterResource(
+                                    if (file.directory) Art.drawable.fileway_ic_folder
+                                    else if (kind == MediaKind.VIDEO || kind == MediaKind.AUDIO) Art.drawable.fileway_ic_play_arrow
+                                    else Art.drawable.fileway_ic_file
+                                ),
+                                null,
+                                Modifier.size(16.dp),
+                            )
                             Spacer(Modifier.width(5.dp))
                         }
-                        Text(label, fontSize = 15.sp, maxLines = 1)
+                        Text(label, fontSize = 14.sp, maxLines = 1)
                     }
-                    TvRibbonAction(onDetails, Modifier.size(41.dp).focusRequester(details), enabled, iconLabel = "详情") {
-                        Icon(painterResource(Art.drawable.fileway_ic_info), null, Modifier.size(20.dp))
+                    TvRibbonAction(onDetails, Modifier.focusRequester(details), enabled) {
+                        Icon(painterResource(Art.drawable.fileway_ic_info), null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("详情", fontSize = 14.sp, maxLines = 1)
                     }
                 }
             }

@@ -23,6 +23,8 @@ data class TvDisplayPreferences(
     val autoPlayNext: Boolean = false,
     val libraryColumns: Int = 0, // 0 = auto, or 4..8
     val homeColumns: Int = 0, // 0 = auto, or 5..9
+    val fileGridTitleCenter: Boolean = true,
+    val fileShowInspector: Boolean = true,
 ) {
     internal fun normalized() = copy(
         fontPercent = fontPercent.roundStep(90, 115, 5),
@@ -42,6 +44,8 @@ data class TvDisplayPreferences(
             autoPlayNext = autoPlayNext,
             libraryColumns = libraryColumns,
             homeColumns = homeColumns,
+            fileGridTitleCenter = fileGridTitleCenter,
+            fileShowInspector = fileShowInspector,
         )
 
     internal fun saveTo(store: SharedPreferences) {
@@ -60,6 +64,8 @@ data class TvDisplayPreferences(
             .putBoolean(AUTO_PLAY_NEXT, autoPlayNext)
             .putInt(LIBRARY_COLUMNS, libraryColumns)
             .putInt(HOME_COLUMNS, homeColumns)
+            .putBoolean(FILE_GRID_TITLE_CENTER, fileGridTitleCenter)
+            .putBoolean(FILE_SHOW_INSPECTOR, fileShowInspector)
             .apply()
     }
 
@@ -78,6 +84,8 @@ data class TvDisplayPreferences(
         private const val AUTO_PLAY_NEXT = "ui_auto_play_next"
         private const val LIBRARY_COLUMNS = "ui_library_columns"
         private const val HOME_COLUMNS = "ui_home_columns"
+        private const val FILE_GRID_TITLE_CENTER = "ui_file_grid_title_center"
+        private const val FILE_SHOW_INSPECTOR = "ui_file_show_inspector"
 
         fun restore(values: Map<String, *>): TvDisplayPreferences {
             val defaults = TvDisplayPreferences()
@@ -96,6 +104,8 @@ data class TvDisplayPreferences(
                 autoPlayNext = values[AUTO_PLAY_NEXT] as? Boolean ?: defaults.autoPlayNext,
                 libraryColumns = values[LIBRARY_COLUMNS] as? Int ?: defaults.libraryColumns,
                 homeColumns = values[HOME_COLUMNS] as? Int ?: defaults.homeColumns,
+                fileGridTitleCenter = values[FILE_GRID_TITLE_CENTER] as? Boolean ?: defaults.fileGridTitleCenter,
+                fileShowInspector = values[FILE_SHOW_INSPECTOR] as? Boolean ?: defaults.fileShowInspector,
             ).normalized()
         }
     }

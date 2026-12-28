@@ -131,25 +131,30 @@ internal fun TvSubtitleBrowserGrid(
                             }
                             .tvTouch(onBack, interaction = backInteraction)),
                 ) {
-                    Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row(
+                        Modifier.fillMaxHeight().padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
                         Icon(painterResource(Art.drawable.fileway_ic_arrow_back), null, Modifier.size(16.dp))
                         Text("返回", style = tvTextStyle(13, 18, FontWeight.Medium))
                     }
                 }
                 Text(title, style = tvTextStyle(16, 22, FontWeight.SemiBold), color = TvPlayerDesign.text, maxLines = 1)
-                pathLabel?.takeIf(String::isNotBlank)?.let { path ->
+                if (!pathLabel.isNullOrBlank()) {
                     Box(Modifier.width(1.dp).height(14.dp).background(Color.White.copy(alpha = .16f)))
-                    Text(
-                        path,
-                        Modifier.weight(1f, fill = false),
-                        style = tvTextStyle(13, 18),
-                        color = TvPlayerDesign.secondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        Text(
+                            pathLabel,
+                            style = tvTextStyle(13, 18),
+                            color = TvPlayerDesign.secondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                } else {
+                    Spacer(Modifier.weight(1f))
                 }
-                Spacer(Modifier.weight(1f))
                 countLabel?.takeIf(String::isNotBlank)?.let { count ->
                     Text(count, style = tvTextStyle(12.5f, 17f), color = TvPlayerDesign.muted, maxLines = 1)
                 }
@@ -534,7 +539,12 @@ internal fun ColumnScope.TvLocalSubtitleBrowser(
         countLabel = data?.rows?.size?.takeIf { directory != null }?.let { "$it 项" },
         tiles = tiles,
         focus = focus,
-        onBack = ::previous,
+        onBack = {
+            selected = null
+            confirmation = null
+            onBrowserBack(null)
+            onBack()
+        },
         statusText = status,
         errorText = error,
         emptyText = "没有可用字幕或文件夹",

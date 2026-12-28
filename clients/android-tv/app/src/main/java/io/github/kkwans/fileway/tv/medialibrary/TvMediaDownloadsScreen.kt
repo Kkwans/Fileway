@@ -166,7 +166,7 @@ internal fun TvMediaDownloadsScreen(
                 modifier = Modifier.weight(1f).fillMaxWidth().focusGroup(),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
-                contentPadding = PaddingValues(top = 6.dp, bottom = 16.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
             ) {
                 items(works, key = { it.key }) { (workKey, entries) ->
                     val first = entries.first()
