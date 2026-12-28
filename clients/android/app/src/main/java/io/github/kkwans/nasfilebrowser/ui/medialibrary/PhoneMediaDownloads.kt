@@ -94,7 +94,7 @@ internal data class PhoneMediaDownloadProposal(val title: String, val choices: L
     }
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(state.error, state.notice) {
-        (state.error ?: state.notice)?.let { snackbar.showSnackbar(it, withDismissAction = true) }
+        (state.error ?: state.notice)?.let { snackbar.showSnackbar(it, withDismissAction = false) }
     }
     LifecycleStartEffect(controller) {
         controller.visible(true, "media-downloads")

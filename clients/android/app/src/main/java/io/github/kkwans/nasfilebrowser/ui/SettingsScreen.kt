@@ -283,6 +283,7 @@ private fun SettingsDetail(
                     item("themes") { AppearanceThemeSettingsGroup(model) }
                     item("typography") { AppearanceReadingAndDensityGroup(showDensityControl = !showTabletControls) }
                     item("motion") { PredictiveBackSettingsGroup(context, LocalPredictiveBackEnabled.current) }
+                    item("toast") { ToastPreferencesSettingsGroup(context) }
                     if (showTabletControls) item("layout") {
                         TabletLayoutCustomizationGroups(context, LocalTabletLayoutConfig.current)
                     }
@@ -1317,5 +1318,175 @@ private fun PredictiveBackSettingsGroup(
             }
             FilewaySwitch(checked = reducedMotion, onCheckedChange = null)
         }
+    }
+}
+
+@Composable
+private fun ToastPreferencesSettingsGroup(context: android.content.Context) {
+    val colors = MaterialTheme.colorScheme
+    val config by remember(context) {
+        io.github.kkwans.nasfilebrowser.data.ToastPreferences.observe(context)
+    }.collectAsStateWithLifecycle()
+
+    SettingsGroup("提示与通知") {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "提示出现位置",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                Row(
+                    modifier = Modifier
+                        .width(148.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(colors.surfaceContainerHighest.copy(alpha = 0.6f))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    io.github.kkwans.nasfilebrowser.data.ToastPosition.entries.forEach { pos ->
+                        val selected = config.position == pos
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(if (selected) colors.surface else Color.Transparent)
+                                .clickable(role = Role.RadioButton) {
+                                    io.github.kkwans.nasfilebrowser.data.ToastPreferences.setPosition(context, pos)
+                                }
+                                .padding(vertical = 5.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = pos.label,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                ),
+                                color = if (selected) colors.primary else colors.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+
+            ToastDurationSliderRow(
+                label = "普通提示时长",
+                valueMs = config.normalDurationMs,
+                minMs = io.github.kkwans.nasfilebrowser.data.ToastPreferences.MIN_NORMAL_MS,
+                maxMs = io.github.kkwans.nasfilebrowser.data.ToastPreferences.MAX_NORMAL_MS,
+                onChange = { io.github.kkwans.nasfilebrowser.data.ToastPreferences.setNormalDurationMs(context, it) },
+            )
+            ToastDurationSliderRow(
+                label = "警告与错误时长",
+                valueMs = config.alertDurationMs,
+                minMs = io.github.kkwans.nasfilebrowser.data.ToastPreferences.MIN_ALERT_MS,
+                maxMs = io.github.kkwans.nasfilebrowser.data.ToastPreferences.MAX_ALERT_MS,
+                onChange = { io.github.kkwans.nasfilebrowser.data.ToastPreferences.setAlertDurationMs(context, it) },
+            )
+            ToastDurationSliderRow(
+                label = "重要交互时长",
+                valueMs = config.importantDurationMs,
+                minMs = io.github.kkwans.nasfilebrowser.data.ToastPreferences.MIN_IMPORTANT_MS,
+                maxMs = io.github.kkwans.nasfilebrowser.data.ToastPreferences.MAX_IMPORTANT_MS,
+                onChange = { io.github.kkwans.nasfilebrowser.data.ToastPreferences.setImportantDurationMs(context, it) },
+            )
+
+            HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.45f))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "预览",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                )
+                Spacer(Modifier.weight(1f))
+                ToastPreviewChip("普通") {
+                    context.showFilewayFeedback("已复制文件路径", kind = FilewayToastKind.INFO)
+                }
+                ToastPreviewChip("成功") {
+                    context.showFilewayFeedback("设置已保存", kind = FilewayToastKind.SUCCESS)
+                }
+                ToastPreviewChip("警告") {
+                    context.showFilewayFeedback("当前为中继通道，建议重试 P2P", kind = FilewayToastKind.WARNING)
+                }
+                ToastPreviewChip("撤回示例") {
+                    context.showFilewayFeedback(
+                        message = "永久删除即将执行",
+                        kind = FilewayToastKind.ERROR,
+                        actionLabel = "撤回",
+                        onAction = {
+                            context.showFilewayFeedback("已撤回永久删除", kind = FilewayToastKind.SUCCESS)
+                        },
+                        showCountdown = true,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToastDurationSliderRow(
+    label: String,
+    valueMs: Long,
+    minMs: Long,
+    maxMs: Long,
+    onChange: (Long) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(label, style = MaterialTheme.typography.bodySmall, color = colors.onSurface)
+            Text(
+                text = String.format(java.util.Locale.ROOT, "%.1f 秒", valueMs / 1000.0),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = colors.primary,
+            )
+        }
+        Slider(
+            value = valueMs.toFloat(),
+            onValueChange = { onChange(it.toLong()) },
+            valueRange = minMs.toFloat()..maxMs.toFloat(),
+            steps = ((maxMs - minMs) / 500L).toInt().coerceAtLeast(1) - 1,
+            modifier = Modifier.fillMaxWidth().height(28.dp),
+        )
+    }
+}
+
+@Composable
+private fun ToastPreviewChip(label: String, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(8.dp),
+        color = colors.surfaceContainerHighest.copy(alpha = 0.65f),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+            color = colors.onSurface,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+            maxLines = 1,
+        )
     }
 }

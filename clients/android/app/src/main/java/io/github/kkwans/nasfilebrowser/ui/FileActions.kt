@@ -185,7 +185,23 @@ private val LocalFileActionWidth = staticCompositionLocalOf<Dp?> { null }
             }, back = true) else LaunchedEffect(Unit) { back() }
             FileOperationDestination.RENAME -> FileRenameDialog(model, file, ::back) { back(); onMoved() }
             FileOperationDestination.TRASH -> FileOperationDialog("删除文件？", ::back, canDismiss = !trash.changing, footer = {
-                FilewayTextButton({ model.trash.permanentlyDeleteResource(file) { back(); onMoved() } },
+                FilewayTextButton({
+                    model.trash.permanentlyDeleteResource(file) {
+                        context.showFilewayFeedback(
+                            message = "永久删除即将执行",
+                            kind = FilewayToastKind.WARNING,
+                            actionLabel = "撤回",
+                            onAction = {
+                                model.trash.undo()
+                                onMoved()
+                                context.showFilewayFeedback("已撤回永久删除", kind = FilewayToastKind.SUCCESS)
+                            },
+                            showCountdown = true,
+                        )
+                        back()
+                        onMoved()
+                    }
+                },
                     enabled = enabled && !trash.permanentResultUnknown, modifier = Modifier.heightIn(min = 48.dp),
                     colors = ButtonDefaults.textButtonColors(contentColor = FilewayTheme.colors.error)) { Text("永久删除") }
                 FilewayButton({ model.trash.move(file) { back(); onMoved() } }, enabled = enabled && !trash.permanentResultUnknown, modifier = Modifier.heightIn(min = 48.dp)) {
