@@ -45,6 +45,7 @@ data class ThroughputSample(
 
 data class NetworkSpeedTestState(
     val running: Boolean = false,
+    val latencyRunning: Boolean = false,
     val phase: SpeedTestPhase = SpeedTestPhase.IDLE,
     val preset: SpeedTestPreset = SpeedTestPreset.QUICK,
     val channelLabel: String = "",
@@ -112,6 +113,55 @@ object NetworkSpeedTestRunner {
     private val uploadChunkBytes = 768 * 1024
     private val uploadPayloadJson by lazy {
         JSONObject().put("d", "x".repeat(uploadChunkBytes))
+    }
+
+    suspend fun runLatencyOnly(
+        api: NasSession,
+        network: EmbeddedNetwork,
+        networkState: NetworkState,
+        activeTransport: ConnectionMode?,
+        previous: NetworkSpeedTestState,
+        onUpdate: (NetworkSpeedTestState) -> Unit,
+    ) = withContext(Dispatchers.IO) {
+        onUpdate(previous.copy(latencyRunning = true, error = null))
+        try {
+            val tailscaleDeferred = if (networkState.connected) {
+                async { runCatching { network.speedTest() }.getOrNull() }
+            } else null
+
+            val rtts = ArrayList<Double>(4)
+            repeat(4) {
+                try {
+                    rtts += api.speedTestPing()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // keep remaining probes
+                }
+            }
+            val avgRtt = if (rtts.isNotEmpty()) rtts.average() else null
+            val jitter = if (rtts.size >= 2) {
+                var diffSum = 0.0
+                for (i in 1 until rtts.size) diffSum += abs(rtts[i] - rtts[i - 1])
+                diffSum / (rtts.size - 1)
+            } else null
+            val tsLatency = tailscaleDeferred?.await()
+            onUpdate(
+                previous.copy(
+                    latencyRunning = false,
+                    serverPingMs = avgRtt,
+                    serverJitterMs = jitter,
+                    tailscaleLatency = tsLatency ?: previous.tailscaleLatency,
+                    p2pInsight = p2pConnectionInsight(activeTransport, networkState, avgRtt, jitter),
+                    error = if (avgRtt == null && tsLatency == null) "延迟探测失败，请检查网络连接" else null,
+                ),
+            )
+        } catch (e: CancellationException) {
+            onUpdate(previous.copy(latencyRunning = false))
+            throw e
+        } catch (e: Exception) {
+            onUpdate(previous.copy(latencyRunning = false, error = "延迟探测失败：${e.message ?: "网络异常"}"))
+        }
     }
 
     suspend fun run(

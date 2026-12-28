@@ -59,9 +59,11 @@ internal fun FilewayDrawerAccount(
         isTailnet -> network.shortChannelTag?.takeIf { it.isNotBlank() } ?: "Tailscale"
         else -> "直连"
     }
+    val tier = io.github.kkwans.nasfilebrowser.core.resolveLinkQualityTier(connected, effectiveTransport, network)
     val statusColor = when {
         !connected -> colors.outline
         hasIssue -> FilewayTheme.status.warning
+        tier != null -> tier.accentColor()
         else -> FilewayTheme.status.success
     }
     val subtitleText = when {

@@ -3,10 +3,13 @@ package io.github.kkwans.nasfilebrowser.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -18,6 +21,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -27,13 +31,19 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.app.ClientModel
+import io.github.kkwans.nasfilebrowser.core.LinkQualityTier
 import io.github.kkwans.nasfilebrowser.core.NetworkSpeedTestState
 import io.github.kkwans.nasfilebrowser.core.NetworkState
 import io.github.kkwans.nasfilebrowser.core.PeriodTrafficBreakdown
@@ -45,6 +55,8 @@ import io.github.kkwans.nasfilebrowser.core.TailscaleTrafficSnapshot
 import io.github.kkwans.nasfilebrowser.core.ThroughputSample
 import io.github.kkwans.nasfilebrowser.core.defaultDayKey
 import io.github.kkwans.nasfilebrowser.core.p2pConnectionInsight
+import io.github.kkwans.nasfilebrowser.core.peerQualityTier
+import io.github.kkwans.nasfilebrowser.core.resolveLinkQualityTier
 import io.github.kkwans.nasfilebrowser.data.ConnectionMode
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayTheme
@@ -55,8 +67,9 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import kotlin.math.max
+import kotlin.math.roundToInt
 
-/** Dedicated secondary page: TAK-style upload/download throughput speedtest + latency + 7-day/custom traffic stats. */
+/** Dedicated secondary page: ranked link tier + latency probe + TAK-style interactive speedtest + 7-day/custom traffic stats. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun NetworkDiagnosticsScreen(
@@ -91,17 +104,18 @@ internal fun NetworkDiagnosticsScreen(
                 .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 24.dp + navBottom),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // 1. Active link overview + P2P path insight
+            // 1. Rebuilt top card: tier badge + independent "测延迟" button + 6-tier quality ladder + 3-column metrics
             DiagnosticsRouteCard(
                 connected = state.connected,
                 activeTransport = activeTransport,
                 network = network,
                 speedTest = speedTest,
                 retryingP2p = retryDirect.running,
+                onTestLatency = model::startNetworkLatencyTest,
                 onRetryP2p = model::retryTailscaleDirect,
             )
 
-            // 2. TAK-style Download / Upload throughput speedtest (keeps latency & DERP RTT)
+            // 2. TAK-style Download / Upload throughput speedtest + interactive hoverable waveform
             ThroughputSpeedTestCard(
                 state = speedTest,
                 connected = state.connected,
@@ -142,61 +156,153 @@ private fun DiagnosticsRouteCard(
     network: NetworkState,
     speedTest: NetworkSpeedTestState,
     retryingP2p: Boolean,
+    onTestLatency: () -> Unit,
     onRetryP2p: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val isTailnet = activeTransport == ConnectionMode.TAILNET
+    val tier = resolveLinkQualityTier(connected, activeTransport, network)
+    val accent = tier?.accentColor() ?: colors.outlineVariant
     val routeTitle = when {
         !connected -> "未连接服务器"
-        isTailnet -> network.shortChannelTag?.takeIf { it.isNotBlank() }?.let { "Tailscale · $it" } ?: "Tailscale"
-        else -> "内网直连"
-    }
-    val dotColor = when {
-        !connected -> colors.outlineVariant
-        isTailnet && network.connected -> FilewayTheme.status.success
-        !isTailnet -> FilewayTheme.status.success
-        else -> FilewayTheme.status.warning
+        isTailnet -> tier?.fullLabel ?: (network.shortChannelTag?.takeIf { it.isNotBlank() }?.let { "Tailscale · $it" } ?: "Tailscale")
+        else -> LinkQualityTier.LOCAL_LAN.fullLabel
     }
     val insight = speedTest.p2pInsight.ifBlank {
         p2pConnectionInsight(activeTransport, network, speedTest.serverPingMs, speedTest.serverJitterMs)
     }
+    val pingBusy = speedTest.latencyRunning || (speedTest.running && speedTest.phase == SpeedTestPhase.LATENCY)
+
     FilewaySettingsCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.size(8.dp).clip(CircleShape).background(dotColor))
-                Text(
-                    text = routeTitle,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.onSurface,
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // Header row: Left title + badge, Right compact "测延迟" button (no wasted right whitespace)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(accent))
+                Row(
                     modifier = Modifier.weight(1f),
-                )
-                if (isTailnet && network.connected && !network.forceCustomDerp) {
-                    FilewayTextButton(
-                        onClick = onRetryP2p,
-                        enabled = !retryingP2p,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    ) {
-                        if (retryingP2p) {
-                            CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.8.dp)
-                            Spacer(Modifier.width(4.dp))
-                            Text("打洞中…", style = MaterialTheme.typography.labelMedium)
-                        } else {
-                            Text("重试 P2P", style = MaterialTheme.typography.labelMedium)
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = routeTitle,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (tier != null) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = accent.copy(alpha = 0.13f),
+                        ) {
+                            Text(
+                                text = tier.qualityBadge,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = accent,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                maxLines = 1,
+                            )
                         }
                     }
                 }
+                if (isTailnet && network.connected && !network.forceCustomDerp) {
+                    Surface(
+                        onClick = onRetryP2p,
+                        enabled = !retryingP2p && !speedTest.running,
+                        shape = RoundedCornerShape(9.dp),
+                        color = colors.surfaceContainerHighest.copy(alpha = 0.65f),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            if (retryingP2p) {
+                                CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.6.dp)
+                            }
+                            Text(
+                                text = if (retryingP2p) "打洞中" else "重试 P2P",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                color = colors.onSurface,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                Surface(
+                    onClick = onTestLatency,
+                    enabled = connected && !pingBusy && !speedTest.running,
+                    shape = RoundedCornerShape(9.dp),
+                    color = colors.primary.copy(alpha = if (connected && !speedTest.running) 0.12f else 0.06f),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        if (pingBusy) {
+                            CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.6.dp, color = colors.primary)
+                        }
+                        Text(
+                            text = if (pingBusy) "探测中" else "测延迟",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (connected && !speedTest.running) colors.primary else colors.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
+
             Text(
                 text = insight,
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
-            if (speedTest.serverPingMs != null) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    LatencyPill("延迟", String.format(Locale.ROOT, "%.1f ms", speedTest.serverPingMs))
-                    speedTest.serverJitterMs?.let {
-                        LatencyPill("抖动", String.format(Locale.ROOT, "%.1f ms", it))
-                    }
+
+            // 6-tier quality ladder (ranked best -> worst with color distinction)
+            LinkQualityLadderStrip(activeTier = tier)
+
+            // Full-width 3-column metrics strip
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = colors.surfaceContainerHighest.copy(alpha = 0.44f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RouteMetricColumn(
+                        label = "NAS 延迟",
+                        value = speedTest.serverPingMs?.let { String.format(Locale.ROOT, "%.1f ms", it) } ?: "—",
+                        valueColor = when {
+                            speedTest.serverPingMs == null -> colors.onSurfaceVariant
+                            speedTest.serverPingMs < 40.0 -> FilewayTheme.status.success
+                            speedTest.serverPingMs < 120.0 -> colors.onSurface
+                            else -> FilewayTheme.status.warning
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    VerticalDivider(Modifier.height(26.dp), color = colors.outlineVariant.copy(alpha = 0.45f))
+                    RouteMetricColumn(
+                        label = "网络抖动",
+                        value = speedTest.serverJitterMs?.let { String.format(Locale.ROOT, "%.1f ms", it) } ?: "—",
+                        valueColor = colors.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    VerticalDivider(Modifier.height(26.dp), color = colors.outlineVariant.copy(alpha = 0.45f))
+                    RouteMetricColumn(
+                        label = "通道等级",
+                        value = tier?.let { "${it.rank}/6 ${it.qualityBadge}" } ?: "未连接",
+                        valueColor = tier?.accentColor() ?: colors.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
                 }
             }
         }
@@ -204,23 +310,61 @@ private fun DiagnosticsRouteCard(
 }
 
 @Composable
-private fun LatencyPill(label: String, value: String) {
+private fun RouteMetricColumn(
+    label: String,
+    value: String,
+    valueColor: Color,
+    modifier: Modifier = Modifier,
+) {
     val colors = MaterialTheme.colorScheme
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = colors.surfaceContainerHighest.copy(alpha = 0.6f),
+    Column(
+        modifier = modifier.padding(horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-            Text(
-                value,
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
-                color = colors.onSurface,
-            )
+        Text(label, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, maxLines = 1)
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
+            color = valueColor,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun LinkQualityLadderStrip(activeTier: LinkQualityTier?) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        LinkQualityTier.entries.forEach { item ->
+            val selected = activeTier == item
+            val tint = item.accentColor()
+            Column(
+                modifier = Modifier.weight(1f),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(if (selected) 5.dp else 3.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (selected) tint else tint.copy(alpha = 0.22f),
+                        ),
+                )
+                Text(
+                    text = item.ladderLabel(),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    ),
+                    color = if (selected) tint else colors.onSurfaceVariant.copy(alpha = 0.65f),
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
@@ -293,7 +437,7 @@ private fun ThroughputSpeedTestCard(
                 }
             }
 
-            // Dual Download / Upload cards
+            // Dual Download / Upload metric tiles
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 ThroughputMetricTile(
                     title = "下载速度",
@@ -315,12 +459,12 @@ private fun ThroughputSpeedTestCard(
                 )
             }
 
-            // Live waveform
-            ThroughputWaveform(
+            // Interactive TAK-style waveform with tap/drag scrubbing tooltip
+            InteractiveThroughputWaveform(
                 samples = state.samples,
                 dlColor = dlColor,
                 ulColor = ulColor,
-                modifier = Modifier.fillMaxWidth().height(84.dp),
+                modifier = Modifier.fillMaxWidth(),
             )
 
             AnimatedVisibility(visible = state.running) {
@@ -347,7 +491,7 @@ private fun ThroughputSpeedTestCard(
                 Text(if (state.running) "停止测速" else if (state.measuredAtMs > 0L) "重新测速" else "开始测速")
             }
 
-            // Preserved Tailscale peer & DERP latency details
+            // Preserved Tailscale peer & DERP latency details (sorted best -> worst tier)
             val ts = state.tailscaleLatency
             if (ts != null && (ts.peers.isNotEmpty() || ts.derps.isNotEmpty())) {
                 HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.4f))
@@ -357,26 +501,31 @@ private fun ThroughputSpeedTestCard(
                     color = colors.onSurface,
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ts.peers.forEach { peer ->
-                        val title = peer.nodeName.ifBlank { peer.ip }
-                        val tag = when (peer.mode) {
-                            "direct" -> "P2P 直连"
-                            "peer-relay" -> "Peer Relay"
-                            "derp" -> {
-                                val kind = if (peer.relayCustom) "自建 DERP" else "官方 DERP"
-                                val region = peer.relayName.ifBlank { peer.relayCode }
-                                if (region.isNotBlank()) "$kind · $region" else kind
+                    ts.peers
+                        .sortedBy { peerQualityTier(it.mode, it.directKind, it.relayCustom).rank }
+                        .forEach { peer ->
+                            val title = peer.nodeName.ifBlank { peer.ip }
+                            val tier = peerQualityTier(peer.mode, peer.directKind, peer.relayCustom)
+                            val tag = when (peer.mode) {
+                                "direct" -> tier.fullLabel
+                                "peer-relay" -> "Peer Relay"
+                                "derp" -> {
+                                    val kind = if (peer.relayCustom) "自建 DERP" else "官方 DERP"
+                                    val region = peer.relayName.ifBlank { peer.relayCode }
+                                    if (region.isNotBlank()) "$kind · $region" else kind
+                                }
+                                else -> "对端"
                             }
-                            else -> "对端"
+                            DiagnosticLatencyRow(title, tag, peer.latencyMs, peer.error, tier.accentColor())
                         }
-                        DiagnosticLatencyRow(title, tag, peer.latencyMs, peer.error)
-                    }
                     ts.derps.forEach { derp ->
+                        val tint = if (derp.custom) LinkQualityTier.CUSTOM_DERP.accentColor() else LinkQualityTier.OFFICIAL_DERP.accentColor()
                         DiagnosticLatencyRow(
                             label = derp.name.ifBlank { derp.code },
                             tag = if (derp.custom) "自建中转" else "官方中转",
                             latencyMs = derp.latencyMs,
                             error = derp.error,
+                            tagColor = tint,
                         )
                     }
                 }
@@ -441,7 +590,7 @@ private fun ThroughputMetricTile(
 }
 
 @Composable
-private fun ThroughputWaveform(
+private fun InteractiveThroughputWaveform(
     samples: List<ThroughputSample>,
     dlColor: Color,
     ulColor: Color,
@@ -449,58 +598,180 @@ private fun ThroughputWaveform(
 ) {
     val colors = MaterialTheme.colorScheme
     val gridColor = colors.outlineVariant.copy(alpha = 0.35f)
-    Canvas(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(colors.surfaceContainerHighest.copy(alpha = 0.32f)),
-    ) {
-        val w = size.width
-        val h = size.height
-        val padY = 8.dp.toPx()
-        val usableH = (h - padY * 2).coerceAtLeast(1f)
-        for (i in 1..2) {
-            val y = padY + usableH * i / 3f
-            drawLine(gridColor, Offset(0f, y), Offset(w, y), strokeWidth = 1f)
-        }
-        if (samples.size < 2) return@Canvas
-        val peak = max(1024.0, samples.maxOf { max(it.downloadBps, it.uploadBps) })
-        fun drawSeries(values: List<Double>, lineColor: Color) {
-            val line = Path()
-            val area = Path()
-            val stepX = w / (values.size - 1).coerceAtLeast(1)
-            values.forEachIndexed { idx, v ->
-                val x = idx * stepX
-                val y = h - padY - (v / peak).toFloat().coerceIn(0f, 1f) * usableH
-                if (idx == 0) {
-                    line.moveTo(x, y)
-                    area.moveTo(x, h)
-                    area.lineTo(x, y)
-                } else {
-                    line.lineTo(x, y)
-                    area.lineTo(x, y)
+    val density = LocalDensity.current
+    var selectedIdx by remember(samples.size) { mutableStateOf<Int?>(null) }
+    var chartSize by remember { mutableStateOf(IntSize.Zero) }
+    var tooltipSize by remember { mutableStateOf(IntSize.Zero) }
+    val peak = remember(samples) { max(1024.0, samples.maxOfOrNull { max(it.downloadBps, it.uploadBps) } ?: 1024.0) }
+
+    fun indexForX(x: Float): Int? {
+        if (samples.size < 2 || chartSize.width <= 0) return null
+        val frac = (x / chartSize.width.toFloat()).coerceIn(0f, 1f)
+        return (frac * (samples.size - 1)).roundToInt().coerceIn(0, samples.lastIndex)
+    }
+
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(112.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(colors.surfaceContainerHighest.copy(alpha = 0.32f))
+                .onSizeChanged { chartSize = it }
+                .pointerInput(samples) {
+                    detectTapGestures { offset ->
+                        val next = indexForX(offset.x)
+                        selectedIdx = if (next == selectedIdx) null else next
+                    }
+                }
+                .pointerInput(samples) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset -> selectedIdx = indexForX(offset.x) },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            selectedIdx = indexForX(change.position.x)
+                        },
+                    )
+                },
+        ) {
+            Canvas(Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val padY = 12.dp.toPx()
+                val usableH = (h - padY * 2).coerceAtLeast(1f)
+                for (i in 1..2) {
+                    val y = padY + usableH * i / 3f
+                    drawLine(gridColor, Offset(0f, y), Offset(w, y), strokeWidth = 1f)
+                }
+                if (samples.size < 2) return@Canvas
+                val stepX = w / (samples.size - 1).coerceAtLeast(1)
+
+                fun drawSeries(values: List<Double>, lineColor: Color) {
+                    val line = Path()
+                    val area = Path()
+                    values.forEachIndexed { idx, v ->
+                        val x = idx * stepX
+                        val y = h - padY - (v / peak).toFloat().coerceIn(0f, 1f) * usableH
+                        if (idx == 0) {
+                            line.moveTo(x, y)
+                            area.moveTo(x, h)
+                            area.lineTo(x, y)
+                        } else {
+                            line.lineTo(x, y)
+                            area.lineTo(x, y)
+                        }
+                    }
+                    area.lineTo(w, h)
+                    area.close()
+                    drawPath(area, Brush.verticalGradient(listOf(lineColor.copy(alpha = 0.22f), Color.Transparent)))
+                    drawPath(line, color = lineColor, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                }
+                drawSeries(samples.map { it.uploadBps }, ulColor)
+                drawSeries(samples.map { it.downloadBps }, dlColor)
+
+                selectedIdx?.let { idx ->
+                    val sample = samples[idx]
+                    val x = idx * stepX
+                    val isDl = sample.phase == SpeedTestPhase.DOWNLOAD || sample.downloadBps >= sample.uploadBps
+                    val v = if (isDl) sample.downloadBps else sample.uploadBps
+                    val dotColor = if (isDl) dlColor else ulColor
+                    val y = h - padY - (v / peak).toFloat().coerceIn(0f, 1f) * usableH
+                    drawLine(
+                        color = colors.onSurfaceVariant.copy(alpha = 0.45f),
+                        start = Offset(x, 0f),
+                        end = Offset(x, h),
+                        strokeWidth = 1.2.dp.toPx(),
+                    )
+                    drawCircle(color = Color.White, radius = 5.5.dp.toPx(), center = Offset(x, y))
+                    drawCircle(color = dotColor, radius = 3.6.dp.toPx(), center = Offset(x, y))
                 }
             }
-            area.lineTo(w, h)
-            area.close()
-            drawPath(area, Brush.verticalGradient(listOf(lineColor.copy(alpha = 0.22f), Color.Transparent)))
-            drawPath(line, color = lineColor, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+
+            // Peak scale label
+            if (samples.size >= 2) {
+                Text(
+                    text = "峰值 ${readableSize(peak.toLong())}/s",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = colors.onSurfaceVariant.copy(alpha = 0.72f),
+                    modifier = Modifier.align(Alignment.TopStart).padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+
+            // Interactive floating tooltip pill (auto-clamped horizontally)
+            selectedIdx?.let { idx ->
+                val sample = samples[idx]
+                val isDl = sample.phase == SpeedTestPhase.DOWNLOAD || sample.downloadBps >= sample.uploadBps
+                val bps = if (isDl) sample.downloadBps else sample.uploadBps
+                val dotColor = if (isDl) dlColor else ulColor
+                val phaseLabel = if (isDl) "下载" else "上传"
+                val secText = String.format(Locale.ROOT, "+%.1fs", sample.elapsedMs / 1000.0)
+                val stepX = if (samples.size > 1) chartSize.width.toFloat() / (samples.size - 1) else 0f
+                val targetX = (idx * stepX - tooltipSize.width / 2f).roundToInt()
+                val marginPx = with(density) { 6.dp.roundToPx() }
+                val clampedX = targetX.coerceIn(marginPx, max(marginPx, chartSize.width - tooltipSize.width - marginPx))
+                val topPx = with(density) { 6.dp.roundToPx() }
+
+                Surface(
+                    modifier = Modifier
+                        .onSizeChanged { tooltipSize = it }
+                        .offset { IntOffset(clampedX, topPx) }
+                        .shadow(4.dp, RoundedCornerShape(8.dp)),
+                    shape = RoundedCornerShape(8.dp),
+                    color = colors.surface.copy(alpha = 0.96f),
+                    border = BorderStroke(0.6.dp, dotColor.copy(alpha = 0.35f)),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
+                        Text(
+                            text = "$phaseLabel $secText",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = "${readableSize(bps.toLong())}/s · ${formatMbps(bps)}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
+                            color = colors.onSurface,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
         }
-        drawSeries(samples.map { it.uploadBps }, ulColor)
-        drawSeries(samples.map { it.downloadBps }, dlColor)
+
+        if (samples.size >= 2 && selectedIdx == null) {
+            Text(
+                text = "点击或拖动曲线查看各点速率",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier.align(Alignment.End),
+            )
+        }
     }
 }
 
 @Composable
-private fun DiagnosticLatencyRow(label: String, tag: String, latencyMs: Double, error: String) {
+private fun DiagnosticLatencyRow(
+    label: String,
+    tag: String,
+    latencyMs: Double,
+    error: String,
+    tagColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+) {
     val colors = MaterialTheme.colorScheme
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        Box(Modifier.size(6.dp).clip(CircleShape).background(tagColor))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(label, style = MaterialTheme.typography.bodySmall, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(tag, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, maxLines = 1)
+            Text(tag, style = MaterialTheme.typography.labelSmall, color = tagColor, maxLines = 1)
         }
         Text(
             text = if (error.isNotBlank()) "超时" else String.format(Locale.ROOT, "%.1f ms", latencyMs),
@@ -552,10 +823,10 @@ private fun DiagnosticsTrafficStatsCard(
         }
     }
 
-    val directColor = FilewayTheme.status.success
-    val customColor = colors.primary
-    val officialColor = FilewayTheme.status.warning
-    val relayColor = Color(0xFF0EA5E9)
+    val directColor = LinkQualityTier.IPV4_P2P.accentColor()
+    val customColor = LinkQualityTier.CUSTOM_DERP.accentColor()
+    val officialColor = LinkQualityTier.OFFICIAL_DERP.accentColor()
+    val relayColor = LinkQualityTier.IPV6_P2P.accentColor()
 
     FilewaySettingsCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -722,7 +993,33 @@ private fun DiagnosticsTrafficStatsCard(
                 FilewayTextButton({ showRangePicker = false }) { Text("取消") }
             },
         ) {
-            DateRangePicker(state = pickerState, modifier = Modifier.weight(1f, fill = false))
+            DateRangePicker(
+                state = pickerState,
+                modifier = Modifier.weight(1f, fill = false),
+                title = {
+                    Text(
+                        text = "选择统计时间范围",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp),
+                    )
+                },
+                headline = {
+                    val s = pickerState.selectedStartDateMillis?.let(::utcMillisToDayKey) ?: "开始日期"
+                    val e = pickerState.selectedEndDateMillis?.let(::utcMillisToDayKey) ?: "结束日期"
+                    Text(
+                        text = "$s  ~  $e",
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = colors.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp),
+                    )
+                },
+            )
         }
     }
 }
@@ -787,10 +1084,13 @@ private fun shiftDate(dayKey: String, deltaDays: Int): String {
 }
 
 private fun dayKeyToUtcMillis(dayKey: String): Long? = try {
-    SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).apply { timeZone = TimeZone.getTimeZone("UTC") }.parse(dayKey)?.time
+    val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).apply { timeZone = TimeZone.getTimeZone("UTC") }
+    fmt.parse(dayKey)?.time
 } catch (_: Exception) {
     null
 }
 
-private fun utcMillisToDayKey(millis: Long): String =
-    SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(millis))
+private fun utcMillisToDayKey(millis: Long): String {
+    val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).apply { timeZone = TimeZone.getTimeZone("UTC") }
+    return fmt.format(Date(millis))
+}

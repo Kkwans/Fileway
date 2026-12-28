@@ -21,6 +21,7 @@ data class PeerSpeedResult(
     val ip: String,
     val nodeName: String = "",
     val mode: String = "unknown",
+    val directKind: String = "",
     val relayCode: String = "",
     val relayName: String = "",
     val relayRegionId: Int = 0,
@@ -28,6 +29,53 @@ data class PeerSpeedResult(
     val latencyMs: Double = 0.0,
     val error: String = "",
 )
+
+/** Ranked best (1) to worst (6) by expected latency, stability, and throughput. */
+enum class LinkQualityTier(
+    val rank: Int,
+    val shortLabel: String,
+    val fullLabel: String,
+    val qualityBadge: String,
+    val description: String,
+) {
+    LOCAL_LAN(1, "内网直连", "内网直连", "极佳", "局域网直通，无隧道开销"),
+    LAN_P2P(2, "局域网 P2P", "局域网 P2P 直连", "极速", "同局域网 P2P 直通，极低延迟"),
+    IPV6_P2P(3, "IPv6 直连", "IPv6 公网 P2P 直连", "高速", "公网 IPv6 直连，免 NAT 限速"),
+    IPV4_P2P(4, "IPv4 打洞", "IPv4 UDP 打洞直连", "良好", "IPv4 NAT 打洞直连，受运营商 UDP 策略影响"),
+    CUSTOM_DERP(5, "自建 DERP", "自建 DERP 中转", "稳定", "自建 TCP/443 中转，受服务器出口带宽上限限制"),
+    OFFICIAL_DERP(6, "官方 DERP", "官方 DERP 中转", "兜底", "官方中继节点转发，建议尝试重试 P2P 或启用自建节点"),
+}
+
+fun peerQualityTier(mode: String, directKind: String, relayCustom: Boolean): LinkQualityTier = when (mode) {
+    "direct" -> when (directKind.lowercase()) {
+        "lan" -> LinkQualityTier.LAN_P2P
+        "ipv6" -> LinkQualityTier.IPV6_P2P
+        "ipv4" -> LinkQualityTier.IPV4_P2P
+        else -> LinkQualityTier.IPV4_P2P
+    }
+    "peer-relay" -> LinkQualityTier.CUSTOM_DERP
+    "derp" -> if (relayCustom) LinkQualityTier.CUSTOM_DERP else LinkQualityTier.OFFICIAL_DERP
+    else -> LinkQualityTier.OFFICIAL_DERP
+}
+
+fun resolveLinkQualityTier(
+    connected: Boolean,
+    activeTransport: io.github.kkwans.nasfilebrowser.data.ConnectionMode?,
+    network: NetworkState,
+): LinkQualityTier? {
+    if (!connected) return null
+    if (activeTransport != io.github.kkwans.nasfilebrowser.data.ConnectionMode.TAILNET) {
+        return LinkQualityTier.LOCAL_LAN
+    }
+    val peer = network.activeConnections?.peers?.maxByOrNull { it.rxBytes + it.txBytes }
+    return if (peer != null) {
+        peerQualityTier(peer.mode, peer.directKind, peer.relayCustom)
+    } else if (network.homeDerpCustom) {
+        LinkQualityTier.CUSTOM_DERP
+    } else {
+        LinkQualityTier.OFFICIAL_DERP
+    }
+}
 
 data class DerpSpeedResult(
     val regionId: Int,
@@ -91,7 +139,12 @@ data class NetworkState(
         if (!connected) return null
         val peer = activeConnections?.peers?.maxByOrNull { it.rxBytes + it.txBytes }
         return when (peer?.mode) {
-            "direct" -> "P2P 直连"
+            "direct" -> when (peer.directKind.lowercase()) {
+                "lan" -> LinkQualityTier.LAN_P2P.shortLabel
+                "ipv6" -> LinkQualityTier.IPV6_P2P.shortLabel
+                "ipv4" -> LinkQualityTier.IPV4_P2P.shortLabel
+                else -> "P2P 直连"
+            }
             "peer-relay" -> "Peer Relay"
             "derp" -> if (peer.relayCustom) "自建 DERP" else "官方 DERP"
             else -> when {
@@ -104,7 +157,12 @@ data class NetworkState(
         if (!connected) return null
         val peer = activeConnections?.peers?.maxByOrNull { it.rxBytes + it.txBytes }
         return when (peer?.mode) {
-            "direct" -> "P2P 打洞直连"
+            "direct" -> when (peer.directKind.lowercase()) {
+                "lan" -> LinkQualityTier.LAN_P2P.fullLabel
+                "ipv6" -> LinkQualityTier.IPV6_P2P.fullLabel
+                "ipv4" -> LinkQualityTier.IPV4_P2P.fullLabel
+                else -> "P2P 打洞直连"
+            }
             "peer-relay" -> "Peer Relay 中转"
             "derp" -> {
                 val region = peer.relayName.ifBlank { peer.relayCode }
@@ -153,6 +211,7 @@ data class NetworkState(
 data class ActivePeerSummary(
     val ip: String,
     val mode: String,
+    val directKind: String = "",
     val txBytes: Long = 0L,
     val rxBytes: Long = 0L,
     val relayCode: String = "",
@@ -204,6 +263,7 @@ internal fun parseActiveConnections(status: JSONObject): ActiveConnections? {
         if (ip.isNotEmpty()) summaries += ActivePeerSummary(
             ip = ip,
             mode = mode,
+            directKind = peer.optString("directKind", ""),
             txBytes = tx,
             rxBytes = rx,
             relayCode = peer.optString("relayCode", ""),
@@ -277,6 +337,7 @@ class EmbeddedNetwork(context: Context) {
                 ip = obj.optString("ip", ""),
                 nodeName = obj.optString("nodeName", ""),
                 mode = obj.optString("mode", "unknown"),
+                directKind = obj.optString("directKind", ""),
                 relayCode = obj.optString("relayCode", ""),
                 relayName = obj.optString("relayName", ""),
                 relayRegionId = obj.optInt("relayRegionId", 0),

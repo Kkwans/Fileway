@@ -3874,6 +3874,29 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             )
         }
     }
+    fun startNetworkLatencyTest() {
+        val session = context?.api
+        if (session == null) {
+            networkSpeedTestMutable.value = networkSpeedTestMutable.value.copy(
+                latencyRunning = false,
+                error = "请先连接服务器后再测延迟",
+            )
+            return
+        }
+        if (networkSpeedTestMutable.value.running) return
+        networkSpeedTestJob?.cancel()
+        val snapshot = networkSpeedTestMutable.value
+        networkSpeedTestJob = viewModelScope.launch {
+            NetworkSpeedTestRunner.runLatencyOnly(
+                api = session,
+                network = embeddedNetwork,
+                networkState = networkMutable.value,
+                activeTransport = activeTransportNetwork ?: mutable.value.profile?.network,
+                previous = snapshot,
+                onUpdate = { next -> networkSpeedTestMutable.value = next },
+            )
+        }
+    }
     fun stopNetworkSpeedTest() {
         networkSpeedTestJob?.cancel()
         networkSpeedTestJob = null
