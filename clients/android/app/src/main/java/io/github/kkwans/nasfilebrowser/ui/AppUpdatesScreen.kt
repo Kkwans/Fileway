@@ -234,15 +234,15 @@ import kotlinx.coroutines.launch
     val colors = MaterialTheme.colorScheme
     val installed = BuildConfig.VERSION_NAME
     val channel = if (installed.contains("preview")) "预览版" else "正式版"
-    val (pillText, pillTint) = when (state.phase) {
-        UpdatePhase.CHECKING -> if (showChecking) "检查中" to colors.primary else channel to colors.onSurfaceVariant
+    val statusPill: Pair<String, Color>? = when (state.phase) {
+        UpdatePhase.CHECKING -> if (showChecking) "检查中" to colors.primary else null
         UpdatePhase.CURRENT -> (if (localCandidate) "本地候选" else "已是最新") to FilewayTheme.status.success
         UpdatePhase.AVAILABLE -> "有新版本" to colors.primary
         UpdatePhase.DOWNLOADING -> "下载中" to colors.primary
         UpdatePhase.VERIFYING, UpdatePhase.READY -> "待安装" to colors.primary
         UpdatePhase.FAILED -> "未完成" to colors.error
         UpdatePhase.RESTORING -> "恢复中" to colors.primary
-        UpdatePhase.IDLE -> channel to colors.onSurfaceVariant
+        UpdatePhase.IDLE -> null
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Box(Modifier.size(44.dp).clip(RoundedCornerShape(11.dp))) {
@@ -261,16 +261,18 @@ import kotlinx.coroutines.launch
                 color = colors.onSurfaceVariant,
             )
         }
-        Surface(
-            shape = CircleShape,
-            color = pillTint.copy(alpha = 0.12f),
-        ) {
-            Text(
-                text = pillText,
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                color = pillTint,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-            )
+        statusPill?.let { (pillText, pillTint) ->
+            Surface(
+                shape = CircleShape,
+                color = pillTint.copy(alpha = 0.12f),
+            ) {
+                Text(
+                    text = pillText,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                    color = pillTint,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
         }
     }
     state.update?.let { update ->

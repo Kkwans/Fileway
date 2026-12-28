@@ -151,8 +151,8 @@ class NasSession private constructor(val profile: ServerProfile, val id: String,
         request("GET", "/api/network/speedtest/ping")
         return (System.nanoTime() - start) / 1_000_000.0
     }
-    suspend fun speedTestUploadChunk(bytes: ByteArray): JSONObject =
-        JSONObject(response("POST", "/api/network/speedtest/upload", accepted = setOf(200), rawBody = bytes))
+    suspend fun speedTestUploadChunk(payload: JSONObject): JSONObject =
+        JSONObject(response("POST", "/api/network/speedtest/upload", body = payload, accepted = setOf(200)))
     suspend fun updateOwnAccount(patch: JSONObject, currentPassword: String? = null): AccountWriteAcknowledgement {
         val fields = patch.keys().asSequence().toList()
         require(fields.isNotEmpty() && fields.all { it in ACCOUNT_PREFERENCE_FIELDS || it == "password" })

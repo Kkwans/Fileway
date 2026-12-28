@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
@@ -108,7 +109,10 @@ object NetworkSpeedTestRunner {
         .writeTimeout(15, TimeUnit.SECONDS)
         .build()
 
-    private val uploadPayload = ByteArray(1024 * 1024) { idx -> (0x3C xor (idx and 0xFF)).toByte() }
+    private val uploadChunkBytes = 768 * 1024
+    private val uploadPayloadJson by lazy {
+        JSONObject().put("d", "x".repeat(uploadChunkBytes))
+    }
 
     suspend fun run(
         api: NasSession,
@@ -295,8 +299,8 @@ object NetworkSpeedTestRunner {
                             val elapsedPhaseMs = (System.nanoTime() - ulStart) / 1_000_000L
                             if (elapsedPhaseMs >= preset.phaseDurationMs || ulBytes.get() >= ulTargetBytes) break
                             try {
-                                val res = api.speedTestUploadChunk(uploadPayload)
-                                val received = res.optLong("receivedBytes", uploadPayload.size.toLong()).coerceAtLeast(0L)
+                                val res = api.speedTestUploadChunk(uploadPayloadJson)
+                                val received = res.optLong("receivedBytes", uploadChunkBytes.toLong()).coerceAtLeast(0L)
                                 ulBytes.addAndGet(received)
                             } catch (e: CancellationException) {
                                 throw e

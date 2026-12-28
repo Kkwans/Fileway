@@ -64,7 +64,11 @@ internal fun FilewayDrawerAccount(
         hasIssue -> FilewayTheme.status.warning
         else -> FilewayTheme.status.success
     }
-    val subtitleText = if (channelLabel != null) "$server · $channelLabel" else server
+    val subtitleText = when {
+        channelLabel == null -> server
+        server.equals(account, ignoreCase = true) -> channelLabel
+        else -> "$server · $channelLabel"
+    }
 
     FilewayGlassSection(modifier.fillMaxWidth()) {
         Row(

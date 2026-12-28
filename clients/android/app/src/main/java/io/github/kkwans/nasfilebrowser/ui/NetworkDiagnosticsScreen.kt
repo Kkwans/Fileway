@@ -423,13 +423,20 @@ private fun ThroughputMetricTile(
             color = tint,
         )
         Spacer(Modifier.height(2.dp))
-        Text(
-            text = "均值 ${if (avgBps > 0.0) "${readableSize(avgBps.toLong())}/s" else "—"} · 峰值 ${if (peakBps > 0.0) "${readableSize(peakBps.toLong())}/s" else "—"}",
-            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-            color = colors.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                text = "均值 ${if (avgBps > 0.0) "${readableSize(avgBps.toLong())}/s" else "—"}",
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+            )
+            Text(
+                text = "峰值 ${if (peakBps > 0.0) "${readableSize(peakBps.toLong())}/s" else "—"}",
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
     }
 }
 
