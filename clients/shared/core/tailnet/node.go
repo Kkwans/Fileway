@@ -30,6 +30,7 @@ type DerpRegion struct {
 type Connection struct {
 	IP            string `json:"ip"`
 	Mode          string `json:"mode"`
+	DirectKind    string `json:"directKind,omitempty"`
 	RelayCode     string `json:"relayCode,omitempty"`
 	RelayName     string `json:"relayName,omitempty"`
 	RelayRegionID int    `json:"relayRegionId,omitempty"`
@@ -41,6 +42,7 @@ type PeerSpeedResult struct {
 	IP            string  `json:"ip"`
 	NodeName      string  `json:"nodeName,omitempty"`
 	Mode          string  `json:"mode"`
+	DirectKind    string  `json:"directKind,omitempty"`
 	RelayCode     string  `json:"relayCode,omitempty"`
 	RelayName     string  `json:"relayName,omitempty"`
 	RelayRegionID int     `json:"relayRegionId,omitempty"`
@@ -392,6 +394,7 @@ func (n *Node) SpeedTest(ctx context.Context) (SpeedTestResult, error) {
 					out.Mode = "peer-relay"
 				} else if pr.Endpoint != "" {
 					out.Mode = "direct"
+					out.DirectKind = classifyDirectEndpoint(pr.Endpoint)
 				} else if pr.DERPRegionID != 0 || pr.DERPRegionCode != "" {
 					out.Mode = "derp"
 					out.RelayRegionID = pr.DERPRegionID
@@ -624,6 +627,9 @@ func (n *Node) statusLocked(ctx context.Context) (Status, error) {
 				TxBytes:   peer.TxBytes,
 				RxBytes:   peer.RxBytes,
 			}
+			if conn.Mode == "direct" {
+				conn.DirectKind = classifyDirectEndpoint(peer.CurAddr)
+			}
 			if r := findDerpByCode(dm, peer.Relay); r != nil {
 				conn.RelayRegionID = r.RegionID
 				conn.RelayName = r.RegionName
@@ -663,6 +669,38 @@ func connectionMode(peer *ipnstate.PeerStatus) string {
 		return "derp"
 	}
 	return "unknown"
+}
+
+// classifyDirectEndpoint distinguishes LAN P2P, public IPv6 P2P, and IPv4 UDP
+// hole-punching from a Tailscale endpoint string (ip:port or [ipv6]:port).
+func classifyDirectEndpoint(endpoint string) string {
+	if endpoint == "" {
+		return ""
+	}
+	var addr netip.Addr
+	if ap, err := netip.ParseAddrPort(endpoint); err == nil {
+		addr = ap.Addr()
+	} else if host, _, splitErr := net.SplitHostPort(endpoint); splitErr == nil {
+		if parsed, parseErr := netip.ParseAddr(host); parseErr == nil {
+			addr = parsed
+		}
+	} else if parsed, parseErr := netip.ParseAddr(endpoint); parseErr == nil {
+		addr = parsed
+	}
+	if !addr.IsValid() {
+		return ""
+	}
+	addr = addr.Unmap()
+	if addr.IsPrivate() || addr.IsLinkLocalUnicast() || addr.IsLoopback() {
+		return "lan"
+	}
+	if addr.Is6() && addr.IsGlobalUnicast() {
+		return "ipv6"
+	}
+	if addr.Is4() {
+		return "ipv4"
+	}
+	return ""
 }
 
 func (n *Node) Client(ctx context.Context) (*http.Client, error) {
