@@ -160,7 +160,12 @@ data class MediaCatalogCollectionRef(val libraryId: String, val collectionId: St
     init { requireMediaRouteId(libraryId); requireMediaRouteId(collectionId) }
 }
 
-data class MediaCatalogCollection(val ref: MediaCatalogCollectionRef, val name: String, val preview: List<MediaCatalogCard>)
+data class MediaCatalogCollection(
+    val ref: MediaCatalogCollectionRef,
+    val name: String,
+    val preview: List<MediaCatalogCard>,
+    val itemCount: Int? = null,
+)
 
 data class MediaCatalogFileMatch(val fileId: String, val fileName: String, val card: MediaCatalogCard) {
     init {
@@ -428,9 +433,10 @@ internal fun parseCatalogCollection(row: JSONObject, scope: MediaSessionScope, d
     require(rawRef.keys().asSequence().toSet() == setOf("libraryId", "collectionId"))
     val preview = row.getJSONArray("preview").catalogRows(3) { parseCatalogCard(it, scope, deviceSession) }
     require(preview.isNotEmpty() && preview.all { it.ref.libraryId == ref.libraryId })
+    val itemCount = if (row.has("itemCount") && !row.isNull("itemCount")) row.optInt("itemCount").takeIf { it > 0 } else null
     return MediaCatalogCollection(ref, row.textValue("name").also {
         require(it.isNotBlank() && it.toByteArray(Charsets.UTF_8).size <= 4096)
-    }, preview)
+    }, preview, itemCount)
 }
 
 internal fun parseCatalogFileMatch(row: JSONObject, scope: MediaSessionScope, deviceSession: String): MediaCatalogFileMatch {

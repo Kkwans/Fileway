@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Kkwans/nas-file-browser/backend/mediametadata"
 	"github.com/Kkwans/nas-file-browser/backend/mediaprovider"
 	"github.com/Kkwans/nas-file-browser/backend/ugreen"
 )
@@ -148,5 +149,31 @@ func TestUGreenConnectionStoresOnlySealedCredential(t *testing.T) {
 	forbidden := fixture.call(t, fixture.viewer.ID, http.MethodGet, path, nil)
 	if forbidden.Code != http.StatusForbidden {
 		t.Fatalf("viewer read config: %d %s", forbidden.Code, forbidden.Body)
+	}
+	if !deviceMediaRoute(http.MethodGet, path, fixture.owner.ID) || !deviceMediaRoute(http.MethodPut, path, fixture.owner.ID) {
+		t.Fatal("admin device session route allowlist missing ugreen connection")
+	}
+	if !deviceMediaRoute(http.MethodGet, "/api/media-library/v1/ugreen/libraries", fixture.owner.ID) {
+		t.Fatal("admin device session route allowlist missing ugreen libraries")
+	}
+}
+
+func TestOrderedTMDBCreditPositionsPreservesOriginalIndex(t *testing.T) {
+	credits := []mediametadata.Credit{
+		{Kind: "actor"},
+		{Kind: "actor"},
+		{Kind: "writer"},
+		{Kind: "director"},
+		{Kind: "crew"},
+	}
+	got := orderedTMDBCreditPositions(credits)
+	want := []int{3, 0, 1, 2, 4}
+	if len(got) != len(want) {
+		t.Fatalf("len=%d want %d (%v)", len(got), len(want), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("ordered[%d]=%d want %d (%v)", i, got[i], want[i], got)
+		}
 	}
 }

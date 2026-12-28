@@ -19,9 +19,10 @@ type catalogCollectionRef struct {
 }
 
 type catalogCollection struct {
-	Ref     catalogCollectionRef `json:"ref"`
-	Name    string               `json:"name"`
-	Preview []catalogCard        `json:"preview"`
+	Ref       catalogCollectionRef `json:"ref"`
+	Name      string               `json:"name"`
+	Preview   []catalogCard        `json:"preview"`
+	ItemCount int                  `json:"itemCount,omitempty"`
 }
 
 type catalogCollectionPage struct {
@@ -203,10 +204,11 @@ var mediaCatalogCollectionsHandler = catalogLibraryRead(func(w http.ResponseWrit
 			cursor.Pending.CollectionAuthorized = allowed
 		}
 		preview := make([]catalogCard, 0, 3)
+		itemCount := 0
 		if allowed {
 			after := ""
-			for len(preview) < 3 {
-				works, err := d.store.MediaLibrary.ListCollectionWorkCandidates(r.Context(), d.user.ID, candidate, after, 4)
+			for {
+				works, err := d.store.MediaLibrary.ListCollectionWorkCandidates(r.Context(), d.user.ID, candidate, after, 32)
 				if err != nil {
 					return catalogError(w, err)
 				}
@@ -227,13 +229,13 @@ var mediaCatalogCollectionsHandler = catalogLibraryRead(func(w http.ResponseWrit
 						return catalogError(w, err)
 					}
 					if visible {
-						preview = append(preview, card)
-						if len(preview) == 3 {
-							break
+						itemCount++
+						if len(preview) < 3 {
+							preview = append(preview, card)
 						}
 					}
 				}
-				if page.HasMore || len(preview) == 3 || !works.HasMore {
+				if page.HasMore || !works.HasMore {
 					break
 				}
 				after = works.Items[len(works.Items)-1].ID
@@ -249,7 +251,7 @@ var mediaCatalogCollectionsHandler = catalogLibraryRead(func(w http.ResponseWrit
 			}
 			page.Items = append(page.Items, catalogCollection{
 				Ref:  catalogCollectionRef{LibraryID: candidate.LibraryID, CollectionID: candidate.ID},
-				Name: cursor.Pending.CollectionAllowedName, Preview: preview,
+				Name: cursor.Pending.CollectionAllowedName, Preview: preview, ItemCount: itemCount,
 			})
 		}
 		cursor.Pending = nil

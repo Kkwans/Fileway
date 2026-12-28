@@ -118,7 +118,7 @@ func ugreenRead(fn handleFunc) handleFunc {
 }
 
 func ugreenConfigRead(fn handleFunc) handleFunc {
-	return providerConfig(withAdmin(fn))
+	return ugreenRead(fn)
 }
 
 type ugreenConnectionBody struct {
@@ -131,18 +131,26 @@ type ugreenConnectionBody struct {
 }
 
 type ugreenConnectionView struct {
-	Configured bool   `json:"configured"`
-	Host       string `json:"host,omitempty"`
-	Port       int    `json:"port,omitempty"`
-	Username   string `json:"username,omitempty"`
-	Revision   int64  `json:"revision"`
+	Configured         bool   `json:"configured"`
+	Host               string `json:"host,omitempty"`
+	Port               int    `json:"port,omitempty"`
+	Username           string `json:"username,omitempty"`
+	InsecureSkipVerify bool   `json:"insecureSkipVerify"`
+	Revision           int64  `json:"revision"`
 }
 
 func ugreenConnection(config *ugreen.ConnectionConfig) ugreenConnectionView {
 	if config == nil {
-		return ugreenConnectionView{}
+		return ugreenConnectionView{InsecureSkipVerify: true}
 	}
-	return ugreenConnectionView{Configured: true, Host: config.Host, Port: config.Port, Username: config.Username, Revision: config.Revision}
+	return ugreenConnectionView{
+		Configured:         true,
+		Host:               config.Host,
+		Port:               config.Port,
+		Username:           config.Username,
+		InsecureSkipVerify: config.InsecureSkipVerify,
+		Revision:           config.Revision,
+	}
 }
 
 var mediaUGreenConnectionHandler = ugreenConfigRead(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {

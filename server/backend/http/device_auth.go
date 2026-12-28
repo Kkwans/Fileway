@@ -30,6 +30,9 @@ func deviceMediaRoute(method, path string, user uint) bool {
 	if method == http.MethodPost && path == "/api"+subtitlePagesRoute {
 		return true
 	}
+	if strings.HasPrefix(p, "media-library/v1/ugreen/") {
+		return method == http.MethodGet || method == http.MethodPut || method == http.MethodPost || method == http.MethodDelete || method == http.MethodHead
+	}
 	parts := strings.Split(p, "/")
 	if len(parts) >= 4 && parts[0] == "media-library" && parts[1] == "v1" && parts[2] == "playback-sessions" {
 		return method == http.MethodDelete && len(parts) == 4 || method == http.MethodPost && len(parts) == 5 && (parts[4] == "renew" || parts[4] == "progress")

@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/Kkwans/nas-file-browser/backend/medialibrary"
+	"github.com/Kkwans/nas-file-browser/backend/mediametadata"
 	"github.com/Kkwans/nas-file-browser/backend/mediaprovider"
 	"github.com/gorilla/mux"
 )
@@ -88,6 +89,7 @@ func visibleCredits(ctx context.Context, d *data, library *medialibrary.Library,
 		return page, medialibrary.ErrRevisionConflict
 	}
 	tokenBase := prefix + strconv.FormatInt(match.PolicyRevision, 10) + ":"
+	ordered := orderedTMDBCreditPositions(match.Document.Item.Credits)
 	start := 0
 	if after != "" {
 		if !strings.HasPrefix(after, tokenBase) {
@@ -95,18 +97,19 @@ func visibleCredits(ctx context.Context, d *data, library *medialibrary.Library,
 		}
 		var err error
 		start, err = strconv.Atoi(strings.TrimPrefix(after, tokenBase))
-		if err != nil || start < 1 || start >= len(match.Document.Item.Credits) {
+		if err != nil || start < 1 || start >= len(ordered) {
 			return page, medialibrary.ErrInvalid
 		}
 	}
-	for position, credit := range match.Document.Item.Credits[start:] {
+	for idx := start; idx < len(ordered); idx++ {
+		position := ordered[idx]
+		credit := match.Document.Item.Credits[position]
 		name := credit.Fields["name"]
 		if len(name) != 1 || name[0] == "" {
 			continue
 		}
-		position += start
 		if len(page.Items) == limit {
-			page.NextCursor = tokenBase + strconv.Itoa(position)
+			page.NextCursor = tokenBase + strconv.Itoa(idx)
 			break
 		}
 		roles := credit.Fields["role"]
@@ -125,6 +128,31 @@ func visibleCredits(ctx context.Context, d *data, library *medialibrary.Library,
 		})
 	}
 	return page, nil
+}
+
+func creditPriority(kind string) int {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "director":
+		return 0
+	case "actor":
+		return 1
+	case "writer":
+		return 2
+	default:
+		return 3
+	}
+}
+
+func orderedTMDBCreditPositions(credits []mediametadata.Credit) []int {
+	ordered := make([]int, 0, len(credits))
+	for priority := 0; priority <= 3; priority++ {
+		for position, credit := range credits {
+			if creditPriority(credit.Kind) == priority {
+				ordered = append(ordered, position)
+			}
+		}
+	}
+	return ordered
 }
 
 func visibleRatings(ctx context.Context, d *data, library *medialibrary.Library, itemID string, revision int64, access *mediaItemAccess, after string, limit int) (visibleMetadataPage[medialibrary.MetadataRating], error) {
