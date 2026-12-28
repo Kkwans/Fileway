@@ -181,6 +181,16 @@ internal fun TvPreferencesPanel(
                         model.setDisplayPreferences(display.copy(fontPercent = it))
                     })
                     PreferenceSlider("屏幕安全区", state.safePercent, 0..8, "%", done, model::setSafePercent)
+                    val posterSubLabels = remember {
+                        mapOf(
+                            TvPosterSubtitleMode.YEAR_GENRE to "年份与类型",
+                            TvPosterSubtitleMode.YEAR_COUNTRY to "年份与地区",
+                            TvPosterSubtitleMode.YEAR_ONLY to "仅年份",
+                        )
+                    }
+                    PreferenceChoices(posterSubLabels, display.posterSubtitleMode, remember { FocusRequester() }, title = "海报副信息") {
+                        model.setDisplayPreferences(display.copy(posterSubtitleMode = it))
+                    }
                     PreferenceSlider("文件网格列数", state.gridColumns, 2..6, " 列", done, model::setColumns)
                     PreferenceSwitch("文件右侧详情栏", display.fileShowInspector) {
                         model.setDisplayPreferences(display.copy(fileShowInspector = it))

@@ -376,10 +376,40 @@ internal fun MediaProgress(progress: Float?, modifier: Modifier = Modifier) {
 }
 
 @Composable
+internal fun rememberFittedPosterSubtitle(
+    item: TvMediaCard,
+    maxWidth: Dp,
+    style: androidx.compose.ui.text.TextStyle,
+): String {
+    val mode = io.github.kkwans.fileway.tv.LocalTvDisplay.current.posterSubtitleMode
+    val density = LocalDensity.current
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    return remember(item.yearLabel, item.genreLabel, item.countryLabel, item.availabilityLabel, mode, maxWidth, style, density, measurer) {
+        val extras = when (mode) {
+            io.github.kkwans.fileway.tv.TvPosterSubtitleMode.YEAR_GENRE -> item.genreLabel.orEmpty().split(" · ", "·", "/", "、").map(String::trim).filter(String::isNotBlank)
+            io.github.kkwans.fileway.tv.TvPosterSubtitleMode.YEAR_COUNTRY -> item.countryLabel.orEmpty().split(" · ", "·", "/", "、").map(String::trim).filter(String::isNotBlank)
+            io.github.kkwans.fileway.tv.TvPosterSubtitleMode.YEAR_ONLY -> emptyList()
+        }
+        val candidates = listOfNotNull(item.yearLabel?.takeIf(String::isNotBlank)) + extras +
+            listOfNotNull(item.availabilityLabel?.takeIf(String::isNotBlank))
+        if (candidates.isEmpty()) return@remember ""
+        val maxPx = with(density) { maxWidth.toPx() }
+        val built = mutableListOf(candidates.first())
+        for (i in 1 until candidates.size) {
+            val next = (built + candidates[i]).joinToString(" · ")
+            val w = measurer.measure(androidx.compose.ui.text.AnnotatedString(next), style = style, softWrap = false, maxLines = 1).size.width
+            if (w <= maxPx) built.add(candidates[i]) else break
+        }
+        built.joinToString(" · ")
+    }
+}
+
+@Composable
 internal fun MediaPoster(item: TvMediaCard, imageLoader: ImageLoader, onClick: () -> Unit, modifier: Modifier = Modifier,
     width: Dp = 132.dp) {
     val colors = LocalMediaColors.current
     val focus = LocalTvMediaFocusBinding.current
+    val subtitle = rememberFittedPosterSubtitle(item, width, MediaType.secondary)
     Column(modifier.width(width), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         MediaSurface({ focus?.onOpen?.invoke(item.id, "poster"); onClick() }, Modifier.fillMaxWidth().aspectRatio(2f / 3f)
             .tvMediaReturnFocus(item.id, "poster")
@@ -399,8 +429,7 @@ internal fun MediaPoster(item: TvMediaCard, imageLoader: ImageLoader, onClick: (
         }
         Text(item.title, style = MediaType.itemTitle, color = colors.text,
             minLines = 1, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(listOfNotNull(item.yearLabel, item.availabilityLabel).filter(String::isNotBlank).joinToString(" · "),
-            style = MediaType.secondary, color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(subtitle, style = MediaType.secondary, color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -490,9 +519,10 @@ internal fun TvMediaRowLoadMore(state: LazyListState, hasMore: Boolean, loading:
 
 @Composable
 internal fun MediaSectionTitle(title: String, action: String? = null, onAction: (() -> Unit)? = null) {
+    val endPadding = if (action != null && onAction != null) (MediaLayout.pageInset - 14.dp).coerceAtLeast(0.dp) else MediaLayout.pageInset
     FilewayMediaSectionHeader(
         title = title,
-        modifier = Modifier.padding(horizontal = MediaLayout.pageInset),
+        modifier = Modifier.padding(start = MediaLayout.pageInset, end = endPadding),
         style = FilewayMediaSectionHeaderStyle(
             titleStyle = MediaType.sectionTitle,
             titleColor = LocalMediaColors.current.text,

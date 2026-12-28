@@ -218,21 +218,16 @@ internal fun TvDirectoryPreview(
             if (file.directory) {
                 Box(
                     Modifier.fillMaxWidth().height(minOf(148.dp, artHeight)).background(remember {
-                        Brush.linearGradient(listOf(Color(0xFF3E3B31), Color(0xFF1F2F33), Color(0xFF112024)))
+                        Brush.linearGradient(listOf(Color(0xFF21323A), Color(0xFF142229)))
                     }),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Box(
-                        Modifier.size(72.dp).clip(RoundedCornerShape(18.dp)).background(Color(0x28E9CA90)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painterResource(Art.drawable.fileway_ic_folder_filled),
-                            null,
-                            Modifier.size(48.dp),
-                            tint = Color(0xFFEEC982),
-                        )
-                    }
+                    Icon(
+                        painterResource(Art.drawable.fileway_ic_folder),
+                        null,
+                        Modifier.size(74.dp),
+                        tint = Color(0xFF8AB5BF),
+                    )
                 }
             } else if (kind == MediaKind.IMAGE) {
                 Box(

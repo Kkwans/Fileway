@@ -76,7 +76,13 @@ internal fun TvPhotoScreen(
         if (model.context === owner && page == model.anchorKey()) albums = verified
     }
     val covers = remember(albums) { albums.orEmpty().associate { it.directory.mediaKey to it.cover } }
-    val gallery = remember(folders, images) { folders + images }
+    val gallery = remember(folders, images, covers) {
+        val sortedFolders = folders.sortedWith(
+            compareByDescending<ResourceRef> { it.mediaKey in covers }
+                .thenBy { it.name.startsWith(".") }
+        )
+        sortedFolders + images
+    }
     var picker by remember(page, interactive, blocked, state.hideHashFolders) { mutableStateOf(false) }
     var large by remember { mutableStateOf(false) }
     // Full-screen playback retains the page anchor, not active grid leases.
@@ -233,21 +239,16 @@ internal fun TvPhotoScreen(
                             } else {
                                 Box(
                                     Modifier.fillMaxSize().background(
-                                        Brush.verticalGradient(listOf(Color(0xFF283439), Color(0xFF141E22)))
+                                        Brush.verticalGradient(listOf(Color(0xFF21323A), Color(0xFF142229)))
                                     ),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Box(
-                                        Modifier.padding(bottom = 22.dp).size(64.dp).clip(RoundedCornerShape(16.dp)).background(Color(0x22E9CA90)),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            painterResource(Art.drawable.fileway_ic_folder_filled),
-                                            null,
-                                            Modifier.size(44.dp),
-                                            tint = Color(0xFFEEC982),
-                                        )
-                                    }
+                                    Icon(
+                                        painterResource(Art.drawable.fileway_ic_folder),
+                                        null,
+                                        Modifier.padding(bottom = 18.dp).size(62.dp),
+                                        tint = Color(0xFF8AB5BF),
+                                    )
                                 }
                             }
                             if (file.directory || isFocused) {
@@ -265,10 +266,10 @@ internal fun TvPhotoScreen(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         if (file.directory) Icon(
-                                            painterResource(Art.drawable.fileway_ic_folder_filled),
+                                            painterResource(Art.drawable.fileway_ic_folder),
                                             "相册",
                                             Modifier.size(16.dp),
-                                            tint = Color(0xFFEEC982),
+                                            tint = Color(0xFF9AC5CF),
                                         )
                                         Text(
                                             file.name,

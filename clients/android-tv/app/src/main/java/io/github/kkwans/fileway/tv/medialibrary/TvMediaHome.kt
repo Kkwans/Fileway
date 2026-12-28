@@ -258,7 +258,7 @@ private fun CinemaHome(
     var lastKeyAt by remember { mutableLongStateOf(0L) }
     val rotateSeconds = LocalTvDisplay.current.homeRotateSeconds.coerceIn(5, 30)
     val rotate = autoRotate && !LocalTvMotion.current.reduced && enabled &&
-        windowFocused && lifecycle == Lifecycle.State.RESUMED && count > 1 &&
+        windowFocused && lifecycle == Lifecycle.State.RESUMED && (count > 1 || bands.size > 1) &&
         focusZone != CinemaHomeZone.ACTIONS
     fun cancelHold() {
         held?.let { guard?.suppress(it.press) }
@@ -359,16 +359,32 @@ private fun CinemaHome(
         }
         if (pending != null) input.settle(pending)
     }
-    LaunchedEffect(rotate, band.id, id, count, rotateSeconds, pointerAt, lastKeyAt) {
+    LaunchedEffect(rotate, band.id, id, count, bands.size, rotateSeconds, pointerAt, lastKeyAt) {
         if (rotate) {
             delay(rotateSeconds * 1000L)
-            val next = (index + 1) % count
-            if (ribbon.bodyActive && focusZone == CinemaHomeZone.CARD) {
-                move(band, next)
+            val targetBand: CinemaBand
+            val nextIndex: Int
+            if (index + 1 < count) {
+                targetBand = band
+                nextIndex = index + 1
+            } else if (bands.size > 1) {
+                targetBand = bands[(row + 1) % bands.size]
+                nextIndex = 0
             } else {
-                selection = band.keyAt(next)
-                positions[band.id] = next
-                binding?.onOpen?.invoke(band.keyAt(next), band.origin)
+                targetBand = band
+                nextIndex = 0
+            }
+            if (targetBand.shelf.items.isNotEmpty()) {
+                val nextId = targetBand.keyAt(nextIndex)
+                if (ribbon.bodyActive && focusZone == CinemaHomeZone.CARD) {
+                    move(targetBand, nextIndex)
+                } else {
+                    section = targetBand.id
+                    selection = nextId
+                    savedIds[targetBand.id] = nextId
+                    positions[targetBand.id] = nextIndex
+                    binding?.onOpen?.invoke(nextId, targetBand.origin)
+                }
             }
         }
     }

@@ -23,8 +23,11 @@ internal fun tvUsesPersonWorks(personId: String, fromCredit: Boolean): Boolean =
 private fun MediaCredit.roleLabels(): List<String> {
     val labels = (listOf(role) + roles).map(String::trim).filter(String::isNotBlank).distinct()
     return when (kind) {
-        "actor" -> listOf("演员") + labels.filterNot { it == "演员" || it.equals("actor", true) }
-            .map { if (it.startsWith("饰")) it else "饰 $it" }
+        "actor" -> labels
+            .filterNot { it == "演员" || it.equals("actor", true) }
+            .map { it.removePrefix("饰").trim() }
+            .filter(String::isNotBlank)
+            .ifEmpty { listOf("演员") }
         "director" -> listOf("导演")
         "writer" -> listOf("编剧")
         else -> labels.ifEmpty { listOf("主创") }

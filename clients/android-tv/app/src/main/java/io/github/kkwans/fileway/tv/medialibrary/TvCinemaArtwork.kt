@@ -257,12 +257,12 @@ internal fun CinemaTile(card: TvMediaCard, loader: ImageLoader, width: Dp, resum
     val colors = LocalMediaColors.current
     val wide = resume != null && !home
     var focused by remember { mutableStateOf(false) }
+    val fittedMeta = rememberFittedPosterSubtitle(card, width, MediaType.secondary)
     val status = when {
         resume?.removing == true -> "正在移出…"
         resume != null -> listOfNotNull(resume.episodeLabel, resume.remainingLabel, card.availabilityLabel).joinToString(" · ")
-        card.availabilityLabel != null -> card.availabilityLabel
-        card.progress?.isFinite() == true -> "已看 ${(card.progress.coerceIn(0f, 1f) * 100).toInt()}%"
-        else -> listOfNotNull(card.yearLabel, card.kindLabel ?: card.genreLabel).joinToString(" · ")
+        card.progress?.isFinite() == true -> listOfNotNull("已看 ${(card.progress.coerceIn(0f, 1f) * 100).toInt()}%", card.availabilityLabel).joinToString(" · ")
+        else -> fittedMeta
     }
     Column(Modifier.width(width).alpha(if (library || picked || focused) 1f else .8f)) {
         MediaSurface(onClick, modifier.fillMaxWidth().aspectRatio(if (wide) 16f / 9f else 2f / 3f)

@@ -92,7 +92,21 @@ internal fun TvSubtitleBrowserGrid(
             .border(.75.dp, cardBorder, cardShape)
             .padding(horizontal = 14.dp, vertical = 10.dp),
     ) {
-        val columns = if (maxWidth >= 780.dp * scale) 3 else 2
+        val textMeasurer = androidx.compose.ui.text.rememberTextMeasurer()
+        val columns = remember(tiles, maxWidth, scale, textMeasurer) {
+            val baseCols = if (maxWidth >= 780.dp * scale) 3 else 2
+            if (tiles.isEmpty()) baseCols else {
+                val style = tvTextStyle(13.5f, 18f, FontWeight.Medium)
+                val widths = tiles.map { tile ->
+                    with(density) {
+                        textMeasurer.measure(androidx.compose.ui.text.AnnotatedString(tile.title), style, softWrap = false, maxLines = 1).size.width.toDp()
+                    }
+                }.sorted()
+                val p80 = widths[(widths.lastIndex * 0.8f).toInt().coerceIn(widths.indices)]
+                val tileNeed = p80 + 68.dp
+                ((maxWidth + 8.dp) / (tileNeed + 8.dp)).toInt().coerceIn(2, 5)
+            }
+        }
         val scroll = rememberScrollState()
         fun req(index: Int): FocusRequester? =
             tiles.getOrNull(index)?.takeIf { it.enabled }?.key?.let(requesters::get)
@@ -178,10 +192,10 @@ internal fun TvSubtitleBrowserGrid(
             } else {
                 Column(
                     Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     tiles.chunked(columns).forEachIndexed { rowIndex, rowTiles ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             rowTiles.forEachIndexed { colIndex, tile ->
                                 val idx = rowIndex * columns + colIndex
                                 val tileRequester = requesters.getValue(tile.key)
@@ -189,7 +203,7 @@ internal fun TvSubtitleBrowserGrid(
                                     SubtitleGridTile(
                                         tile = tile,
                                         modifier = focus.target(tile.key, tile.key == preferred,
-                                            Modifier.weight(1f).height(54.dp)
+                                            Modifier.weight(1f).height(44.dp)
                                                 .focusRequester(tileRequester)
                                                 .focusProperties {
                                                     left = when {

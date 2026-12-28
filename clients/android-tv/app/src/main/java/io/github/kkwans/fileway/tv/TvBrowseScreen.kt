@@ -623,16 +623,22 @@ private fun TvShelfHeader(
     action: String? = null,
     onAction: (() -> Unit)? = null,
 ) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = tileFocusInset).heightIn(min = 42.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = tileFocusInset).heightIn(min = 40.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
         if (action != null && onAction != null) {
             TvBrowseAction(onAction, Modifier.semantics { contentDescription = "$title$action" },
                 contentColor = LocalTvSurfaces.current.secondaryText) {
-                Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    Modifier.height(34.dp).padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
                     Text(action, style = MaterialTheme.typography.bodySmall)
-                    Icon(painterResource(Art.drawable.fileway_ic_expand_more), null, Modifier.size(20.dp).rotate(-90f))
+                    Icon(painterResource(Art.drawable.fileway_ic_expand_more), null, Modifier.size(16.dp).rotate(-90f))
                 }
             }
         }
@@ -962,13 +968,13 @@ private fun TvFileCard(
             Modifier.fillMaxWidth()
                 .clip(TvShape)
                 .background(when {
-                    focused -> Color(0xFF1A2A30)
-                    selected -> Color(0xFF142126)
-                    else -> Color(0x66101B20)
+                    focused -> Color(0xFF223944)
+                    selected -> Color(0xFF1D3039)
+                    else -> Color(0xFF17262E)
                 })
                 .border(
                     width = if (focused) 2.dp else .75.dp,
-                    color = if (focused) Color(0xFFF6FBFA) else Color.White.copy(alpha = if (selected) .18f else .07f),
+                    color = if (focused) Color(0xFFF6FBFA) else Color.White.copy(alpha = if (selected) .22f else .13f),
                     shape = TvShape,
                 ),
         ) {
@@ -977,7 +983,7 @@ private fun TvFileCard(
                 if (playback != null) TvPlaybackIndicator(playback)
             }
             Column(
-                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 7.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
                 horizontalAlignment = if (directoryCard && centered) Alignment.CenterHorizontally else Alignment.Start,
             ) {
@@ -988,7 +994,8 @@ private fun TvFileCard(
                     maxLines = if (directoryCard) 1 else 2,
                     textAlign = if (directoryCard && centered) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start,
                     overflow = if (directoryCard) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis,
-                    style = if (directoryCard) tvTextStyle(13, 18, FontWeight.Medium) else MaterialTheme.typography.bodyMedium,
+                    style = (if (directoryCard) tvTextStyle(13, 18, FontWeight.Medium) else MaterialTheme.typography.bodyMedium)
+                        .copy(lineBreak = androidx.compose.ui.text.style.LineBreak.Simple),
                     color = if (focused || directoryCard) colors.onSurface else LocalTvSurfaces.current.secondaryText,
                 )
                 if (directoryCard) {
@@ -1258,21 +1265,16 @@ fun TvThumbnail(
                 } else if (file.directory) {
                     Box(
                         Modifier.fillMaxSize().background(
-                            Brush.verticalGradient(listOf(Color(0xFF283236), Color(0xFF141E22)))
+                            Brush.verticalGradient(listOf(Color(0xFF21323A), Color(0xFF142229)))
                         ),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Box(
-                            Modifier.size(if (large) 76.dp else 64.dp).clip(RoundedCornerShape(16.dp)).background(Color(0x20E9CA90)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                painterResource(Art.drawable.fileway_ic_folder_filled),
-                                null,
-                                Modifier.size(if (large) 56.dp else 46.dp),
-                                tint = Color(0xFFEEC982),
-                            )
-                        }
+                        Icon(
+                            painterResource(Art.drawable.fileway_ic_folder),
+                            null,
+                            Modifier.size(if (large) 74.dp else 62.dp),
+                            tint = Color(0xFF8AB5BF),
+                        )
                     }
                 } else {
                     val icon = when (kind) {

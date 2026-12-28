@@ -110,12 +110,12 @@ class TvShellStateTest {
     }
 
     @Test fun ribbonPrefersActualContinueItemsAndHasNoFictitiousEmptyTarget() {
-        assertEquals(TvMediaFocusTarget("resume", "continue"),
+        assertEquals(TvMediaFocusTarget("poster", "band:recent"),
             resolveTvRibbonHomeFocus(listOf("resume"), listOf("hero"), listOf("poster")))
+        assertEquals(TvMediaFocusTarget("resume", "continue"),
+            resolveTvRibbonHomeFocus(listOf("resume"), listOf("hero"), emptyList()))
         assertEquals(TvMediaFocusTarget("hero", "hero"),
-            resolveTvRibbonHomeFocus(emptyList(), listOf("hero"), listOf("poster")))
-        assertEquals(TvMediaFocusTarget("poster", "poster"),
-            resolveTvRibbonHomeFocus(emptyList(), emptyList(), listOf("poster")))
+            resolveTvRibbonHomeFocus(emptyList(), listOf("hero"), emptyList()))
         assertNull(resolveTvRibbonHomeFocus(emptyList(), emptyList(), emptyList()))
     }
 }

@@ -25,7 +25,7 @@ class TvMediaCreditsPolicyTest {
         val namesake = actor.copy(id = "credit_c", personId = "person_b")
         val profiles = tvCreditProfiles(listOf(actor, director, actor, namesake))
         assertEquals(listOf("person_a", "person_b"), profiles.map { it.id })
-        assertEquals(listOf("演员", "饰 甲", "饰 乙", "导演"), profiles[0].roles)
+        assertEquals(listOf("甲", "乙", "导演"), profiles[0].roles)
         assertEquals(director.portraitEndpoint, profiles[0].portraitEndpoint)
         assertNull(profiles[1].portraitEndpoint)
     }

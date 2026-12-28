@@ -53,4 +53,15 @@ class TvDisplayPreferencesTest {
         assertTrue(restored.playerEpisodeNumberMode)
         assertTrue(restored.castAvatarCircle)
     }
+
+    @Test fun legacyDisabledHomeRotateResetsToEnabledUntilExplicitlySavedInV2() {
+        val migrated = TvDisplayPreferences.restore(mapOf("ui_home_rotate" to false))
+        assertTrue(migrated.rotateHome)
+
+        val explicitOff = TvDisplayPreferences.restore(mapOf(
+            "ui_home_rotate" to false,
+            "ui_home_rotate_v2" to true,
+        ))
+        assertFalse(explicitOff.rotateHome)
+    }
 }

@@ -234,7 +234,7 @@ fun TvMediaDetail(
             DetailBackdrop(item, imageLoader, Modifier.matchParentSize().offset { androidx.compose.ui.unit.IntOffset(0, -scrollState.firstVisibleItemScrollOffset) }, preview = framePreview)
         }
         LazyColumn(state = scrollState, modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = safe.vertical + 52.dp)) {
+            contentPadding = PaddingValues(bottom = safe.vertical + 18.dp)) {
             item(key = "hero:${item.id}", contentType = "hero") {
                 Column(Modifier.fillMaxWidth()
                     .onFocusChanged { heroFocused = it.hasFocus }
@@ -689,8 +689,14 @@ fun TvMediaCredits(
                 items(members, key = { "$sectionTitle:${it.id}" }, contentType = { "person" }) { person ->
                     val cleanedRole = remember(person.roleLabel, sectionTitle) {
                         when (sectionTitle) {
-                            "演员" -> person.roleLabel.split(" · ").filterNot { it == "演员" }.joinToString(" · ")
-                            "导演" -> person.roleLabel.split(" · ").filterNot { it == "导演" }.joinToString(" · ")
+                            "演员" -> person.roleLabel.split(" · ")
+                                .filterNot { it == "演员" }
+                                .map { it.removePrefix("饰").trim() }
+                                .filter(String::isNotBlank)
+                                .joinToString(" · ")
+                            "导演" -> person.roleLabel.split(" · ")
+                                .filterNot { it == "导演" }
+                                .joinToString(" · ")
                             else -> person.roleLabel
                         }
                     }

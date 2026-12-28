@@ -7,6 +7,12 @@ enum class TvMotionMode(internal val key: String) {
     AUTO("auto"), FULL("full"), SMOOTH("smooth"), REDUCED("reduced"),
 }
 
+enum class TvPosterSubtitleMode(internal val key: String) {
+    YEAR_GENRE("year_genre"),
+    YEAR_COUNTRY("year_country"),
+    YEAR_ONLY("year_only"),
+}
+
 /** Local presentation overrides. These never select a decoder, stream or subtitle style. */
 data class TvDisplayPreferences(
     val fontPercent: Int = 100,
@@ -25,6 +31,7 @@ data class TvDisplayPreferences(
     val homeColumns: Int = 0, // 0 = auto, or 5..9
     val fileGridTitleCenter: Boolean = true,
     val fileShowInspector: Boolean = true,
+    val posterSubtitleMode: TvPosterSubtitleMode = TvPosterSubtitleMode.YEAR_GENRE,
 ) {
     internal fun normalized() = copy(
         fontPercent = fontPercent.roundStep(90, 115, 5),
@@ -46,6 +53,7 @@ data class TvDisplayPreferences(
             homeColumns = homeColumns,
             fileGridTitleCenter = fileGridTitleCenter,
             fileShowInspector = fileShowInspector,
+            posterSubtitleMode = posterSubtitleMode,
         )
 
     internal fun saveTo(store: SharedPreferences) {
@@ -56,6 +64,7 @@ data class TvDisplayPreferences(
             .putInt(FOCUS, focusPercent)
             .putBoolean(FADE, fadeBackground)
             .putBoolean(ROTATE, rotateHome)
+            .putBoolean(ROTATE_V2, true)
             .putInt(HOME_ROTATE_SECONDS, homeRotateSeconds)
             .putBoolean(TRANSPARENCY, transparency)
             .putBoolean(PLAYER_QUEUE_LIST, playerQueueListMode)
@@ -66,6 +75,7 @@ data class TvDisplayPreferences(
             .putInt(HOME_COLUMNS, homeColumns)
             .putBoolean(FILE_GRID_TITLE_CENTER, fileGridTitleCenter)
             .putBoolean(FILE_SHOW_INSPECTOR, fileShowInspector)
+            .putString(POSTER_SUBTITLE_MODE, posterSubtitleMode.key)
             .apply()
     }
 
@@ -76,6 +86,7 @@ data class TvDisplayPreferences(
         private const val FOCUS = "ui_focus_scale"
         private const val FADE = "ui_background_fade"
         private const val ROTATE = "ui_home_rotate"
+        private const val ROTATE_V2 = "ui_home_rotate_v2"
         private const val HOME_ROTATE_SECONDS = "ui_home_rotate_seconds"
         private const val TRANSPARENCY = "ui_transparency"
         private const val PLAYER_QUEUE_LIST = "ui_player_queue_list_mode"
@@ -86,6 +97,7 @@ data class TvDisplayPreferences(
         private const val HOME_COLUMNS = "ui_home_columns"
         private const val FILE_GRID_TITLE_CENTER = "ui_file_grid_title_center"
         private const val FILE_SHOW_INSPECTOR = "ui_file_show_inspector"
+        private const val POSTER_SUBTITLE_MODE = "ui_poster_subtitle_mode"
 
         fun restore(values: Map<String, *>): TvDisplayPreferences {
             val defaults = TvDisplayPreferences()
@@ -95,7 +107,8 @@ data class TvDisplayPreferences(
                 speedPercent = values[SPEED] as? Int ?: defaults.speedPercent,
                 focusPercent = values[FOCUS] as? Int ?: defaults.focusPercent,
                 fadeBackground = values[FADE] as? Boolean ?: defaults.fadeBackground,
-                rotateHome = values[ROTATE] as? Boolean ?: defaults.rotateHome,
+                rotateHome = if (values[ROTATE_V2] == true) values[ROTATE] as? Boolean ?: defaults.rotateHome
+                    else defaults.rotateHome,
                 homeRotateSeconds = values[HOME_ROTATE_SECONDS] as? Int ?: defaults.homeRotateSeconds,
                 transparency = values[TRANSPARENCY] as? Boolean ?: defaults.transparency,
                 playerQueueListMode = values[PLAYER_QUEUE_LIST] as? Boolean ?: defaults.playerQueueListMode,
@@ -106,6 +119,8 @@ data class TvDisplayPreferences(
                 homeColumns = values[HOME_COLUMNS] as? Int ?: defaults.homeColumns,
                 fileGridTitleCenter = values[FILE_GRID_TITLE_CENTER] as? Boolean ?: defaults.fileGridTitleCenter,
                 fileShowInspector = values[FILE_SHOW_INSPECTOR] as? Boolean ?: defaults.fileShowInspector,
+                posterSubtitleMode = TvPosterSubtitleMode.entries.find { it.key == values[POSTER_SUBTITLE_MODE] }
+                    ?: defaults.posterSubtitleMode,
             ).normalized()
         }
     }

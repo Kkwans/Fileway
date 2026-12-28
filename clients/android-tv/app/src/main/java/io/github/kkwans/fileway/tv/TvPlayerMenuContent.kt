@@ -395,7 +395,11 @@ private val PlayerCardBorder = Color.White.copy(alpha = .09f)
         }
         TvPlayerPage.QUEUE -> {
             if (catalog?.series == true) TvPlayerEpisodes(model, catalog, focus, onBack)
-            else if (rows.isEmpty()) TvPlayerMessage(state.file?.name?.let { "正在播放 · $it" } ?: "播放列表为空", focus)
+            else if (rows.isEmpty()) {
+                val singleFile = state.file
+                if (singleFile != null) TvPlayerSingleQueueCard(model, singleFile, player, catalog, focus)
+                else TvPlayerMessage("播放列表为空", focus)
+            }
             else if (quick) TvPlayerChoiceList(rows, focus, Modifier.weight(1f, fill = false))
             else TvPlayerQueueStrip(model, state, player, rows.filterIsInstance<TvPlayerRow.Choice>(), focus)
         }
@@ -1487,7 +1491,7 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
                 Text(row.label, Modifier.width(68.dp * scale),
                     style = tvTextStyle(13.5f, 18f, FontWeight.Medium), color = TvPlayerDesign.text, maxLines = 1)
                 Row(
-                    Modifier.weight(1f).height(30.dp)
+                    Modifier.weight(1f).height(34.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(Color(0x550A1316))
                         .border(.75.dp, Color.White.copy(alpha = .08f), RoundedCornerShape(8.dp))
@@ -1519,13 +1523,14 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
 
         val leftCard: @Composable (Modifier) -> Unit = { mod ->
             Column(
-                mod.clip(cardShape)
+                mod.fillMaxHeight()
+                    .clip(cardShape)
                     .background(Color(0x45122024))
                     .border(.75.dp, Color.White.copy(alpha = .09f), cardShape)
-                    .padding(horizontal = 14.dp, vertical = 7.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text("画面与播放", style = tvTextStyle(11.5f, 15f, FontWeight.Medium), color = TvPlayerDesign.accent.copy(alpha = .85f))
+                Text("画面与播放", style = tvTextStyle(12f, 16f, FontWeight.Medium), color = TvPlayerDesign.accent.copy(alpha = .85f))
                 pictureRows.forEachIndexed { idx, row ->
                     SegmentedRow(row, isFirstRow = idx == 0, isLastRow = idx == pictureRows.lastIndex,
                         isLeftCard = true, isRightCard = !split)
@@ -1534,13 +1539,14 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
         }
         val rightCard: @Composable (Modifier) -> Unit = { mod ->
             Column(
-                mod.clip(cardShape)
+                mod.fillMaxHeight()
+                    .clip(cardShape)
                     .background(Color(0x45122024))
                     .border(.75.dp, Color.White.copy(alpha = .09f), cardShape)
-                    .padding(horizontal = 14.dp, vertical = 7.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text("常驻读数", style = tvTextStyle(11.5f, 15f, FontWeight.Medium), color = TvPlayerDesign.accent.copy(alpha = .85f))
+                Text("常驻读数", style = tvTextStyle(12f, 16f, FontWeight.Medium), color = TvPlayerDesign.accent.copy(alpha = .85f))
                 readoutRows.forEachIndexed { idx, row ->
                     SegmentedRow(row, isFirstRow = idx == 0, isLastRow = idx == readoutRows.lastIndex,
                         isLeftCard = !split, isRightCard = true)
@@ -2250,5 +2256,105 @@ internal fun tvAudioInfo(state: TvMediaState, player: PlayerState): String? {
             emptyText = "此目录没有字幕或子文件夹",
             modifier = Modifier.weight(1f),
         )
+    }
+}
+
+@Composable
+private fun ColumnScope.TvPlayerSingleQueueCard(
+    model: TvModel,
+    file: ResourceRef,
+    player: PlayerState,
+    catalog: TvPlayerCatalog?,
+    focus: TvPlayerPanelFocus,
+) {
+    val displayTitle = catalog?.title?.takeIf(String::isNotBlank) ?: file.name
+    val metaParts = buildList {
+        add("第 1 / 1 项")
+        if (player.width > 0 && player.height > 0) {
+            add(when {
+                player.height >= 2000 || player.width >= 3800 -> "4K"
+                player.height >= 1000 || player.width >= 1900 -> "1080P"
+                player.height >= 700 || player.width >= 1200 -> "720P"
+                else -> "${player.height}P"
+            })
+        }
+        if (file.size > 0) add(tvSize(file.size))
+        add(player.phase)
+    }
+    Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            Modifier.fillMaxWidth().height(26.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("当前播放 · 1 项", style = tvTextStyle(12.5f, 17f, FontWeight.Medium), color = TvPlayerDesign.secondary)
+        }
+        val interaction = remember { MutableInteractionSource() }
+        val focused by interaction.collectIsFocusedAsState()
+        Surface(
+            onClick = {},
+            interactionSource = interaction,
+            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(14.dp)),
+            scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = 1f),
+            border = ClickableSurfaceDefaults.border(focusedBorder = Border.None),
+            colors = ClickableSurfaceDefaults.colors(
+                containerColor = Color(0x45122024),
+                focusedContainerColor = Color(0x701B2E34),
+                contentColor = TvPlayerDesign.text,
+                focusedContentColor = TvPlayerDesign.text,
+            ),
+            modifier = focus.target("single-queue", true,
+                Modifier.widthIn(max = 620.dp).fillMaxWidth()
+                    .border(
+                        if (focused) 2.dp else .75.dp,
+                        if (focused) Color(0xFFF6FBFA) else Color.White.copy(alpha = .12f),
+                        RoundedCornerShape(14.dp),
+                    )),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Box(Modifier.width(176.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp))) {
+                    TvThumbnail(model, file, Modifier.fillMaxSize(), shape = RoundedCornerShape(0.dp), contentScale = ContentScale.Crop)
+                    Text(
+                        "播放中",
+                        Modifier.align(Alignment.BottomStart).padding(6.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color(0xD80A1417))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                        style = tvTextStyle(11f, 14f, FontWeight.Medium),
+                        color = TvPlayerDesign.accent,
+                    )
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        displayTitle,
+                        Modifier.then(if (focused) Modifier.basicMarquee() else Modifier),
+                        style = tvTextStyle(17, 23, FontWeight.SemiBold),
+                        color = TvPlayerDesign.text,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        metaParts.joinToString("  ·  "),
+                        style = tvTextStyle(13, 18),
+                        color = TvPlayerDesign.secondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (displayTitle != file.name) {
+                        Text(
+                            file.name,
+                            style = tvTextStyle(12, 16),
+                            color = TvPlayerDesign.muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.MiddleEllipsis,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
