@@ -158,18 +158,14 @@ internal fun PhoneMediaDetail(state: PhoneMediaDetailState, imageLoader: ImageLo
             val columns = ((maxWidth - inset * 2) / (56.dp * font)).toInt().coerceIn(1, 6)
 
             val wantsInitialSkeleton = state.initialLoading && state.backdrop == null && state.poster == null
-            var showFullSkeleton by remember(state.scopeKey, state.id) { mutableStateOf(false) }
-            LaunchedEffect(wantsInitialSkeleton) {
-                if (wantsInitialSkeleton) {
-                    kotlinx.coroutines.delay(150)
-                    showFullSkeleton = true
-                } else {
-                    showFullSkeleton = false
-                }
-            }
+            val showFullSkeleton = io.github.kkwans.nasfilebrowser.ui.rememberAntiFlashVisible(
+                active = wantsInitialSkeleton,
+                showDelayMs = 150L,
+                minShowMs = 360L,
+            )
             Crossfade(
                 targetState = showFullSkeleton,
-                animationSpec = tween(240),
+                animationSpec = tween(260),
                 label = "detailSkeletonCrossfade",
                 modifier = Modifier.fillMaxSize(),
             ) { isSkeleton ->

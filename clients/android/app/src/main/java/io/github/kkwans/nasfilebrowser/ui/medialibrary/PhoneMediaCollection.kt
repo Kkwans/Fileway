@@ -211,11 +211,7 @@ internal fun PhoneMediaCollectionGrid(
         ) {
             if (loading && collections.isEmpty()) {
                 items(List(6) { it }, key = { "collection-hub-skeleton/$it" }) {
-                    Surface(
-                        shape = RoundedCornerShape(PhoneMediaRadius.card),
-                        color = colors.surfaceContainerLow,
-                        modifier = Modifier.fillMaxWidth().height(100.dp),
-                    ) {}
+                    CollectionHubCardSkeleton()
                 }
             }
             problem?.let { issue ->
@@ -305,7 +301,7 @@ internal fun PhoneMediaCollectionWorks(
                 val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 val heroHeight = when {
                     maxHeight < 480.dp -> 164.dp
-                    heroArt == null -> if (boxWidth < 600.dp) 184.dp else 210.dp
+                    heroArt == null && !(loading && entries.isEmpty()) -> if (boxWidth < 600.dp) 184.dp else 210.dp
                     boxWidth < 600.dp -> (boxWidth * 0.76f).coerceIn(222.dp, 342.dp)
                     else -> (maxHeight * 0.50f).coerceIn(280.dp, 460.dp)
                 }
@@ -332,7 +328,13 @@ internal fun PhoneMediaCollectionWorks(
                 ) {
                     item(key = "collection-hero", span = { GridItemSpan(maxLineSpan) }) {
                         Box(Modifier.requiredWidth(boxWidth).height(heroHeight + statusBarTop)) {
-                            if (heroArt != null) {
+                            if (heroArt == null && loading && entries.isEmpty()) {
+                                io.github.kkwans.nasfilebrowser.ui.FilewaySkeletonBox(
+                                    modifier = Modifier.fillMaxSize(),
+                                    shape = RoundedCornerShape(0.dp),
+                                    darkOverride = true,
+                                )
+                            } else if (heroArt != null) {
                                 MediaImage(
                                     heroArt,
                                     imageLoader,
@@ -425,6 +427,12 @@ internal fun PhoneMediaCollectionWorks(
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                                     )
                                 }
+                            } else if (loading) {
+                                io.github.kkwans.nasfilebrowser.ui.FilewaySkeletonBox(
+                                    modifier = Modifier.width(68.dp).height(22.dp),
+                                    shape = RoundedCornerShape(PhoneMediaRadius.pill),
+                                    darkOverride = true,
+                                )
                             }
                         }
                         Text(
@@ -466,6 +474,35 @@ internal fun PhoneMediaCollectionWorks(
             }
         }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CollectionHubCardSkeleton() {
+    val colors = MaterialTheme.colorScheme
+    val isLight = colors.background.luminance() > 0.5f
+    val shimmer = io.github.kkwans.nasfilebrowser.ui.rememberFilewayShimmerBrush()
+    Card(
+        shape = RoundedCornerShape(PhoneMediaRadius.card),
+        border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = if (isLight) 0.75f else 0.45f)),
+        colors = CardDefaults.cardColors(containerColor = if (isLight) colors.surface else colors.surfaceContainerLow),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier.width(96.dp).height(76.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(shimmer),
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.fillMaxWidth(0.58f).height(15.dp).clip(RoundedCornerShape(6.dp)).background(shimmer))
+                Box(Modifier.fillMaxWidth(0.86f).height(11.dp).clip(RoundedCornerShape(5.dp)).background(shimmer))
+                Box(Modifier.fillMaxWidth(0.48f).height(11.dp).clip(RoundedCornerShape(5.dp)).background(shimmer))
             }
         }
     }

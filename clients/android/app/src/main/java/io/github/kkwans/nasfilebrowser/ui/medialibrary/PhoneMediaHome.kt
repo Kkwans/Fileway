@@ -574,25 +574,8 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
     return if (title == type) listOf(title) else listOf(title, type)
 }
 
-@Composable internal fun rememberMediaShimmerBrush(): Brush {
-    val base = MaterialTheme.colorScheme.surfaceContainerHighest
-    val highlight = MaterialTheme.colorScheme.surfaceContainerLow
-    val transition = rememberInfiniteTransition(label = "mediaShimmer")
-    val offset by transition.animateFloat(
-        initialValue = -320f,
-        targetValue = 960f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1250, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "shimmerOffset",
-    )
-    return Brush.linearGradient(
-        colors = listOf(base.copy(alpha = 0.72f), highlight.copy(alpha = 0.92f), base.copy(alpha = 0.72f)),
-        start = androidx.compose.ui.geometry.Offset(offset, 0f),
-        end = androidx.compose.ui.geometry.Offset(offset + 340f, 180f),
-    )
-}
+@Composable internal fun rememberMediaShimmerBrush(): Brush =
+    io.github.kkwans.nasfilebrowser.ui.rememberFilewayShimmerBrush()
 
 @Composable internal fun PhonePosterRowSkeleton() {
     val shimmer = rememberMediaShimmerBrush()
@@ -611,11 +594,9 @@ internal fun mediaLibraryFilterLabels(name: String, kind: MediaLibraryKind): Lis
     val titleHeight = with(density) { PhoneMediaType.action.lineHeight.toDp() }
     val subtitleHeight = with(density) { PhoneMediaType.badge.lineHeight.toDp() }
     Column(Modifier.fillMaxWidth().padding(top = titlePadding), verticalArrangement = Arrangement.spacedBy(gap)) {
-        Box(Modifier.fillMaxWidth(.82f).height(titleHeight).padding(vertical = titleHeight * .16f)
+        Box(Modifier.fillMaxWidth(.78f).height(titleHeight).padding(vertical = titleHeight * .18f)
             .clip(RoundedCornerShape(6.dp)).background(shimmer))
-        Box(Modifier.fillMaxWidth(.56f).height(titleHeight).padding(vertical = titleHeight * .16f)
-            .clip(RoundedCornerShape(6.dp)).background(shimmer))
-        Box(Modifier.fillMaxWidth(.46f).height(subtitleHeight).padding(vertical = subtitleHeight * .16f)
+        Box(Modifier.fillMaxWidth(.38f).height(subtitleHeight).padding(vertical = subtitleHeight * .18f)
             .clip(RoundedCornerShape(5.dp)).background(shimmer))
     }
 }

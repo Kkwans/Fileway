@@ -47,8 +47,11 @@ internal fun PhoneDetailHeading(title: String, modifier: Modifier = Modifier,
 /** Shimmer skeleton placeholder replacing spinning loaders across media pages. */
 @Composable
 internal fun PhoneDetailLoading(label: String, modifier: Modifier = Modifier) {
-    var visible by remember(label) { mutableStateOf(false) }
-    LaunchedEffect(label) { delay(180); visible = true }
+    val visible = io.github.kkwans.nasfilebrowser.ui.rememberAntiFlashVisible(
+        active = true,
+        showDelayMs = 180L,
+        minShowMs = 360L,
+    )
     if (visible) {
         val shimmer = rememberMediaShimmerBrush()
         val shape = RoundedCornerShape(8.dp)

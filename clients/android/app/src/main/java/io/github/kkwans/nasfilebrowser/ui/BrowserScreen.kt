@@ -392,12 +392,31 @@ Column(Modifier.fillMaxSize()) {
                     Text("标签：${tag.name} · ${if (tags.globalFilter) "含目录关联" else "直接标记"}", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                     FilewayTextButton({ model.tags.filter(null) }) { Text("清除筛选") }
                 } }
-                if (state.busy && state.files.isEmpty()) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(18.dp), color = colors.primary, strokeWidth = 2.dp)
-                    Text(state.stage, Modifier.weight(1f).padding(start = 12.dp), style = MaterialTheme.typography.bodyMedium)
+                val showFileSkeleton = rememberAntiFlashVisible(
+                    active = state.busy && state.files.isEmpty(),
+                    showDelayMs = 160L,
+                    minShowMs = 360L,
+                )
+                val showSlowCancel = rememberAntiFlashVisible(
+                    active = state.busy && state.files.isEmpty(),
+                    showDelayMs = 1400L,
+                    minShowMs = 300L,
+                )
+                if (showSlowCancel) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(state.stage.ifBlank { "正在加载目录…" }, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                     FilewayTextButton(onClick = model::cancel) { Text("取消") }
                 }
-                if (!state.busy && displayed.isEmpty() && foldedCount == 0 && state.error == null) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                if (showFileSkeleton) {
+                    if (layout == FileLayout.COVER || layout == FileLayout.COMPACT || layout == FileLayout.UNBOUNDED) {
+                        FileGridSkeleton(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            columns = if (layout == FileLayout.COMPACT) 3 else 2,
+                            rows = 4,
+                        )
+                    } else {
+                        FileListSkeleton(modifier = Modifier.weight(1f).fillMaxWidth(), count = 9)
+                    }
+                } else if (!state.busy && displayed.isEmpty() && foldedCount == 0 && state.error == null) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(if (state.files.isEmpty()) "这个目录还没有文件。" else "当前目录没有此类型的文件。", color = colors.onSurfaceVariant)
                         if (state.fileCategory != FileCategory.ALL || state.fileCategories.isNotEmpty()) FilewayTextButton(onClick = { model.fileCategory(FileCategory.ALL) }) { Text("显示全部文件") }

@@ -131,7 +131,7 @@ private fun DirectoryRow(
             )
             if (summary != null) Text(summary, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
-        if (arrow) FilewayIcon(R.drawable.ic_arrow_forward, null, Modifier.size(20.dp), tint = colors.onSurfaceVariant)
+        if (arrow) FilewayIcon(R.drawable.ic_chevron_right, null, Modifier.size(18.dp), tint = colors.onSurfaceVariant.copy(alpha = 0.55f))
     }
 }
 
@@ -148,8 +148,8 @@ private fun categorySummary(
             val network by model.networkState.collectAsStateWithLifecycle()
             val connection = when {
                 !state.connected -> "未连接服务器"
-                state.profile?.network == ConnectionMode.TAILNET -> "通过 Tailscale 连接"
-                else -> "直接连接"
+                (state.activeTransport ?: state.profile?.network) == ConnectionMode.TAILNET -> "Tailscale 连接"
+                else -> "内网直连"
             }
             if (managementInAccount) "$connection · 服务器命令" else "$connection · Tailscale ${network.label}"
         }

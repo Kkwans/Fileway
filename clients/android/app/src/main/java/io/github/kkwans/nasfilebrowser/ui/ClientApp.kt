@@ -774,7 +774,12 @@ private fun MediaCatalogDestination(model: ClientModel, onPlaybackSettings: () -
                                     }
                                 }
                             }
-                            if (state.busy) Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            val showRecentAccessBusy = rememberAntiFlashVisible(
+                                active = state.busy,
+                                showDelayMs = 200L,
+                                minShowMs = 360L,
+                            )
+                            if (showRecentAccessBusy) Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                                 Text(state.stage, Modifier.weight(1f).padding(horizontal = 12.dp))
                                 FilewayTextButton(model::cancel) { Text("取消") }
@@ -853,11 +858,23 @@ private fun MediaCatalogDestination(model: ClientModel, onPlaybackSettings: () -
                                 }
                             }
                         }
-                        if (state.busy) {
+                        val showRecentPlaybackBusy = rememberAntiFlashVisible(
+                            active = state.busy,
+                            showDelayMs = 200L,
+                            minShowMs = 360L,
+                        )
+                        val showRecentPlaybackSkeleton = rememberAntiFlashVisible(
+                            active = state.busy && recent.isEmpty(),
+                            showDelayMs = 160L,
+                            minShowMs = 360L,
+                        )
+                        if (showRecentPlaybackBusy && recent.isNotEmpty()) {
                             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp); Spacer(Modifier.width(12.dp)); Text(state.stage, modifier = Modifier.weight(1f)); FilewayTextButton(onClick = model::cancel) { Text("取消") } }
                         }
                         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                        if (recent.isEmpty() && !state.busy) {
+                        if (showRecentPlaybackSkeleton && recent.isEmpty()) {
+                            FileListSkeleton(modifier = Modifier.weight(1f).fillMaxWidth(), count = 8)
+                        } else if (recent.isEmpty() && !state.busy) {
                             FilewayCenteredEmptyStage(
                                 icon = R.drawable.ic_history,
                                 title = "还没有播放记录",
