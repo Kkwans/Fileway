@@ -41,6 +41,7 @@ data class ThroughputSample(
     val phase: SpeedTestPhase,
     val downloadBps: Double,
     val uploadBps: Double,
+    val timestampMs: Long = 0L,
 )
 
 data class NetworkSpeedTestState(

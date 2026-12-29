@@ -12,6 +12,8 @@ import coil3.request.allowHardware
 import io.github.kkwans.nasfilebrowser.BuildConfig
 import io.github.kkwans.nasfilebrowser.core.NativeTransport
 import io.github.kkwans.nasfilebrowser.core.EmbeddedNetwork
+import io.github.kkwans.nasfilebrowser.core.LiveTrafficPoint
+import io.github.kkwans.nasfilebrowser.core.LiveTrafficRingBuffer
 import io.github.kkwans.nasfilebrowser.core.NetworkState
 import io.github.kkwans.nasfilebrowser.core.NetworkSpeedTestRunner
 import io.github.kkwans.nasfilebrowser.core.NetworkSpeedTestState
@@ -228,6 +230,11 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     private val embeddedNetwork = EmbeddedNetwork(application)
     private val trafficStore = TailscaleTrafficStore(application)
+    private val liveTrafficBuffer = LiveTrafficRingBuffer()
+    private val liveTrafficPointsMutable = MutableStateFlow<List<LiveTrafficPoint>>(emptyList())
+    val liveTrafficPoints = liveTrafficPointsMutable.asStateFlow()
+    private val liveTrafficSupportedMutable = MutableStateFlow(true)
+    val liveTrafficSupported = liveTrafficSupportedMutable.asStateFlow()
     private val networkMutable = MutableStateFlow(NetworkState())
     val networkState = networkMutable.asStateFlow()
     private val tailscaleTrafficMutable = MutableStateFlow<List<TailscaleTrafficSample>>(emptyList())
@@ -3948,18 +3955,34 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
             var lastUidRx = TrafficStats.getUidRxBytes(uid)
             var lastUidTx = TrafficStats.getUidTxBytes(uid)
             if (lastUidRx == TrafficStats.UNSUPPORTED.toLong() || lastUidTx == TrafficStats.UNSUPPORTED.toLong()) {
+                liveTrafficSupportedMutable.value = false
                 return@launch
             }
+            var lastMs = System.currentTimeMillis()
             var lastTsRx = networkMutable.value.activeConnections?.totalRxBytes ?: 0L
             var lastTsTx = networkMutable.value.activeConnections?.totalTxBytes ?: 0L
             while (isActive && foreground) {
-                delay(1500L)
+                delay(1000L)
+                val nowMs = System.currentTimeMillis()
                 val curUidRx = TrafficStats.getUidRxBytes(uid)
                 val curUidTx = TrafficStats.getUidTxBytes(uid)
+                val dtSec = ((nowMs - lastMs).coerceAtLeast(100L)) / 1000.0
                 val uidDeltaRx = (curUidRx - lastUidRx).coerceAtLeast(0L)
                 val uidDeltaTx = (curUidTx - lastUidTx).coerceAtLeast(0L)
                 lastUidRx = curUidRx
                 lastUidTx = curUidTx
+                lastMs = nowMs
+
+                liveTrafficBuffer.append(
+                    LiveTrafficPoint(
+                        timestampMs = nowMs,
+                        downloadBps = uidDeltaRx / dtSec,
+                        uploadBps = uidDeltaTx / dtSec,
+                        rxBytes = uidDeltaRx,
+                        txBytes = uidDeltaTx,
+                    ),
+                )
+                liveTrafficPointsMutable.value = liveTrafficBuffer.snapshot()
 
                 val curTsRx = networkMutable.value.activeConnections?.totalRxBytes ?: 0L
                 val curTsTx = networkMutable.value.activeConnections?.totalTxBytes ?: 0L

@@ -45,12 +45,11 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import android.net.TrafficStats
-import android.os.Process
-import kotlinx.coroutines.delay
 import io.github.kkwans.nasfilebrowser.R
 import io.github.kkwans.nasfilebrowser.app.ClientModel
 import io.github.kkwans.nasfilebrowser.core.LinkQualityTier
+import io.github.kkwans.nasfilebrowser.core.LiveTrafficPoint
+import io.github.kkwans.nasfilebrowser.core.LiveTrafficWindow
 import io.github.kkwans.nasfilebrowser.core.NetworkSpeedTestState
 import io.github.kkwans.nasfilebrowser.core.NetworkState
 import io.github.kkwans.nasfilebrowser.core.PeriodTrafficBreakdown
@@ -60,7 +59,9 @@ import io.github.kkwans.nasfilebrowser.core.TailscaleTrafficChannel
 import io.github.kkwans.nasfilebrowser.core.TailscaleTrafficPeriod
 import io.github.kkwans.nasfilebrowser.core.TailscaleTrafficSnapshot
 import io.github.kkwans.nasfilebrowser.core.ThroughputSample
+import io.github.kkwans.nasfilebrowser.core.buildLiveTrafficWindowView
 import io.github.kkwans.nasfilebrowser.core.defaultDayKey
+import io.github.kkwans.nasfilebrowser.core.formatClockTime
 import io.github.kkwans.nasfilebrowser.core.p2pConnectionInsight
 import io.github.kkwans.nasfilebrowser.core.peerQualityTier
 import io.github.kkwans.nasfilebrowser.core.resolveLinkQualityTier
@@ -87,6 +88,8 @@ internal fun NetworkDiagnosticsScreen(
     val network by model.networkState.collectAsStateWithLifecycle()
     val speedTest by model.networkSpeedTest.collectAsStateWithLifecycle()
     val trafficStats by model.tailscaleTrafficStats.collectAsStateWithLifecycle()
+    val liveTrafficPoints by model.liveTrafficPoints.collectAsStateWithLifecycle()
+    val liveTrafficSupported by model.liveTrafficSupported.collectAsStateWithLifecycle()
     val retryDirect by model.tailscaleRetryDirect.collectAsStateWithLifecycle()
     val colors = MaterialTheme.colorScheme
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -130,11 +133,13 @@ internal fun NetworkDiagnosticsScreen(
                 onStop = model::stopNetworkSpeedTest,
             )
 
-            // 3. Live real-time app traffic monitor (1s rolling RX/TX waveform)
+            // 3. Live real-time app traffic monitor (1s rolling RX/TX waveform with clock timestamps & adjustable window)
             LiveTrafficMonitorCard(
                 activeTransport = activeTransport,
                 connected = state.connected,
                 network = network,
+                livePoints = liveTrafficPoints,
+                supported = liveTrafficSupported,
             )
 
             // 4. Per-channel traffic statistics with Today / 7 Days / Month / Custom Range / Total
@@ -619,14 +624,23 @@ private fun InteractiveThroughputWaveform(
     ulColor: Color,
     modifier: Modifier = Modifier,
     heightDp: androidx.compose.ui.unit.Dp = 112.dp,
+    timeLabelFormatter: (ThroughputSample) -> String = { String.format(Locale.ROOT, "+%.1fs", it.elapsedMs / 1000.0) },
+    xAxisLabels: List<String> = emptyList(),
+    resetSelectionKey: Any? = samples.size,
+    onSelectionChanged: ((Boolean) -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val gridColor = colors.outlineVariant.copy(alpha = 0.35f)
     val density = LocalDensity.current
-    var selectedIdx by remember(samples.size) { mutableStateOf<Int?>(null) }
+    var selectedIdx by remember(resetSelectionKey) { mutableStateOf<Int?>(null) }
     var chartSize by remember { mutableStateOf(IntSize.Zero) }
     var tooltipSize by remember { mutableStateOf(IntSize.Zero) }
     val peak = remember(samples) { max(1024.0, samples.maxOfOrNull { max(it.downloadBps, it.uploadBps) } ?: 1024.0) }
+    val safeSelectedIdx = selectedIdx?.takeIf { samples.size >= 2 }?.coerceIn(0, samples.lastIndex)
+
+    LaunchedEffect(safeSelectedIdx != null) {
+        onSelectionChanged?.invoke(safeSelectedIdx != null)
+    }
 
     fun indexForX(x: Float): Int? {
         if (samples.size < 2 || chartSize.width <= 0) return null
@@ -642,13 +656,13 @@ private fun InteractiveThroughputWaveform(
                 .clip(RoundedCornerShape(10.dp))
                 .background(colors.surfaceContainerHighest.copy(alpha = 0.32f))
                 .onSizeChanged { chartSize = it }
-                .pointerInput(samples) {
+                .pointerInput(samples.size) {
                     detectTapGestures { offset ->
                         val next = indexForX(offset.x)
                         selectedIdx = if (next == selectedIdx) null else next
                     }
                 }
-                .pointerInput(samples) {
+                .pointerInput(samples.size) {
                     detectHorizontalDragGestures(
                         onDragStart = { offset -> selectedIdx = indexForX(offset.x) },
                         onHorizontalDrag = { change, _ ->
@@ -693,7 +707,7 @@ private fun InteractiveThroughputWaveform(
                 drawSeries(samples.map { it.uploadBps }, ulColor)
                 drawSeries(samples.map { it.downloadBps }, dlColor)
 
-                selectedIdx?.let { idx ->
+                safeSelectedIdx?.let { idx ->
                     val sample = samples[idx]
                     val x = idx * stepX
                     drawLine(
@@ -721,7 +735,7 @@ private fun InteractiveThroughputWaveform(
             }
 
             // Peak scale label (hidden while scrubbing so tooltip never overlaps)
-            if (samples.size >= 2 && selectedIdx == null) {
+            if (samples.size >= 2 && safeSelectedIdx == null) {
                 Text(
                     text = "峰值 ${formatRateCompact(peak)}",
                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
@@ -731,7 +745,7 @@ private fun InteractiveThroughputWaveform(
             }
 
             // Interactive floating tooltip pill: KB/s or MB/s only, simultaneous DL + UL when both active
-            selectedIdx?.let { idx ->
+            safeSelectedIdx?.let { idx ->
                 val sample = samples[idx]
                 val hasDl = sample.downloadBps > 0.0
                 val hasUl = sample.uploadBps > 0.0
@@ -741,7 +755,7 @@ private fun InteractiveThroughputWaveform(
                     hasUl -> ulColor.copy(alpha = 0.35f)
                     else -> colors.outlineVariant.copy(alpha = 0.45f)
                 }
-                val secText = String.format(Locale.ROOT, "+%.1fs", sample.elapsedMs / 1000.0)
+                val timeText = timeLabelFormatter(sample)
                 val stepX = if (samples.size > 1) chartSize.width.toFloat() / (samples.size - 1) else 0f
                 val targetX = (idx * stepX - tooltipSize.width / 2f).roundToInt()
                 val marginPx = with(density) { 6.dp.roundToPx() }
@@ -763,7 +777,7 @@ private fun InteractiveThroughputWaveform(
                         horizontalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
                         Text(
-                            text = secText,
+                            text = timeText,
                             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                             color = colors.onSurfaceVariant,
                             maxLines = 1,
@@ -818,6 +832,26 @@ private fun InteractiveThroughputWaveform(
             }
         }
 
+        if (xAxisLabels.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().height(15.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                xAxisLabels.forEach { label ->
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = colors.onSurfaceVariant.copy(alpha = 0.68f),
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+
         // Constant-height footer row so spacing above the action button NEVER jumps on hover
         Row(
             modifier = Modifier.fillMaxWidth().height(18.dp),
@@ -840,7 +874,7 @@ private fun InteractiveThroughputWaveform(
             Text(
                 text = when {
                     samples.size < 2 -> ""
-                    selectedIdx != null -> "再次点击收起"
+                    safeSelectedIdx != null -> "再次点击收起"
                     else -> "点击或拖动曲线查看速率"
                 },
                 style = MaterialTheme.typography.labelSmall,
@@ -856,6 +890,8 @@ private fun LiveTrafficMonitorCard(
     activeTransport: ConnectionMode?,
     connected: Boolean,
     network: NetworkState,
+    livePoints: List<LiveTrafficPoint>,
+    supported: Boolean,
 ) {
     val colors = MaterialTheme.colorScheme
     val dlColor = colors.primary
@@ -863,46 +899,46 @@ private fun LiveTrafficMonitorCard(
     val tier = resolveLinkQualityTier(connected, activeTransport, network)
     val accent = tier?.accentColor() ?: colors.outlineVariant
     var paused by rememberSaveable { mutableStateOf(false) }
-    var samples by remember { mutableStateOf<List<ThroughputSample>>(emptyList()) }
-    var sessionRx by remember { mutableLongStateOf(0L) }
-    var sessionTx by remember { mutableLongStateOf(0L) }
-    var supported by remember { mutableStateOf(true) }
+    var inspecting by remember { mutableStateOf(false) }
+    var window by rememberSaveable { mutableStateOf(LiveTrafficWindow.M1) }
+    var frozenPoints by remember { mutableStateOf<List<LiveTrafficPoint>?>(null) }
 
-    LaunchedEffect(paused) {
-        if (paused) return@LaunchedEffect
-        val uid = Process.myUid()
-        var lastRx = TrafficStats.getUidRxBytes(uid)
-        var lastTx = TrafficStats.getUidTxBytes(uid)
-        if (lastRx == TrafficStats.UNSUPPORTED.toLong() || lastTx == TrafficStats.UNSUPPORTED.toLong()) {
-            supported = false
-            return@LaunchedEffect
-        }
-        val startMs = System.currentTimeMillis()
-        var lastMs = startMs
-        while (true) {
-            delay(1000L)
-            val nowMs = System.currentTimeMillis()
-            val curRx = TrafficStats.getUidRxBytes(uid)
-            val curTx = TrafficStats.getUidTxBytes(uid)
-            val dtSec = ((nowMs - lastMs).coerceAtLeast(100L)) / 1000.0
-            val dRx = (curRx - lastRx).coerceAtLeast(0L)
-            val dTx = (curTx - lastTx).coerceAtLeast(0L)
-            lastRx = curRx
-            lastTx = curTx
-            lastMs = nowMs
-            sessionRx += dRx
-            sessionTx += dTx
-            val nextSample = ThroughputSample(
-                elapsedMs = nowMs - startMs,
-                phase = SpeedTestPhase.IDLE,
-                downloadBps = dRx / dtSec,
-                uploadBps = dTx / dtSec,
-            )
-            samples = (samples + nextSample).takeLast(40)
+    val freezeActive = paused || inspecting
+    LaunchedEffect(freezeActive) {
+        if (freezeActive) {
+            if (frozenPoints == null) frozenPoints = livePoints
+        } else {
+            frozenPoints = null
         }
     }
 
-    val latest = samples.lastOrNull()
+    val activeSource = if (freezeActive && frozenPoints != null) frozenPoints!! else livePoints
+    val view = remember(activeSource, window) {
+        buildLiveTrafficWindowView(activeSource, window)
+    }
+    val waveformSamples = remember(view.points) {
+        val baseTs = view.points.firstOrNull()?.timestampMs ?: 0L
+        view.points.map { pt ->
+            ThroughputSample(
+                elapsedMs = (pt.timestampMs - baseTs).coerceAtLeast(0L),
+                phase = SpeedTestPhase.IDLE,
+                downloadBps = pt.downloadBps,
+                uploadBps = pt.uploadBps,
+                timestampMs = pt.timestampMs,
+            )
+        }
+    }
+    val xAxisLabels = remember(view.points) {
+        if (view.points.size < 2) emptyList()
+        else {
+            val first = formatClockTime(view.points.first().timestampMs)
+            val mid = formatClockTime(view.points[view.points.size / 2].timestampMs)
+            val last = formatClockTime(view.points.last().timestampMs)
+            listOf(first, mid, last)
+        }
+    }
+    val latest = view.points.lastOrNull()
+
     FilewaySettingsCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(
@@ -952,6 +988,36 @@ private fun LiveTrafficMonitorCard(
                     color = colors.onSurfaceVariant,
                 )
             } else {
+                // 6-step time window selector matching TAK and the history card below
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.surfaceContainerHighest.copy(alpha = 0.55f))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    LiveTrafficWindow.entries.forEach { item ->
+                        val selected = window == item
+                        Box(
+                            modifier = Modifier.weight(1f)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(if (selected) colors.surface else Color.Transparent)
+                                .clickable(role = Role.Tab) { window = item }
+                                .padding(vertical = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = item.label,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                ),
+                                color = if (selected) colors.primary else colors.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Surface(
                         modifier = Modifier.weight(1f),
@@ -970,7 +1036,7 @@ private fun LiveTrafficMonitorCard(
                                 maxLines = 1,
                             )
                             Text(
-                                text = "累计 ${readableSize(sessionRx)}",
+                                text = "近${window.label} ${readableSize(view.windowRxBytes)}",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                 color = colors.onSurfaceVariant,
                                 maxLines = 1,
@@ -994,7 +1060,7 @@ private fun LiveTrafficMonitorCard(
                                 maxLines = 1,
                             )
                             Text(
-                                text = "累计 ${readableSize(sessionTx)}",
+                                text = "近${window.label} ${readableSize(view.windowTxBytes)}",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                 color = colors.onSurfaceVariant,
                                 maxLines = 1,
@@ -1003,11 +1069,18 @@ private fun LiveTrafficMonitorCard(
                     }
                 }
                 InteractiveThroughputWaveform(
-                    samples = samples,
+                    samples = waveformSamples,
                     dlColor = dlColor,
                     ulColor = ulColor,
-                    heightDp = 92.dp,
+                    heightDp = 96.dp,
                     modifier = Modifier.fillMaxWidth(),
+                    timeLabelFormatter = { sample ->
+                        if (sample.timestampMs > 0L) formatClockTime(sample.timestampMs)
+                        else String.format(Locale.ROOT, "+%.1fs", sample.elapsedMs / 1000.0)
+                    },
+                    xAxisLabels = xAxisLabels,
+                    resetSelectionKey = window,
+                    onSelectionChanged = { inspecting = it },
                 )
             }
         }
