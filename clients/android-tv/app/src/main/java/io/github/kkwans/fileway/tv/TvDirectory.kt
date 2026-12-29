@@ -3,8 +3,13 @@ package io.github.kkwans.fileway.tv
 import android.view.KeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -13,13 +18,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -78,7 +87,19 @@ internal fun TvDirectoryHeader(
     tools: @Composable RowScope.() -> Unit,
 ) {
     val dark = LocalTvRibbonDark.current
-    val palette = if (dark) TvRibbonColors.dark else TvRibbonColors.light
+    val palette = LocalTvPalette.current
+    val buttonStyle = LocalTvDisplay.current.buttonStyle
+    val barShape = RoundedCornerShape(10.dp)
+    val barBg = when (buttonStyle) {
+        TvButtonStyle.SOFT -> if (dark) Color(0xFF132227).copy(alpha = 0.72f) else Color.White.copy(alpha = 0.78f)
+        TvButtonStyle.SOLID -> if (dark) Color(0xFF17262B).copy(alpha = 0.94f) else Color.White.copy(alpha = 0.96f)
+        TvButtonStyle.MINIMAL -> if (dark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.04f)
+    }
+    val barBorder = when (buttonStyle) {
+        TvButtonStyle.SOFT -> if (dark) Color.White.copy(alpha = 0.12f) else Color(0xFF38515D).copy(alpha = 0.14f)
+        TvButtonStyle.SOLID -> if (dark) Color.White.copy(alpha = 0.18f) else Color(0xFF38515D).copy(alpha = 0.22f)
+        TvButtonStyle.MINIMAL -> Color.Transparent
+    }
     val title = when {
         state.search -> "搜索结果"
         hasParent -> state.path.substringAfterLast('/')
@@ -115,58 +136,112 @@ internal fun TvDirectoryHeader(
             Art.drawable.fileway_ic_arrow_back, onBack, Modifier.size(41.dp))
         if (segments.size > 1) {
             Row(
-                Modifier.weight(1f).horizontalScroll(rememberScrollState()).focusGroup().padding(horizontal = 4.dp),
+                Modifier.weight(1f)
+                    .height(41.dp)
+                    .clip(barShape)
+                    .background(barBg, barShape)
+                    .border(.75.dp, barBorder, barShape)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Icon(painterResource(Art.drawable.fileway_ic_folder), null,
-                    Modifier.padding(end = 4.dp).size(18.dp), tint = palette.secondary)
+                    Modifier.padding(start = 2.dp, end = 4.dp).size(18.dp), tint = palette.secondary)
                 segments.forEachIndexed { index, (label, dPath, wPath) ->
                     val isLast = index == segments.lastIndex
                     if (index > 0) {
-                        Text("›", color = palette.secondary.copy(alpha = .7f), fontSize = 15.sp,
+                        Text("›", color = palette.secondary.copy(alpha = .65f), fontSize = 15.sp,
                             modifier = Modifier.padding(horizontal = 2.dp))
                     }
-                    TvBrowseAction(
-                        { if (isLast) onLocation() else onAncestor(dPath, wPath) },
-                        Modifier.then(if (isLast) Modifier.focusRequester(location) else Modifier)
-                            .semantics { contentDescription = if (isLast) "当前位置 $label" else "跳转到 $label" },
-                        showFocusFill = false,
-                    ) {
-                        Text(
-                            label,
-                            Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                            fontSize = if (isLast) 17.sp else 14.5f.sp,
-                            fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (isLast) palette.accent else palette.text.copy(alpha = .85f),
-                            maxLines = 1,
-                            overflow = TextOverflow.MiddleEllipsis,
-                        )
-                    }
+                    TvBreadcrumbSegment(
+                        label = label,
+                        isLast = isLast,
+                        modifier = Modifier.then(if (isLast) Modifier.focusRequester(location) else Modifier),
+                        onClick = { if (isLast) onLocation() else onAncestor(dPath, wPath) },
+                    )
                 }
             }
         } else {
             val path = if (state.search) "${state.searchQuery} · ${state.searchScope.label}" else "根目录"
-            TvBrowseAction(onLocation, Modifier.weight(1f).focusRequester(location).semantics { contentDescription = "当前位置" }) {
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val wide = maxWidth > 190.dp
-                    val pathWidth = maxWidth * .5f
-                    Row(Modifier.height(41.dp).padding(horizontal = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(painterResource(Art.drawable.fileway_ic_folder), null, Modifier.size(18.dp), tint = palette.secondary)
-                        if (wide && state.search) {
-                            Text(path, Modifier.widthIn(max = pathWidth), fontSize = 15.sp, color = palette.text,
-                                maxLines = 1, overflow = TextOverflow.StartEllipsis)
-                            Text("›", color = palette.secondary, fontSize = 16.sp)
-                        }
-                        Text(title, Modifier.weight(1f), fontSize = 19.sp, fontWeight = FontWeight.Medium,
-                            color = palette.accent, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                    }
+            Row(
+                Modifier.weight(1f)
+                    .height(41.dp)
+                    .clip(barShape)
+                    .background(barBg, barShape)
+                    .border(.75.dp, barBorder, barShape)
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(painterResource(Art.drawable.fileway_ic_folder), null, Modifier.padding(start = 2.dp).size(18.dp), tint = palette.secondary)
+                if (state.search) {
+                    Text(path, Modifier.widthIn(max = 260.dp), fontSize = 14.5f.sp, color = palette.text.copy(alpha = .85f),
+                        maxLines = 1, overflow = TextOverflow.StartEllipsis)
+                    Text("›", color = palette.secondary.copy(alpha = .65f), fontSize = 15.sp)
                 }
+                TvBreadcrumbSegment(
+                    label = title,
+                    isLast = true,
+                    modifier = Modifier.focusRequester(location),
+                    onClick = onLocation,
+                )
             }
         }
         Row(Modifier.widthIn(max = LocalTvLayout.current.contentWidth * .58f).horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = tools)
+    }
+}
+
+@Composable
+private fun TvBreadcrumbSegment(
+    label: String,
+    isLast: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val active = LocalTvInteractive.current
+    val dark = LocalTvRibbonDark.current
+    val palette = LocalTvPalette.current
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val hovered by interaction.collectIsHoveredAsState()
+    val chipShape = RoundedCornerShape(7.dp)
+    Box(
+        modifier.height(29.dp)
+            .clip(chipShape)
+            .background(
+                when {
+                    focused && active -> palette.focus
+                    hovered && active -> if (dark) Color.White.copy(alpha = .12f) else Color.Black.copy(alpha = .07f)
+                    else -> Color.Transparent
+                },
+                chipShape,
+            )
+            .border(
+                width = if (focused && active) 1.5.dp else 0.dp,
+                color = if (focused && active) palette.focus else Color.Transparent,
+                shape = chipShape,
+            )
+            .hoverable(interaction, enabled = active)
+            .focusProperties { canFocus = active }
+            .semantics { contentDescription = if (isLast) "当前位置 $label" else "跳转到 $label" }
+            .clickable(interactionSource = interaction, indication = null, enabled = active, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            fontSize = if (isLast) 15.5f.sp else 14f.sp,
+            fontWeight = if (isLast || focused) FontWeight.SemiBold else FontWeight.Normal,
+            color = when {
+                focused && active -> if (dark) Color(0xFF0E1A1D) else palette.text
+                isLast -> palette.accent
+                else -> palette.text.copy(alpha = .82f)
+            },
+            maxLines = 1,
+            overflow = TextOverflow.MiddleEllipsis,
+        )
     }
 }
 
@@ -195,7 +270,7 @@ internal fun TvDirectoryRow(
 ) {
     var focused by remember { mutableStateOf(false) }
     val dark = LocalTvRibbonDark.current
-    val palette = if (dark) TvRibbonColors.dark else TvRibbonColors.light
+    val palette = LocalTvPalette.current
     val foreground = if (focused) palette.onPlay else palette.text
     val secondary = if (focused) foreground.copy(.83f) else palette.secondary
     val kind = file.mediaKind()
@@ -218,9 +293,7 @@ internal fun TvDirectoryRow(
     TvBrowseAction(open, modifier.onFocusChanged { focused = it.isFocused }, enabled,
         showFocusFill = false, onHold = details, longPressMillis = hold, directoryRow = true) {
         val fill = when {
-            focused && dark -> Modifier.background(remember {
-                Brush.horizontalGradient(listOf(Color(0xFFE2F5ED), Color(0xFFFBFFFD)))
-            }, rowShape)
+            focused && dark -> Modifier.background(palette.focus, rowShape)
             focused -> Modifier.background(palette.play, rowShape)
             selected -> Modifier.background(palette.selected, rowShape)
             else -> Modifier
@@ -255,7 +328,7 @@ internal fun TvDirectoryPreview(
     onOpen: () -> Unit, onDetails: () -> Unit, onLeft: () -> Unit,
 ) {
     val dark = LocalTvRibbonDark.current
-    val colors = if (dark) TvRibbonColors.dark else TvRibbonColors.light
+    val colors = LocalTvPalette.current
     val centered = LocalTvDisplay.current.fileGridTitleCenter
     val kind = file.mediaKind()
     val label = when {
@@ -291,21 +364,46 @@ internal fun TvDirectoryPreview(
         ) {
             Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 12.dp)) {
                 if (file.directory) {
+                    val bgBrush = remember(dark) {
+                        if (dark) Brush.linearGradient(
+                            listOf(Color(0xFF423B2D), Color(0xFF1F3035), Color(0xFF101E23))
+                        ) else Brush.linearGradient(
+                            listOf(Color(0xFFF6EFE0), Color(0xFFE7F0EE), Color(0xFFDCE8EA))
+                        )
+                    }
                     Box(
                         Modifier.fillMaxWidth().height(dynamicArtHeight)
                             .clip(previewShape)
-                            .background(remember {
-                                Brush.linearGradient(listOf(Color(0xFF282B23), Color(0xFF171E20)))
-                            })
-                            .border(.75.dp, Color.White.copy(alpha = .08f), previewShape),
+                            .background(bgBrush)
+                            .drawBehind {
+                                drawCircle(
+                                    brush = Brush.radialGradient(
+                                        listOf(
+                                            Color(if (dark) 0x3CEEC982 else 0x44E2B665),
+                                            Color.Transparent,
+                                        ),
+                                        center = Offset(size.width * 0.5f, size.height * 0.45f),
+                                        radius = size.minDimension * 0.72f,
+                                    ),
+                                )
+                            }
+                            .border(.75.dp, Color.White.copy(alpha = if (dark) .10f else .45f), previewShape),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(
-                            painterResource(Art.drawable.fileway_ic_folder_filled),
-                            null,
-                            Modifier.size(86.dp),
-                            tint = Color(0xFFE6B86A),
-                        )
+                        Box(
+                            Modifier.size(76.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Color(if (dark) 0x2AE9CA90 else 0x38E2B665))
+                                .border(.75.dp, Color(if (dark) 0x44F2D59A else 0x55CFA24C), RoundedCornerShape(18.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painterResource(Art.drawable.fileway_ic_folder_filled),
+                                null,
+                                Modifier.size(48.dp),
+                                tint = Color(if (dark) 0xFFEEC982 else 0xFFC58F2B),
+                            )
+                        }
                     }
                 } else {
                     Box(

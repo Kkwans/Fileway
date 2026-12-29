@@ -73,8 +73,27 @@ internal object TvRibbonColors {
         Color.White.copy(alpha = .145f))
     val lightSurfaces = TvSurfaceRoles(Color.White.copy(alpha = .78f), light.raised, lightSecondary,
         Color(0xFF38515D).copy(alpha = .15f))
+
+    fun palette(darkMode: Boolean, focusAccent: TvFocusAccent): io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayMediaColorRoles {
+        return if (darkMode) {
+            val f = Color(focusAccent.focusColorHex)
+            val a = Color(focusAccent.accentColorHex)
+            val s = Color(focusAccent.selectedBgHex)
+            dark.copy(focus = f, accent = a, selected = s, play = f)
+        } else {
+            val (fHex, aHex, sHex) = when (focusAccent) {
+                TvFocusAccent.MINT -> Triple(0xFF166452L, 0xFF165D51L, 0xFFD0E8DFL)
+                TvFocusAccent.MOON -> Triple(0xFF2A3D45L, 0xFF2C424CL, 0xFFDCE5E8L)
+                TvFocusAccent.MIST -> Triple(0xFF1F5A82L, 0xFF1D5378L, 0xFFD2E4F2L)
+                TvFocusAccent.JADE -> Triple(0xFF1A6B4AL, 0xFF185E42L, 0xFFCFE8DBL)
+                TvFocusAccent.CHAMPAGNE -> Triple(0xFF7A5D28L, 0xFF6B5022L, 0xFFEDE3CEL)
+            }
+            light.copy(focus = Color(fHex), accent = Color(aHex), selected = Color(sHex))
+        }
+    }
 }
 
+internal val LocalTvPalette = staticCompositionLocalOf { TvRibbonColors.dark }
 internal val LocalTvRibbonDark = staticCompositionLocalOf { true }
 internal val TvRibbonEasing = CubicBezierEasing(.2f, .72f, .17f, 1f)
 
@@ -112,12 +131,11 @@ internal fun TvRibbonAction(
 ) {
     val active = enabled && LocalTvInteractive.current
     val dark = LocalTvRibbonDark.current
-    val colors = if (dark) TvRibbonColors.dark else TvRibbonColors.light
+    val colors = LocalTvPalette.current
     val display = LocalTvDisplay.current
-    val focusAccent = display.focusAccent
-    val overlaySpec = display.resolvedOverlaySpec()
-    val accentColor = if (dark) Color(focusAccent.accentColorHex) else colors.accent
-    val focusColor = if (dark) Color(focusAccent.focusColorHex) else colors.focus
+    val buttonStyle = display.buttonStyle
+    val accentColor = colors.accent
+    val focusColor = colors.focus
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val hovered by interaction.collectIsHoveredAsState()
@@ -133,20 +151,28 @@ internal fun TvRibbonAction(
         else spring(dampingRatio = .74f, stiffness = 480f),
         label = "action-scale",
     )
-    val baseFillAlpha = if (overlaySpec.alpha < 0.94f) overlaySpec.alpha else LocalTvSurfaces.current.chrome.alpha
+    val restingFill = when (buttonStyle) {
+        TvButtonStyle.SOFT -> if (dark) Color(0xFF132227).copy(alpha = 0.72f) else Color.White.copy(alpha = 0.78f)
+        TvButtonStyle.SOLID -> if (dark) Color(0xFF17262B).copy(alpha = 0.94f) else Color.White.copy(alpha = 0.96f)
+        TvButtonStyle.MINIMAL -> if (dark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.04f)
+    }
+    val restingBorder = when (buttonStyle) {
+        TvButtonStyle.SOFT -> if (dark) Color.White.copy(alpha = 0.12f) else Color(0xFF38515D).copy(alpha = 0.14f)
+        TvButtonStyle.SOLID -> if (dark) Color.White.copy(alpha = 0.18f) else Color(0xFF38515D).copy(alpha = 0.22f)
+        TvButtonStyle.MINIMAL -> Color.Transparent
+    }
     val fill by animateColorAsState(
         targetValue = when {
-            !enabled -> if (quiet) Color.Transparent else colors.surface.copy(alpha = (baseFillAlpha * 0.85f).coerceIn(0.4f, 1f))
+            !enabled -> if (quiet) Color.Transparent else restingFill.copy(alpha = restingFill.alpha * 0.7f)
             pressed -> if (dark) accentColor else colors.selected
             focused -> if (dark) focusColor else colors.surface
             primary -> if (dark) {
-                if (hovered) accentColor.copy(alpha = (overlaySpec.alpha * 0.34f).coerceIn(0.24f, 0.48f))
-                else accentColor.copy(alpha = (overlaySpec.alpha * 0.24f).coerceIn(0.16f, 0.36f))
+                if (hovered) accentColor.copy(alpha = 0.34f) else accentColor.copy(alpha = 0.24f)
             } else colors.play
-            hovered -> colors.raised.copy(alpha = baseFillAlpha)
-            selected -> colors.selected.copy(alpha = baseFillAlpha)
+            hovered -> if (dark) Color(0xFF21363D).copy(alpha = 0.88f) else colors.raised
+            selected -> colors.selected
             quiet -> Color.Transparent
-            else -> LocalTvSurfaces.current.chrome.copy(alpha = baseFillAlpha)
+            else -> restingFill
         },
         animationSpec = tween(motion.duration(120), easing = TvRibbonEasing),
         label = "action-fill",
@@ -168,7 +194,7 @@ internal fun TvRibbonAction(
             primary && dark && enabled -> accentColor.copy(alpha = 0.56f)
             selected -> accentColor.copy(alpha = .55f)
             quiet -> Color.Transparent
-            else -> Color.White.copy(alpha = if (dark) overlaySpec.borderAlpha else .15f)
+            else -> restingBorder
         },
         animationSpec = tween(motion.duration(120), easing = TvRibbonEasing),
         label = "action-edge",
@@ -186,7 +212,7 @@ internal fun TvRibbonAction(
                 role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        val buttonShape = if (iconLabel != null) CircleShape else RoundedCornerShape(10.dp)
+        val buttonShape = if (iconLabel != null && quiet) CircleShape else RoundedCornerShape(10.dp)
         val geometry = when {
             iconLabel != null -> Modifier.wrapContentSize().size(41.5.dp)
             fillWidth -> Modifier.fillMaxWidth().wrapContentHeight().heightIn(min = 41.5.dp)
@@ -196,7 +222,7 @@ internal fun TvRibbonAction(
             .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
             .drawBehind {
                 if (focused && active && primary && dark) {
-                    val baseRadius = if (iconLabel != null) size.height / 2 else 10.dp.toPx()
+                    val baseRadius = if (iconLabel != null && quiet) size.height / 2 else 10.dp.toPx()
                     fun halo(outset: Float, color: Color) {
                         drawRoundRect(color, Offset(-outset, -outset),
                             Size(size.width + 2 * outset, size.height + 2 * outset),
@@ -209,10 +235,10 @@ internal fun TvRibbonAction(
             .clip(buttonShape)
             .background(fill, buttonShape)
             .then(
-                if (!quiet && !focused && dark && overlaySpec.sheenAlpha > 0f) {
+                if (!quiet && !focused && dark && buttonStyle == TvButtonStyle.SOLID) {
                     Modifier.background(
                         Brush.verticalGradient(
-                            0f to Color.White.copy(alpha = overlaySpec.sheenAlpha * 0.9f),
+                            0f to Color.White.copy(alpha = 0.06f),
                             0.45f to Color.Transparent,
                         ),
                         buttonShape,

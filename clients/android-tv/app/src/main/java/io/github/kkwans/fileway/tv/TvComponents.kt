@@ -88,11 +88,12 @@ private val TvTypography = Typography(
 
 @Composable fun TvTheme(dark: Boolean, media: Boolean = false, content: @Composable () -> Unit) {
     val immersive = dark || media
-    val palette = if (immersive) TvRibbonColors.dark else TvRibbonColors.light
+    val focusAccent = LocalTvDisplay.current.focusAccent
+    val palette = TvRibbonColors.palette(immersive, focusAccent)
     val surfaces = if (immersive) TvRibbonColors.darkSurfaces else TvRibbonColors.lightSurfaces
     val base = if (immersive) darkColorScheme() else lightColorScheme()
     val colors = base.copy(
-        primary = palette.accent, onPrimary = palette.onAccent,
+        primary = palette.focus, onPrimary = palette.onAccent,
         primaryContainer = palette.selected, onPrimaryContainer = palette.text,
         surfaceTint = palette.accent, border = palette.secondary, borderVariant = surfaces.outline,
         secondary = palette.accent, onSecondary = palette.onAccent,
@@ -102,8 +103,13 @@ private val TvTypography = Typography(
         surfaceVariant = palette.raised, onSurfaceVariant = palette.secondary,
     )
     MaterialTheme(colorScheme = colors, typography = TvTypography) {
-        CompositionLocalProvider(LocalContentColor provides palette.text, LocalTvSurfaces provides surfaces,
-            LocalTvRibbonDark provides immersive, content = content)
+        CompositionLocalProvider(
+            LocalContentColor provides palette.text,
+            LocalTvSurfaces provides surfaces,
+            LocalTvPalette provides palette,
+            LocalTvRibbonDark provides immersive,
+            content = content,
+        )
     }
 }
 
@@ -429,8 +435,8 @@ internal fun tvDate(value:String):String=runCatching {
 }.getOrDefault(value)
 
 
-@Composable internal fun TvToolbarAction(label:String,icon:Int,onClick:()->Unit,modifier:Modifier=Modifier,enabled:Boolean=true) {
-    TvRibbonAction(onClick, modifier, enabled, quiet = true, iconLabel = label) {
+@Composable internal fun TvToolbarAction(label:String,icon:Int,onClick:()->Unit,modifier:Modifier=Modifier,enabled:Boolean=true,quiet:Boolean=false) {
+    TvRibbonAction(onClick, modifier, enabled, quiet = quiet, iconLabel = label) {
         Icon(painterResource(icon), null, Modifier.size(21.dp))
     }
 }
@@ -449,8 +455,8 @@ internal fun tvDate(value:String):String=runCatching {
     val focused by interaction.collectIsFocusedAsState()
     val hovered by interaction.collectIsHoveredAsState()
     val dark = LocalTvRibbonDark.current
-    val palette = if (dark) TvRibbonColors.dark else TvRibbonColors.light
-    val focusFill = if (dark) Color(0xFFF6FBFA) else Color.White
+    val palette = LocalTvPalette.current
+    val focusFill = if (dark) palette.focus else Color.White
     val focusText = if (dark) Color(0xFF101D20) else palette.text
     val pressFill = if (dark) palette.accent else palette.selected
     val rowModifier = modifier.fillMaxWidth().heightIn(min = if (dense) 48.dp else 52.dp)

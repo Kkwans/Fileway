@@ -18,12 +18,19 @@ enum class TvFocusAccent(
     val label: String,
     val focusColorHex: Long,
     val accentColorHex: Long,
+    val selectedBgHex: Long,
 ) {
-    MINT("mint", "青碧", 0xFFD8FFF0, 0xFF64D6BB),
-    ICE("ice", "冰蓝", 0xFFD6EEFF, 0xFF68B8FF),
-    AMBER("amber", "琥珀", 0xFFFFECC8, 0xFFF0B95B),
-    CORAL("coral", "珊瑚", 0xFFFFDAD4, 0xFFF28477),
-    PURE("pure", "纯白", 0xFFFFFFFF, 0xFFE4EEF0),
+    MINT("mint", "霜青", 0xFFE6FFF5, 0xFF7AD6BE, 0xFF28423F),
+    MOON("moon", "月白", 0xFFF2F6F8, 0xFFB8CDD4, 0xFF2B3A40),
+    MIST("mist", "雾蓝", 0xFFE0F0FF, 0xFF7FB3D5, 0xFF243A4A),
+    JADE("jade", "松翠", 0xFFDCF6E8, 0xFF6BC29B, 0xFF234036),
+    CHAMPAGNE("champagne", "暖砂", 0xFFF6EFE0, 0xFFD2B783, 0xFF3A352A),
+}
+
+enum class TvButtonStyle(internal val key: String, val label: String) {
+    SOFT("soft", "轻雅通透"),
+    SOLID("solid", "深邃质感"),
+    MINIMAL("minimal", "极简轻盈"),
 }
 
 enum class TvOverlayStyle(internal val key: String, val label: String) {
@@ -94,6 +101,7 @@ data class TvDisplayPreferences(
     val backdropBlurMode: TvBackdropBlurMode = TvBackdropBlurMode.OFF,
     val photoColumns: Int = 4,
     val photoViewMode: TvPhotoViewMode = TvPhotoViewMode.GRID,
+    val buttonStyle: TvButtonStyle = TvButtonStyle.SOFT,
 ) {
     internal fun resolvedOverlaySpec(): TvOverlaySurfaceSpec {
         val scrim = backdropScrimMode.alpha
@@ -149,6 +157,7 @@ data class TvDisplayPreferences(
             focusAccent = focusAccent,
             photoColumns = photoColumns,
             photoViewMode = photoViewMode,
+            buttonStyle = buttonStyle,
         )
 
     internal fun saveTo(store: SharedPreferences) {
@@ -180,6 +189,7 @@ data class TvDisplayPreferences(
             .putString(BACKDROP_BLUR_MODE, backdropBlurMode.key)
             .putInt(PHOTO_COLUMNS, photoColumns)
             .putString(PHOTO_VIEW_MODE, photoViewMode.key)
+            .putString(BUTTON_STYLE, buttonStyle.key)
             .apply()
     }
 
@@ -211,6 +221,7 @@ data class TvDisplayPreferences(
         private const val BACKDROP_BLUR_MODE = "ui_backdrop_blur_mode"
         private const val PHOTO_COLUMNS = "ui_photo_columns"
         private const val PHOTO_VIEW_MODE = "ui_photo_view_mode"
+        private const val BUTTON_STYLE = "ui_button_style"
 
         fun restore(values: Map<String, *>): TvDisplayPreferences {
             val defaults = TvDisplayPreferences()
@@ -240,8 +251,14 @@ data class TvDisplayPreferences(
                 overlayBlurDp = values[OVERLAY_BLUR_DP] as? Int ?: defaults.overlayBlurDp,
                 themeMode = TvThemeMode.entries.find { it.key == values[THEME_MODE] }
                     ?: defaults.themeMode,
-                focusAccent = TvFocusAccent.entries.find { it.key == values[FOCUS_ACCENT] }
-                    ?: defaults.focusAccent,
+                focusAccent = when (values[FOCUS_ACCENT] as? String) {
+                    "mint", "coral" -> TvFocusAccent.MINT
+                    "moon", "pure" -> TvFocusAccent.MOON
+                    "mist", "ice" -> TvFocusAccent.MIST
+                    "jade" -> TvFocusAccent.JADE
+                    "champagne", "amber" -> TvFocusAccent.CHAMPAGNE
+                    else -> defaults.focusAccent
+                },
                 backdropScrimMode = TvBackdropScrimMode.entries.find { it.key == values[BACKDROP_SCRIM_MODE] }
                     ?: defaults.backdropScrimMode,
                 backdropBlurMode = TvBackdropBlurMode.entries.find { it.key == values[BACKDROP_BLUR_MODE] }
@@ -249,6 +266,8 @@ data class TvDisplayPreferences(
                 photoColumns = values[PHOTO_COLUMNS] as? Int ?: defaults.photoColumns,
                 photoViewMode = TvPhotoViewMode.entries.find { it.key == values[PHOTO_VIEW_MODE] }
                     ?: defaults.photoViewMode,
+                buttonStyle = TvButtonStyle.entries.find { it.key == values[BUTTON_STYLE] }
+                    ?: defaults.buttonStyle,
             ).normalized()
         }
     }

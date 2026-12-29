@@ -1,5 +1,6 @@
 package io.github.kkwans.fileway.tv.medialibrary
 
+import io.github.kkwans.fileway.tv.LocalTvPalette
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -110,7 +111,7 @@ internal val LocalMediaColors = staticCompositionLocalOf { TvRibbonColors.dark }
 @Composable
 fun TvMediaTheme(dark: Boolean = true, content: @Composable () -> Unit) {
     TvTheme(dark) {
-        CompositionLocalProvider(LocalMediaColors provides if (dark) TvRibbonColors.dark else TvRibbonColors.light,
+        CompositionLocalProvider(LocalMediaColors provides LocalTvPalette.current,
             content = content)
     }
 }

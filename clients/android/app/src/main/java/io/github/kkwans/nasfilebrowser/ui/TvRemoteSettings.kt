@@ -130,7 +130,7 @@ private fun TvSettingsIndex(
     val cache = snapshot.content.optJSONObject("cache")
     val updates = snapshot.content.optJSONObject("updates")
     val hasInterface = listOf("dark", "gridColumns", "safePercent", "fontPercent", "hideHashFolders", "castAvatarCircle").any(preferences::has)
-    val hasMotion = listOf("motionMode", "speedPercent", "focusPercent", "fadeBackground", "rotateHome", "transparency", "overlayStyle", "overlayOpacityPercent", "overlayBlurDp", "backdropScrimMode", "backdropBlurMode").any(preferences::has)
+    val hasMotion = listOf("motionMode", "speedPercent", "focusPercent", "fadeBackground", "rotateHome", "transparency", "overlayStyle", "buttonStyle", "overlayOpacityPercent", "overlayBlurDp", "backdropScrimMode", "backdropBlurMode").any(preferences::has)
     val hasPlayback = hud.modern || hud.clockAlways != null || hud.speedAlways != null ||
         listOf("seekStepSeconds", "detailsHoldMillis", "controlsTimeoutSeconds", "pauseInfoMode", "decoder").any(preferences::has)
     val hasCache = cache != null && cache.length() > 0
@@ -322,7 +322,7 @@ private fun TvSettingsDetailPage(
                             if (preferences.has("overlayStyle")) {
                                 choices(
                                     "overlayStyle",
-                                    "弹窗与按钮材质",
+                                    "弹窗浮层材质",
                                     listOf(
                                         "solid" to "深邃不透明",
                                         "translucent" to "轻盈透光",
@@ -334,6 +334,17 @@ private fun TvSettingsDetailPage(
                                 if (currentStyle == "custom") {
                                     slider("overlayOpacityPercent", "表面不透明度", 11..20, "%", 5)
                                 }
+                            }
+                            if (preferences.has("buttonStyle")) {
+                                choices(
+                                    "buttonStyle",
+                                    "按钮样式",
+                                    listOf(
+                                        "soft" to "轻雅通透",
+                                        "solid" to "深邃质感",
+                                        "minimal" to "极简轻盈",
+                                    ),
+                                )
                             } else {
                                 toggle("transparency", "面板透明效果", true)
                             }

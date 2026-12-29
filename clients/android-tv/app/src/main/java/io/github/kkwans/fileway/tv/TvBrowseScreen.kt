@@ -288,13 +288,13 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
                             onBack = { backFromPage() }, onLocation = { locationOpen = true },
                             onDown = { restoreRequest++ },
                             onAncestor = model::browseAncestor) {
-                            TvToolbarAction("在文件中搜索", Art.drawable.fileway_ic_search, { searchOpen = true },
-                                Modifier.size(41.dp).focusRequester(searchFocus))
                             TvRibbonAction({ sortOpen = true }, Modifier.height(41.dp).focusRequester(sortFocus)) {
                                 Icon(painterResource(Art.drawable.fileway_ic_sort), null, Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(order.label, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
                             }
+                            TvToolbarAction("在文件中搜索", Art.drawable.fileway_ic_search, { searchOpen = true },
+                                Modifier.size(41.dp).focusRequester(searchFocus))
                             TvToolbarAction(if (state.grid) "切换列表" else "切换网格",
                                 if (state.grid) Art.drawable.fileway_ic_layout_list else Art.drawable.fileway_ic_layout_cover,
                                 model::toggleLayout, Modifier.size(41.dp))

@@ -75,7 +75,7 @@ internal fun TvRibbon(
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = layout.horizontal)
         .padding(top = layout.vertical).height(43.dp)) {
         val tabWidth = ((maxWidth - 282.dp) / 5).coerceIn(46.dp, 63.dp)
-        val palette = if (dark) TvRibbonColors.dark else TvRibbonColors.light
+        val palette = LocalTvPalette.current
         val tint = if (dark) Color.White else TvRibbonColors.lightText
         val pill = if (dark) Brush.linearGradient(listOf(Color(0x871C2A2D), Color(0x6B0B161C)))
             else Brush.linearGradient(listOf(Color(0xDDFFFFFF), Color(0xBBDCEBE8)))
@@ -123,7 +123,7 @@ private fun RibbonItem(
     modifier: Modifier,
 ) {
     val dark = LocalTvRibbonDark.current
-    val palette = if (dark) TvRibbonColors.dark else TvRibbonColors.light
+    val palette = LocalTvPalette.current
     val icon = when (destination) {
         TvDestination.SEARCH -> Art.drawable.fileway_ic_search
         TvDestination.HISTORY -> Art.drawable.fileway_ic_history

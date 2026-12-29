@@ -214,6 +214,7 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
                 .put("homeRotateSeconds", ui.display.homeRotateSeconds)
                 .put("transparency", ui.display.transparency)
                 .put("overlayStyle", ui.display.overlayStyle.key)
+                .put("buttonStyle", ui.display.buttonStyle.key)
                 .put("overlayOpacityPercent", ui.display.overlayOpacityPercent)
                 .put("overlayBlurDp", ui.display.overlayBlurDp)
                 .put("themeMode", ui.display.themeMode.key)
@@ -435,6 +436,11 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
                         overlayStyle = style,
                         transparency = style != TvOverlayStyle.SOLID,
                     ))
+                }
+                "buttonStyle" -> {
+                    val style = TvButtonStyle.entries.firstOrNull { it.key == p.getString("value") }
+                        ?: error("不支持此按钮样式")
+                    model.setDisplayPreferences(model.state.value.display.copy(buttonStyle = style))
                 }
                 "overlayOpacityPercent" -> {
                     val value = p.getInt("value")

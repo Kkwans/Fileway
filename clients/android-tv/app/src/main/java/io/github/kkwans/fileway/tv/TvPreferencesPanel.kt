@@ -245,7 +245,7 @@ internal fun TvPreferencesPanel(
                         model.setDisplayPreferences(display.copy(homeRotateSeconds = it))
                     })
                     val overlayLabels = remember { TvOverlayStyle.entries.associateWith { it.label } }
-                    PreferenceChoices(overlayLabels, display.overlayStyle, remember { FocusRequester() }, title = "弹窗与按钮材质") {
+                    PreferenceChoices(overlayLabels, display.overlayStyle, remember { FocusRequester() }, title = "弹窗浮层材质") {
                         model.setDisplayPreferences(display.copy(
                             overlayStyle = it,
                             transparency = it != TvOverlayStyle.SOLID,
@@ -255,6 +255,10 @@ internal fun TvPreferencesPanel(
                         PreferenceSlider("表面不透明度", display.overlayOpacityPercent, 55..100 step 5, "%", done, save = {
                             model.setDisplayPreferences(display.copy(overlayOpacityPercent = it, transparency = it < 95))
                         })
+                    }
+                    val buttonStyleLabels = remember { TvButtonStyle.entries.associateWith { it.label } }
+                    PreferenceChoices(buttonStyleLabels, display.buttonStyle, remember { FocusRequester() }, title = "按钮样式") {
+                        model.setDisplayPreferences(display.copy(buttonStyle = it))
                     }
                     val scrimLabels = remember { TvBackdropScrimMode.entries.associateWith { it.label } }
                     PreferenceChoices(scrimLabels, display.backdropScrimMode, remember { FocusRequester() }, title = "弹窗背景遮罩") {
@@ -298,7 +302,7 @@ private fun PreferencePreview(model: TvModel, state: TvState, section: TvSetting
     val prefs = LocalTvDisplay.current
     val policy = LocalTvMotion.current
     val dark = LocalTvRibbonDark.current
-    val colors = if (dark) TvRibbonColors.dark else TvRibbonColors.light
+    val colors = LocalTvPalette.current
     val motion = section == TvSettingsSection.MOTION
     val title = when {
         motion -> modeLabels.getValue(prefs.motionMode)
@@ -478,7 +482,7 @@ private fun <T : Enum<T>> PreferenceChoices(
     onPreview: ((T?) -> Unit)? = null, onSelect: (T) -> Unit,
 ) {
     val dark = LocalTvRibbonDark.current
-    val colors = if (dark) TvRibbonColors.dark else TvRibbonColors.light
+    val colors = LocalTvPalette.current
     val enabled = LocalTvInteractive.current
     val trackShape = RoundedCornerShape(10.dp)
     val thumbShape = RoundedCornerShape(7.dp)
@@ -551,7 +555,19 @@ private fun <T : Enum<T>> PreferenceChoices(
                         disabledContentColor = colors.secondary,
                     ),
                 ) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Row(
+                        Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (mode is TvFocusAccent) {
+                            Box(
+                                Modifier.size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(mode.focusColorHex))
+                                    .border(.75.dp, if (focused) Color(0x550E1A1D) else Color.White.copy(alpha = .32f), CircleShape),
+                            )
+                        }
                         Text(
                             label,
                             style = tvTextStyle(13.5f, 18f, if (checked || focused) FontWeight.Medium else FontWeight.Normal),
@@ -597,9 +613,9 @@ private fun PreferenceSwitch(
 ) {
     val enabled = LocalTvInteractive.current
     val dark = LocalTvRibbonDark.current
-    val colors = if (dark) TvRibbonColors.dark else TvRibbonColors.light
-    val accent = if (dark) Color(LocalTvDisplay.current.focusAccent.accentColorHex) else colors.accent
-    val focusColor = if (dark) Color(LocalTvDisplay.current.focusAccent.focusColorHex) else colors.focus
+    val colors = LocalTvPalette.current
+    val accent = colors.accent
+    val focusColor = colors.focus
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val hovered by interaction.collectIsHoveredAsState()
@@ -655,7 +671,7 @@ private fun PreferenceSlider(
     save: (Int) -> Unit, format: ((Int) -> String)? = null,
 ) {
     val enabled = LocalTvInteractive.current
-    val colors = if (LocalTvRibbonDark.current) TvRibbonColors.dark else TvRibbonColors.light
+    val colors = LocalTvPalette.current
     var focused by remember { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()

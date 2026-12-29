@@ -644,7 +644,7 @@ private fun TvSettingsSidebarItem(
 ) {
     val active = LocalTvInteractive.current
     val dark = LocalTvRibbonDark.current
-    val colors = if (dark) TvRibbonColors.dark else TvRibbonColors.light
+    val colors = LocalTvPalette.current
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val hovered by interaction.collectIsHoveredAsState()
@@ -652,7 +652,7 @@ private fun TvSettingsSidebarItem(
     val shape = if (compact) CircleShape else RoundedCornerShape(10.dp)
     val fill = when {
         pressed -> if (dark) colors.accent else colors.selected
-        focused -> if (dark) Color(0xFFF6FBFA) else colors.surface
+        focused -> if (dark) colors.focus else colors.surface
         hovered -> colors.raised
         selected -> colors.selected
         else -> Color.Transparent
