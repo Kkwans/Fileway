@@ -156,6 +156,7 @@ import kotlinx.coroutines.launch
                                 UpdateStatusBlock(
                                     state = state,
                                     showChecking = showChecking,
+                                    showVerifying = showVerifying,
                                     select = { id ->
                                         selectedTag = state.choices.firstOrNull { it.asset.id == id }?.release?.tag
                                         select(id)
@@ -164,7 +165,6 @@ import kotlinx.coroutines.launch
                                 )
                                 UpdateActionButtonsBlock(
                                     state = state,
-                                    showVerifying = showVerifying,
                                     check = {
                                         if (selectedTag == null && candidate != null) selectedTag = candidate.tag
                                         check()
@@ -491,7 +491,6 @@ private fun releaseHeadlineSummary(release: AppRelease?): String {
 
 @Composable private fun UpdateActionButtonsBlock(
     state: UpdateState,
-    showVerifying: Boolean,
     check: () -> Unit,
     download: () -> Unit,
     cancel: () -> Unit,
@@ -526,10 +525,6 @@ private fun releaseHeadlineSummary(release: AppRelease?): String {
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth().height(44.dp),
                 ) {
-                    if (showVerifying) {
-                        CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                        Spacer(Modifier.width(8.dp))
-                    }
                     Text("安装更新")
                 }
                 FilewayTextButton(onClick = cancel, enabled = !verifying, modifier = Modifier.heightIn(min = 38.dp)) {
@@ -560,6 +555,7 @@ private fun releaseHeadlineSummary(release: AppRelease?): String {
 @Composable private fun UpdateStatusBlock(
     state: UpdateState,
     showChecking: Boolean,
+    showVerifying: Boolean,
     select: (Long) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -572,6 +568,17 @@ private fun releaseHeadlineSummary(release: AppRelease?): String {
                     .height(3.dp)
                     .clip(CircleShape)
                     .semantics { contentDescription = "检查更新进度" },
+                color = colors.primary,
+                trackColor = colors.outlineVariant.copy(alpha = 0.45f),
+            )
+        }
+        UpdatePhase.VERIFYING -> if (showVerifying) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(CircleShape)
+                    .semantics { contentDescription = "核对安装包进度" },
                 color = colors.primary,
                 trackColor = colors.outlineVariant.copy(alpha = 0.45f),
             )
