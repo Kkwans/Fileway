@@ -18,12 +18,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -375,35 +373,15 @@ internal fun TvDirectoryPreview(
                         Modifier.fillMaxWidth().height(dynamicArtHeight)
                             .clip(previewShape)
                             .background(bgBrush)
-                            .drawBehind {
-                                drawCircle(
-                                    brush = Brush.radialGradient(
-                                        listOf(
-                                            Color(if (dark) 0x3CEEC982 else 0x44E2B665),
-                                            Color.Transparent,
-                                        ),
-                                        center = Offset(size.width * 0.5f, size.height * 0.45f),
-                                        radius = size.minDimension * 0.72f,
-                                    ),
-                                )
-                            }
                             .border(.75.dp, Color.White.copy(alpha = if (dark) .10f else .45f), previewShape),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Box(
-                            Modifier.size(76.dp)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(Color(if (dark) 0x2AE9CA90 else 0x38E2B665))
-                                .border(.75.dp, Color(if (dark) 0x44F2D59A else 0x55CFA24C), RoundedCornerShape(18.dp)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                painterResource(Art.drawable.fileway_ic_folder_filled),
-                                null,
-                                Modifier.size(48.dp),
-                                tint = Color(if (dark) 0xFFEEC982 else 0xFFC58F2B),
-                            )
-                        }
+                        Icon(
+                            painterResource(Art.drawable.fileway_ic_folder_filled),
+                            null,
+                            Modifier.size(74.dp),
+                            tint = Color(if (dark) 0xFFEEC982 else 0xFFC58F2B),
+                        )
                     }
                 } else {
                     Box(

@@ -116,6 +116,11 @@ class TvModel(application: Application) : AndroidViewModel(application) {
     private var visibleHideHashFolders = true
     private var visibleCache = emptyList<ResourceRef>()
     internal val photoCovers = TvPhotoCovers()
+    private val photoSourcesStore by lazy {
+        TvPhotoSourcesStore(getApplication<Application>().getSharedPreferences("fileway_tv_photo_sources", Application.MODE_PRIVATE))
+    }
+    private val mutablePhotoSources = MutableStateFlow(TvPhotoSourcesState())
+    internal val photoSources: StateFlow<TvPhotoSourcesState> = mutablePhotoSources.asStateFlow()
     private var navigationJob: Job? = null
     private var navigationRevision = 0L
     private enum class DirectoryTransition { ENTER, BACK, SWITCH_ROUTE, FROM_SOURCE, REFRESH }
@@ -304,6 +309,8 @@ class TvModel(application: Application) : AndroidViewModel(application) {
         context = bound
         updates.bind(bound)
         api.persistTokens { token -> check(store.refreshToken(profile, account, token)) { "登录来源已变化" } }
+        photoCovers.clear()
+        mutablePhotoSources.value = photoSourcesStore.load(bound.owner)
         favorites.bind(bound); recentAccess.bind(bound)
         mutable.update { it.copy(connected = true, restoring = false, busy = false, profile = profile, route = TvRoute.HOME, path = "/", wirePath = "/", files = emptyList(), search = false, searchQuery = "", searchDone = false, error = null, rootEntries=directoryFiles(root),recentPlayback = emptyList()) }
         sessionJob = viewModelScope.launch { api.observeSessionState().collect { health ->
@@ -890,6 +897,58 @@ class TvModel(application: Application) : AndroidViewModel(application) {
         media.openHandoff(file,start)
     }
     fun toggleFavorite(file: ResourceRef) { favorites.favorite(file)?.let { favorites.remove(it) } ?: favorites.add(file) }
+    internal fun toggleMarkedAlbum(file: ResourceRef) {
+        if (!file.directory) return
+        val owner = context?.owner ?: return
+        val cur = mutablePhotoSources.value
+        val existing = cur.markedAlbums.any { it.wirePath == file.wirePath || it.path == file.path }
+        val next = if (existing) {
+            cur.markedAlbums.filterNot { it.wirePath == file.wirePath || it.path == file.path }
+        } else {
+            cur.markedAlbums + TvPhotoSourceEntry(file.path, file.wirePath, file.name)
+        }
+        photoSourcesStore.saveConfig(owner, next, cur.customRoots, invalidateScan = true)
+        mutablePhotoSources.value = cur.copy(markedAlbums = next, hasScanned = false)
+        mutable.update { it.copy(notice = if (existing) "已取消相册标记" else "已标记为相册") }
+    }
+    internal fun toggleCustomPhotoRoot(file: ResourceRef) {
+        if (!file.directory) return
+        val owner = context?.owner ?: return
+        val cur = mutablePhotoSources.value
+        val existing = cur.customRoots.any { it.wirePath == file.wirePath || it.path == file.path }
+        val next = if (existing) {
+            cur.customRoots.filterNot { it.wirePath == file.wirePath || it.path == file.path }
+        } else {
+            cur.customRoots + TvPhotoSourceEntry(file.path, file.wirePath, file.name)
+        }
+        photoSourcesStore.saveConfig(owner, cur.markedAlbums, next, invalidateScan = true)
+        mutablePhotoSources.value = cur.copy(customRoots = next, hasScanned = false)
+        mutable.update { it.copy(notice = if (existing) "已移除相册源目录" else "已设为相册源目录") }
+    }
+    internal fun removeMarkedAlbum(entry: TvPhotoSourceEntry) {
+        val owner = context?.owner ?: return
+        val cur = mutablePhotoSources.value
+        val next = cur.markedAlbums.filterNot { it.wirePath == entry.wirePath || it.path == entry.path }
+        photoSourcesStore.saveConfig(owner, next, cur.customRoots, invalidateScan = true)
+        mutablePhotoSources.value = cur.copy(markedAlbums = next, hasScanned = false)
+    }
+    internal fun removeCustomPhotoRoot(entry: TvPhotoSourceEntry) {
+        val owner = context?.owner ?: return
+        val cur = mutablePhotoSources.value
+        val next = cur.customRoots.filterNot { it.wirePath == entry.wirePath || it.path == entry.path }
+        photoSourcesStore.saveConfig(owner, cur.markedAlbums, next, invalidateScan = true)
+        mutablePhotoSources.value = cur.copy(customRoots = next, hasScanned = false)
+    }
+    internal fun updateCachedPhotoAlbums(owner: String, albums: List<TvCachedPhotoAlbum>) {
+        if (context?.owner != owner) return
+        photoSourcesStore.saveCachedAlbums(owner, albums)
+        mutablePhotoSources.value = mutablePhotoSources.value.copy(cachedAlbums = albums, hasScanned = true)
+    }
+    internal fun invalidatePhotoScanCache() {
+        val owner = context?.owner ?: return
+        photoSourcesStore.invalidateScan(owner)
+        mutablePhotoSources.value = mutablePhotoSources.value.copy(hasScanned = false)
+    }
     fun anchorKey() = "${context?.owner}/${state.value.route}/${state.value.wirePath}/${state.value.searchQuery}"
     fun anchor() = anchors[anchorKey()] ?: TvAnchor()
     fun rememberAnchor(key: String, index: Int, offset: Int) { anchors[anchorKey()] = TvAnchor(key, index, offset, state.value.sortAscending, state.value.grid) }
@@ -968,6 +1027,7 @@ class TvModel(application: Application) : AndroidViewModel(application) {
         shell.reset()
         tabDirectories.clear()
         photoCovers.clear()
+        mutablePhotoSources.value = TvPhotoSourcesState()
         openRequest++
         authenticationJob?.cancel(); cancelNavigation(); failedDirectory = null; sessionJob?.cancel(); recentJob?.cancel();sessionRecoveryJob?.cancel(); generation++
         stack.clear(); directoryOrigin = null; settingsOrigin = null; anchors.clear()

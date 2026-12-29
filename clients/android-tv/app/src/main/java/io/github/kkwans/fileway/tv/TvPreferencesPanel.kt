@@ -606,62 +606,27 @@ private fun PlaybackIndicators(model: TvModel, state: TvState, done: () -> Unit)
 
 private enum class TvGridAlignChoice { CENTER, START }
 
+private enum class TvToggleChoice(val enabled: Boolean, val label: String) {
+    ON(true, "开启"),
+    OFF(false, "关闭"),
+}
+
 @Composable
 private fun PreferenceSwitch(
     label: String, checked: Boolean, modifier: Modifier = Modifier,
     divider: Boolean = true, change: (Boolean) -> Unit,
 ) {
-    val enabled = LocalTvInteractive.current
-    val dark = LocalTvRibbonDark.current
-    val colors = LocalTvPalette.current
-    val accent = colors.accent
-    val focusColor = colors.focus
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    val hovered by interaction.collectIsHoveredAsState()
-    val motion = LocalTvMotion.current
-    val rowBg by animateColorAsState(
-        if (focused || hovered) colors.selected.copy(alpha = if (dark) .75f else .9f) else Color.Transparent,
-        tween(motion.duration(110), easing = TvRibbonEasing),
-        label = "switch-row-bg",
-    )
-    Row(
-        modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .then(if (divider) Modifier.preferenceRule() else Modifier)
-            .hoverable(interaction, enabled)
-            .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Switch) {
-                change(!checked)
-            }
-            .semantics {
-                role = Role.Switch
-                toggleableState = ToggleableState(checked)
-                stateDescription = if (checked) "开启" else "关闭"
-            }
-            .background(rowBg, TvShape)
-            .border(1.5.dp, if (focused) focusColor.copy(alpha = .75f) else Color.Transparent, TvShape)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(
-            label,
-            Modifier.weight(1f),
-            style = tvTextStyle(16, 24),
-            color = if (focused) colors.text else colors.text.copy(alpha = .92f),
+    val choices = remember { mapOf(TvToggleChoice.ON to TvToggleChoice.ON.label, TvToggleChoice.OFF to TvToggleChoice.OFF.label) }
+    val current = if (checked) TvToggleChoice.ON else TvToggleChoice.OFF
+    Box(modifier) {
+        PreferenceChoices(
+            choices = choices,
+            selected = current,
+            selectedFocus = remember { FocusRequester() },
+            title = label,
+            divider = divider,
+            onSelect = { change(it.enabled) },
         )
-        Box(
-            Modifier.size(42.dp, 24.dp)
-                .background(if (checked) accent else colors.secondary.copy(alpha = .35f), CircleShape)
-                .border(
-                    width = if (focused) 2.dp else 1.dp,
-                    color = if (focused) focusColor else Color.White.copy(alpha = if (checked) .35f else .2f),
-                    shape = CircleShape,
-                )
-                .padding(3.dp),
-            contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
-        ) {
-            Box(Modifier.size(18.dp).background(if (checked) Color(0xFF0E1A1D) else Color.White.copy(alpha = .92f), CircleShape))
-        }
     }
 }
 

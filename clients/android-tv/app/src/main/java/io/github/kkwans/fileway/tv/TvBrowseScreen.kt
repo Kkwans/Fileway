@@ -92,6 +92,7 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
     onMediaPersonal: (() -> Unit)? = null, onMediaDownloads: (() -> Unit)? = null) {
     val state by model.state.collectAsStateWithLifecycle()
     val favorites by model.favorites.state.collectAsStateWithLifecycle()
+    val photoSources by model.photoSources.collectAsStateWithLifecycle()
     val recent by model.recentAccess.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val bodyFocus = remember { FocusRequester() }
@@ -460,6 +461,26 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
                         item {
                             TvOptionRow(if (favorite) "取消收藏" else "加入收藏", { model.toggleFavorite(file) },
                                 icon = Art.drawable.fileway_ic_bookmark, selected = favorite, enabled = !favorites.changing)
+                        }
+                        if (file.directory) {
+                            val markedAlbum = photoSources.markedAlbums.any { it.wirePath == file.wirePath || it.path == file.path }
+                            val customRoot = photoSources.customRoots.any { it.wirePath == file.wirePath || it.path == file.path }
+                            item {
+                                TvOptionRow(
+                                    if (markedAlbum) "取消相册标记" else "标记为相册",
+                                    { model.toggleMarkedAlbum(file) },
+                                    icon = Art.drawable.fileway_ic_image,
+                                    selected = markedAlbum,
+                                )
+                            }
+                            item {
+                                TvOptionRow(
+                                    if (customRoot) "移除相册源目录" else "设为相册源目录",
+                                    { model.toggleCustomPhotoRoot(file) },
+                                    icon = Art.drawable.fileway_ic_folder,
+                                    selected = customRoot,
+                                )
+                            }
                         }
                     }
                 }
