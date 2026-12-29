@@ -1361,17 +1361,21 @@ fun TvThumbnail(
                     val ext = file.name.substringAfterLast('.', "").uppercase().takeIf { it.length in 2..4 }
                     TvVideoFallbackArtwork(Modifier.fillMaxSize(), badge = ext, compact = !large)
                 } else if (file.directory) {
+                    val dark = LocalTvRibbonDark.current
                     Box(
                         Modifier.fillMaxSize().background(
-                            Brush.verticalGradient(listOf(Color(0xFF272A22), Color(0xFF161D1F)))
+                            Brush.verticalGradient(
+                                if (dark) listOf(Color(0xFF21323A), Color(0xFF142229))
+                                else listOf(Color(0xFFE8F0F2), Color(0xFFDCE7EA))
+                            )
                         ),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            painterResource(Art.drawable.fileway_ic_folder_filled),
+                            painterResource(Art.drawable.fileway_ic_folder),
                             null,
-                            Modifier.size(if (large) 88.dp else 68.dp),
-                            tint = Color(0xFFE6B86A),
+                            Modifier.size(if (large) 92.dp else 74.dp),
+                            tint = if (dark) Color(0xFF8AB5BF) else Color(0xFF3E6F7D),
                         )
                     }
                 } else {

@@ -1,19 +1,27 @@
 package io.github.kkwans.fileway.tv
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.*
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
@@ -177,19 +185,30 @@ internal fun TvPersonalScreen(
                     }
                 }
                 val gap = if (music) 3.dp else 15.dp
+                val dark = LocalTvRibbonDark.current
+                val display = LocalTvDisplay.current
+                val colors = MaterialTheme.colorScheme
+                val focusColor = if (dark) Color(display.focusAccent.focusColorHex) else colors.primary
+                val centered = display.fileGridTitleCenter
+                val thumbShape = RoundedCornerShape(9.dp)
                 LazyVerticalGrid(GridCells.Fixed(columns), state = grid, modifier = Modifier.weight(1f).fillMaxHeight()
                     .background(if (music) LocalTvSurfaces.current.chrome else Color.Transparent, RoundedCornerShape(18.dp)),
-                    contentPadding = PaddingValues(if (music) 9.dp else 5.dp), horizontalArrangement = Arrangement.spacedBy(gap),
+                    contentPadding = PaddingValues(if (music) 9.dp else 10.dp), horizontalArrangement = Arrangement.spacedBy(gap),
                     verticalArrangement = Arrangement.spacedBy(gap)) {
                     itemsIndexed(files, key = { _, file -> file.mediaKey }) { index, file ->
                         val track = progress[file.mediaKey]
                         val focus = if (target == index) Modifier.focusRequester(requester) else Modifier
+                        var itemFocused by remember { mutableStateOf(false) }
                         TvBrowseAction({ open(index) }, focus.fillMaxWidth().focusProperties {
                             if (index < columns) up = header
                         }.onFocusChanged {
+                            itemFocused = it.isFocused
                             if (index == target) focused = it.isFocused
                             if (it.isFocused && allowed() && (!restoring || index == target)) select(index)
-                        }.semantics { contentDescription = file.name }, onHold = { details(index) },
+                        }.semantics { contentDescription = file.name },
+                            showFocusFill = music,
+                            containerColor = Color.Transparent,
+                            onHold = { details(index) },
                             longPressMillis = state.detailsHoldMillis) {
                             if (music) Row(Modifier.fillMaxWidth().heightIn(min = 42.dp).padding(horizontal = 12.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -202,28 +221,77 @@ internal fun TvPersonalScreen(
                                     else -> ""
                                 }
                                 Text(tail, style = tvTextStyle(14, 20))
-                            } else Column {
-                                Box(Modifier.fillMaxWidth().aspectRatio(when {
-                                    favorites -> 16f / 10f
-                                    else -> 16f / 9f
-                                })) {
-                                    TvThumbnail(model, file, Modifier.fillMaxSize())
-                                    if (state.route == TvRoute.RECENT && track != null && track.durationMs > 0)
-                                        MediaProgress(track.positionMs.toFloat() / track.durationMs, Modifier.align(Alignment.BottomCenter).fillMaxWidth())
+                            } else {
+                                val cardBg = when {
+                                    !dark -> if (itemFocused) Color(0xFFEAF3F1) else Color.White
+                                    itemFocused -> Color(0xFF213640)
+                                    else -> Color(0xFF14232A)
                                 }
-                                Text(file.name, Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                                    style = tvTextStyle(14.5f, 20f, FontWeight.Medium), maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                                if (favorites) Text(
-                                    file.path.substringBeforeLast('/').ifBlank { "/" },
-                                    Modifier.padding(horizontal = 6.dp),
-                                    style = tvTextStyle(12, 16),
-                                    color = LocalTvSurfaces.current.secondaryText,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.StartEllipsis,
-                                )
-                                else if (state.route == TvRoute.RECENT && track != null)
-                                    Text(tvTime(track.positionMs) + if (track.durationMs > 0) " / ${tvTime(track.durationMs)}" else "",
-                                        Modifier.padding(horizontal = 6.dp), style = tvTextStyle(13, 18), color = LocalTvSurfaces.current.secondaryText)
+                                val cardBorder = when {
+                                    itemFocused -> focusColor
+                                    !dark -> Color(0xFF38515D).copy(alpha = .14f)
+                                    else -> Color.White.copy(alpha = .10f)
+                                }
+                                Column(
+                                    Modifier.fillMaxWidth()
+                                        .drawBehind {
+                                            if (itemFocused && dark) {
+                                                val outset = 2.5.dp.toPx()
+                                                drawRoundRect(
+                                                    color = focusColor.copy(alpha = 0.28f),
+                                                    topLeft = Offset(-outset, -outset),
+                                                    size = Size(size.width + outset * 2, size.height + outset * 2),
+                                                    cornerRadius = CornerRadius(14.5.dp.toPx()),
+                                                )
+                                            }
+                                        }
+                                        .clip(TvShape)
+                                        .background(cardBg)
+                                        .border(if (itemFocused) 2.dp else .75.dp, cardBorder, TvShape),
+                                ) {
+                                    Box(
+                                        Modifier.fillMaxWidth()
+                                            .padding(start = 6.dp, end = 6.dp, top = 6.dp)
+                                            .aspectRatio(if (favorites) 16f / 10f else 16f / 9f)
+                                            .clip(thumbShape),
+                                    ) {
+                                        TvThumbnail(model, file, Modifier.fillMaxSize(), shape = thumbShape, contentScale = ContentScale.Crop)
+                                        if (state.route == TvRoute.RECENT && track != null && track.durationMs > 0)
+                                            MediaProgress(track.positionMs.toFloat() / track.durationMs, Modifier.align(Alignment.BottomCenter).fillMaxWidth())
+                                    }
+                                    Column(
+                                        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                        horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start,
+                                    ) {
+                                        Text(
+                                            file.name,
+                                            Modifier.fillMaxWidth(),
+                                            textAlign = if (centered) TextAlign.Center else TextAlign.Start,
+                                            style = tvTextStyle(14.5f, 20f, FontWeight.Medium),
+                                            color = colors.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.MiddleEllipsis,
+                                        )
+                                        if (favorites) Text(
+                                            file.path.substringBeforeLast('/').ifBlank { "/" },
+                                            Modifier.fillMaxWidth(),
+                                            textAlign = if (centered) TextAlign.Center else TextAlign.Start,
+                                            style = tvTextStyle(12, 16),
+                                            color = LocalTvSurfaces.current.secondaryText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.StartEllipsis,
+                                        )
+                                        else if (state.route == TvRoute.RECENT && track != null) Text(
+                                            tvTime(track.positionMs) + if (track.durationMs > 0) " / ${tvTime(track.durationMs)}" else "",
+                                            Modifier.fillMaxWidth(),
+                                            textAlign = if (centered) TextAlign.Center else TextAlign.Start,
+                                            style = tvTextStyle(13, 18),
+                                            color = LocalTvSurfaces.current.secondaryText,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

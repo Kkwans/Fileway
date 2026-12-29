@@ -119,8 +119,8 @@ internal fun TvDirectoryHeader(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Icon(painterResource(Art.drawable.fileway_ic_folder_filled), null,
-                    Modifier.padding(end = 4.dp).size(18.dp), tint = Color(0xFFE6B86A))
+                Icon(painterResource(Art.drawable.fileway_ic_folder), null,
+                    Modifier.padding(end = 4.dp).size(18.dp), tint = palette.secondary)
                 segments.forEachIndexed { index, (label, dPath, wPath) ->
                     val isLast = index == segments.lastIndex
                     if (index > 0) {
@@ -153,7 +153,7 @@ internal fun TvDirectoryHeader(
                     val pathWidth = maxWidth * .5f
                     Row(Modifier.height(41.dp).padding(horizontal = 6.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(painterResource(Art.drawable.fileway_ic_folder_filled), null, Modifier.size(18.dp), tint = Color(0xFFE6B86A))
+                        Icon(painterResource(Art.drawable.fileway_ic_folder), null, Modifier.size(18.dp), tint = palette.secondary)
                         if (wide && state.search) {
                             Text(path, Modifier.widthIn(max = pathWidth), fontSize = 15.sp, color = palette.text,
                                 maxLines = 1, overflow = TextOverflow.StartEllipsis)
@@ -380,7 +380,7 @@ internal fun TvDirectoryPreview(
                             Icon(
                                 painterResource(
                                     when {
-                                        file.directory -> Art.drawable.fileway_ic_folder_filled
+                                        file.directory -> Art.drawable.fileway_ic_folder
                                         kind == MediaKind.VIDEO || kind == MediaKind.AUDIO -> Art.drawable.fileway_ic_play_arrow
                                         kind == MediaKind.IMAGE -> Art.drawable.fileway_ic_image
                                         else -> Art.drawable.fileway_ic_file

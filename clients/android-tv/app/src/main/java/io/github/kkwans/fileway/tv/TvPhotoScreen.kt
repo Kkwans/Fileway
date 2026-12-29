@@ -303,8 +303,8 @@ internal fun TvPhotoScreen(
                                     if (cover != null || !file.directory) {
                                         TvThumbnail(model, cover ?: file, Modifier.fillMaxSize(), shape = RoundedCornerShape(8.dp), contentScale = ContentScale.Crop)
                                     } else {
-                                        Box(Modifier.fillMaxSize().background(Color(0xFF23261F)), contentAlignment = Alignment.Center) {
-                                            Icon(painterResource(Art.drawable.fileway_ic_folder_filled), null, Modifier.size(26.dp), tint = Color(0xFFE6B86A))
+                                        Box(Modifier.fillMaxSize().background(Color(0xFF182830)), contentAlignment = Alignment.Center) {
+                                            Icon(painterResource(Art.drawable.fileway_ic_folder), null, Modifier.size(26.dp), tint = Color(0xFF8AB5BF))
                                         }
                                     }
                                 }
@@ -345,15 +345,15 @@ internal fun TvPhotoScreen(
                                 } else {
                                     Box(
                                         Modifier.fillMaxSize().background(
-                                            Brush.verticalGradient(listOf(Color(0xFF272A22), Color(0xFF161D1F)))
+                                            Brush.verticalGradient(listOf(Color(0xFF21323A), Color(0xFF142229)))
                                         ),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Icon(
-                                            painterResource(Art.drawable.fileway_ic_folder_filled),
+                                            painterResource(Art.drawable.fileway_ic_folder),
                                             null,
                                             Modifier.padding(bottom = 18.dp).size(if (viewMode == TvPhotoViewMode.GALLERY) 84.dp else 68.dp),
-                                            tint = Color(0xFFE6B86A),
+                                            tint = Color(0xFF8AB5BF),
                                         )
                                     }
                                 }
@@ -372,10 +372,10 @@ internal fun TvPhotoScreen(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         if (file.directory) Icon(
-                                            painterResource(Art.drawable.fileway_ic_folder_filled),
+                                            painterResource(Art.drawable.fileway_ic_folder),
                                             "相册",
                                             Modifier.size(16.dp),
-                                            tint = Color(0xFFE6B86A),
+                                            tint = Color(0xFF8AB5BF),
                                         )
                                         Text(
                                             file.name,
