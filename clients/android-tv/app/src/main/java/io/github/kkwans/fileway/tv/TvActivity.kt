@@ -88,8 +88,13 @@ class TvActivity : ComponentActivity() {
             val playing = media.file != null
             val sessionRevision = model.shell.sessionRevision
             val session = model.context
+            val effectiveDark = when (state.display.themeMode) {
+                TvThemeMode.DARK -> true
+                TvThemeMode.LIGHT -> false
+                TvThemeMode.SYSTEM -> androidx.compose.foundation.isSystemInDarkTheme()
+            }
             TvDisplayEnvironment(state.display, state.safePercent, playing) {
-                TvTheme(state.dark) {
+                TvTheme(effectiveDark) {
                     CompositionLocalProvider(
                         LocalTvRemoteGateway provides model.remoteGateway,
                         LocalTvSubtitlePicker provides subtitlePicker,

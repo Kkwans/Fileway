@@ -68,23 +68,39 @@ class TvDisplayPreferencesTest {
     @Test fun overlayMaterialDefaultsToSolidAndNormalizesCustomRange() {
         val defaults = TvDisplayPreferences()
         assertEquals(TvOverlayStyle.SOLID, defaults.overlayStyle)
-        assertEquals(0.98f, defaults.resolvedOverlaySpec().alpha, 0.001f)
+        assertEquals(0.97f, defaults.resolvedOverlaySpec().alpha, 0.001f)
         assertEquals(0, defaults.resolvedOverlaySpec().blurDp)
+        assertEquals(TvBackdropScrimMode.SOFT, defaults.backdropScrimMode)
+        assertEquals(TvBackdropBlurMode.OFF, defaults.backdropBlurMode)
+        assertEquals(TvThemeMode.DARK, defaults.themeMode)
+        assertEquals(TvFocusAccent.MINT, defaults.focusAccent)
 
         val custom = TvDisplayPreferences.restore(mapOf(
             "ui_overlay_style" to "custom",
             "ui_overlay_opacity" to 20,
             "ui_overlay_blur_dp" to 31,
+            "ui_backdrop_scrim_mode" to "off",
+            "ui_backdrop_blur_mode" to "strong",
+            "ui_theme_mode" to "system",
+            "ui_focus_accent" to "amber",
+            "ui_photo_columns" to 9,
         ))
         assertEquals(TvOverlayStyle.CUSTOM, custom.overlayStyle)
-        assertEquals(45, custom.overlayOpacityPercent)
+        assertEquals(55, custom.overlayOpacityPercent)
         assertEquals(24, custom.overlayBlurDp)
-        assertEquals(0.45f, custom.resolvedOverlaySpec().alpha, 0.001f)
+        assertEquals(0.55f, custom.resolvedOverlaySpec().alpha, 0.001f)
+        assertEquals(0f, custom.resolvedOverlaySpec().scrimAlpha, 0.001f)
         assertEquals(24, custom.resolvedOverlaySpec().blurDp)
+        assertEquals(TvThemeMode.SYSTEM, custom.themeMode)
+        assertEquals(TvFocusAccent.AMBER, custom.focusAccent)
+        assertEquals(6, custom.photoColumns)
 
         val reset = custom.resetMotion()
         assertEquals(TvOverlayStyle.SOLID, reset.overlayStyle)
-        assertEquals(80, reset.overlayOpacityPercent)
-        assertEquals(14, reset.overlayBlurDp)
+        assertEquals(85, reset.overlayOpacityPercent)
+        assertEquals(TvBackdropScrimMode.SOFT, reset.backdropScrimMode)
+        assertEquals(TvBackdropBlurMode.OFF, reset.backdropBlurMode)
+        assertEquals(TvThemeMode.SYSTEM, reset.themeMode)
+        assertEquals(TvFocusAccent.AMBER, reset.focusAccent)
     }
 }

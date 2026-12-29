@@ -2,6 +2,7 @@ package io.github.kkwans.fileway.tv
 
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
@@ -10,6 +11,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import kotlin.math.abs
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectableGroup
@@ -44,8 +46,11 @@ import kotlin.math.roundToInt
 @Composable
 internal fun Modifier.preferencePanel(): Modifier {
     val roles = LocalTvSurfaces.current
-    val fill = if (LocalTvDisplay.current.transparency) roles.chrome else roles.chrome.copy(alpha = 1f)
-    return clip(panelShape).background(fill).border(.75.dp, roles.outline, panelShape)
+    val spec = LocalTvDisplay.current.resolvedOverlaySpec()
+    val alpha = if (spec.alpha < 0.94f) spec.alpha else roles.chrome.alpha
+    return clip(panelShape)
+        .background(roles.chrome.copy(alpha = alpha))
+        .border(.75.dp, Color.White.copy(alpha = spec.borderAlpha), panelShape)
 }
 
 private val panelShape = RoundedCornerShape(18.dp)
@@ -172,7 +177,15 @@ internal fun TvPreferencesPanel(
             }
             when (section) {
                 TvSettingsSection.INTERFACE -> {
-                    PreferenceSwitch("深色外观", state.dark, divider = false, change = model::setDark)
+                    val themeLabels = remember { TvThemeMode.entries.associateWith { it.label } }
+                    PreferenceChoices(themeLabels, display.themeMode, remember { FocusRequester() }, title = "外观主题") {
+                        model.setDisplayPreferences(display.copy(themeMode = it))
+                        model.setDark(it != TvThemeMode.LIGHT)
+                    }
+                    val accentLabels = remember { TvFocusAccent.entries.associateWith { it.label } }
+                    PreferenceChoices(accentLabels, display.focusAccent, remember { FocusRequester() }, title = "焦点高亮色") {
+                        model.setDisplayPreferences(display.copy(focusAccent = it))
+                    }
                     val castAvatarStyle = if (display.castAvatarCircle) TvCastAvatarStyle.CIRCLE else TvCastAvatarStyle.RECT
                     PreferenceChoices(castAvatarLabels, castAvatarStyle, remember { FocusRequester() }, title = "演职人员头像") {
                         model.setDisplayPreferences(display.copy(castAvatarCircle = it.circle))
@@ -192,11 +205,16 @@ internal fun TvPreferencesPanel(
                         model.setDisplayPreferences(display.copy(posterSubtitleMode = it))
                     }
                     PreferenceSlider("文件网格列数", state.gridColumns, 2..6, " 列", done, model::setColumns)
+                    PreferenceSlider("图片网格列数", display.photoColumns, 2..6, " 列", done, save = {
+                        model.setDisplayPreferences(display.copy(photoColumns = it))
+                    })
                     PreferenceSwitch("文件右侧详情栏", display.fileShowInspector) {
                         model.setDisplayPreferences(display.copy(fileShowInspector = it))
                     }
-                    PreferenceSwitch("网格名称居中", display.fileGridTitleCenter) {
-                        model.setDisplayPreferences(display.copy(fileGridTitleCenter = it))
+                    val gridAlignLabels = remember { mapOf(TvGridAlignChoice.CENTER to "居中对齐", TvGridAlignChoice.START to "左对齐") }
+                    val gridAlignValue = if (display.fileGridTitleCenter) TvGridAlignChoice.CENTER else TvGridAlignChoice.START
+                    PreferenceChoices(gridAlignLabels, gridAlignValue, remember { FocusRequester() }, title = "网格名称对齐") {
+                        model.setDisplayPreferences(display.copy(fileGridTitleCenter = it == TvGridAlignChoice.CENTER))
                     }
                     PreferenceSlider("片库海报列数", if (display.libraryColumns == 0) 3 else display.libraryColumns, 3..8, " 列", done,
                         save = { model.setDisplayPreferences(display.copy(libraryColumns = if (it == 3) 0 else it)) },
@@ -226,22 +244,25 @@ internal fun TvPreferencesPanel(
                     PreferenceSlider("自动轮播间隔", display.homeRotateSeconds, 5..30 step 5, " 秒", done, save = {
                         model.setDisplayPreferences(display.copy(homeRotateSeconds = it))
                     })
-                    val overlayLabels = remember {
-                        TvOverlayStyle.entries.associateWith { it.label }
-                    }
-                    PreferenceChoices(overlayLabels, display.overlayStyle, remember { FocusRequester() }, title = "弹窗与面板材质") {
+                    val overlayLabels = remember { TvOverlayStyle.entries.associateWith { it.label } }
+                    PreferenceChoices(overlayLabels, display.overlayStyle, remember { FocusRequester() }, title = "弹窗与按钮材质") {
                         model.setDisplayPreferences(display.copy(
                             overlayStyle = it,
                             transparency = it != TvOverlayStyle.SOLID,
                         ))
                     }
                     if (display.overlayStyle == TvOverlayStyle.CUSTOM) {
-                        PreferenceSlider("面板不透明度", display.overlayOpacityPercent, 45..100 step 5, "%", done, save = {
+                        PreferenceSlider("表面不透明度", display.overlayOpacityPercent, 55..100 step 5, "%", done, save = {
                             model.setDisplayPreferences(display.copy(overlayOpacityPercent = it, transparency = it < 95))
                         })
-                        PreferenceSlider("背景模糊度", display.overlayBlurDp, 0..24 step 2, " dp", done, save = {
-                            model.setDisplayPreferences(display.copy(overlayBlurDp = it))
-                        }, format = { if (it == 0) "关闭" else "$it dp" })
+                    }
+                    val scrimLabels = remember { TvBackdropScrimMode.entries.associateWith { it.label } }
+                    PreferenceChoices(scrimLabels, display.backdropScrimMode, remember { FocusRequester() }, title = "弹窗背景遮罩") {
+                        model.setDisplayPreferences(display.copy(backdropScrimMode = it))
+                    }
+                    val blurLabels = remember { TvBackdropBlurMode.entries.associateWith { it.label } }
+                    PreferenceChoices(blurLabels, display.backdropBlurMode, remember { FocusRequester() }, title = "弹窗背景模糊") {
+                        model.setDisplayPreferences(display.copy(backdropBlurMode = it, overlayBlurDp = it.blurDp))
                     }
                 }
                 TvSettingsSection.PLAYBACK -> {
@@ -276,11 +297,12 @@ internal fun TvPreferencesPanel(
 private fun PreferencePreview(model: TvModel, state: TvState, section: TvSettingsSection, height: Dp) {
     val prefs = LocalTvDisplay.current
     val policy = LocalTvMotion.current
-    val colors = if (state.dark) TvRibbonColors.dark else TvRibbonColors.light
+    val dark = LocalTvRibbonDark.current
+    val colors = if (dark) TvRibbonColors.dark else TvRibbonColors.light
     val motion = section == TvSettingsSection.MOTION
     val title = when {
         motion -> modeLabels.getValue(prefs.motionMode)
-        state.dark -> "深色外观"
+        dark -> "深色外观"
         else -> "浅色外观"
     }
     val summary = if (motion) {
@@ -566,23 +588,63 @@ private fun PlaybackIndicators(model: TvModel, state: TvState, done: () -> Unit)
     }
 }
 
+private enum class TvGridAlignChoice { CENTER, START }
+
 @Composable
 private fun PreferenceSwitch(
     label: String, checked: Boolean, modifier: Modifier = Modifier,
     divider: Boolean = true, change: (Boolean) -> Unit,
 ) {
-    val colors = if (LocalTvRibbonDark.current) TvRibbonColors.dark else TvRibbonColors.light
-    TvRibbonAction({ change(!checked) }, modifier.fillMaxWidth().then(if (divider) Modifier.preferenceRule() else Modifier)
-        .semantics {
-            role = Role.Switch
-            toggleableState = ToggleableState(checked)
-            stateDescription = if (checked) "开启" else "关闭"
-        }, quiet = true) {
-        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-        Box(Modifier.size(38.dp, 21.dp).background(if (checked) colors.accent else colors.secondary, CircleShape)
-            .border(1.dp, LocalContentColor.current.copy(alpha = .6f), CircleShape).padding(3.dp),
-            contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart) {
-            Box(Modifier.size(15.dp).background(if (checked) colors.onAccent else colors.surface, CircleShape))
+    val enabled = LocalTvInteractive.current
+    val dark = LocalTvRibbonDark.current
+    val colors = if (dark) TvRibbonColors.dark else TvRibbonColors.light
+    val accent = if (dark) Color(LocalTvDisplay.current.focusAccent.accentColorHex) else colors.accent
+    val focusColor = if (dark) Color(LocalTvDisplay.current.focusAccent.focusColorHex) else colors.focus
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val hovered by interaction.collectIsHoveredAsState()
+    val motion = LocalTvMotion.current
+    val rowBg by animateColorAsState(
+        if (focused || hovered) colors.selected.copy(alpha = if (dark) .75f else .9f) else Color.Transparent,
+        tween(motion.duration(110), easing = TvRibbonEasing),
+        label = "switch-row-bg",
+    )
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .then(if (divider) Modifier.preferenceRule() else Modifier)
+            .hoverable(interaction, enabled)
+            .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Switch) {
+                change(!checked)
+            }
+            .semantics {
+                role = Role.Switch
+                toggleableState = ToggleableState(checked)
+                stateDescription = if (checked) "开启" else "关闭"
+            }
+            .background(rowBg, TvShape)
+            .border(1.5.dp, if (focused) focusColor.copy(alpha = .75f) else Color.Transparent, TvShape)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            label,
+            Modifier.weight(1f),
+            style = tvTextStyle(16, 24),
+            color = if (focused) colors.text else colors.text.copy(alpha = .92f),
+        )
+        Box(
+            Modifier.size(42.dp, 24.dp)
+                .background(if (checked) accent else colors.secondary.copy(alpha = .35f), CircleShape)
+                .border(
+                    width = if (focused) 2.dp else 1.dp,
+                    color = if (focused) focusColor else Color.White.copy(alpha = if (checked) .35f else .2f),
+                    shape = CircleShape,
+                )
+                .padding(3.dp),
+            contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
+        ) {
+            Box(Modifier.size(18.dp).background(if (checked) Color(0xFF0E1A1D) else Color.White.copy(alpha = .92f), CircleShape))
         }
     }
 }

@@ -61,13 +61,18 @@ fun TvMediaSourcePicker(
     var editionId by rememberSaveable(state.scopeKey, state.itemId) { mutableStateOf(initialEdition?.id) }
     // Current playback may change remotely while this panel is open. That updates
     // the Current badge, never the user's draft selection or the confirm target.
-    var selectedSourceId by rememberSaveable(state.scopeKey, state.itemId) { mutableStateOf(state.initialSourceId) }
+    val initialSourceDefault = state.initialSourceId?.takeIf { id ->
+        initialEdition?.sources?.any { it.id == id && it.available } == true
+    } ?: initialEdition?.sources?.firstOrNull { it.available }?.id
+    var selectedSourceId by rememberSaveable(state.scopeKey, state.itemId) { mutableStateOf(initialSourceDefault) }
     // A removed edition is not interchangeable with the first remaining cut.
     val edition = if (editionId == null) initialEdition else state.editions.firstOrNull { it.id == editionId }
-    LaunchedEffect(state.scopeKey, state.itemId, initialEdition?.id, state.initialSourceId) {
+    LaunchedEffect(state.scopeKey, state.itemId, initialEdition?.id, state.initialSourceId, initialSourceDefault) {
         if (editionId == null && initialEdition != null) {
             editionId = initialEdition.id
-            selectedSourceId = state.initialSourceId
+            selectedSourceId = initialSourceDefault
+        } else if (selectedSourceId == null && initialSourceDefault != null) {
+            selectedSourceId = initialSourceDefault
         }
     }
     val selectedSource = edition?.sources?.firstOrNull { it.id == selectedSourceId && it.available }
@@ -122,7 +127,7 @@ fun TvMediaSourcePicker(
             }
             sendFocus = false
         }
-        Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f, fill = false).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             // Compact header strip (no wasted 40%-width empty column when artwork is missing)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -145,6 +150,7 @@ fun TvMediaSourcePicker(
                 val editionList = rememberLazyListState(
                     state.editions.indexOfFirst { it.id == edition?.id }.coerceAtLeast(0))
                 LazyRow(Modifier.fillMaxWidth().focusGroup(), state = editionList, verticalAlignment = Alignment.CenterVertically,
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(state.editions, key = { it.id }, contentType = { "edition" }) { choice ->
                         MediaQuietAction(choice.title, {
@@ -153,7 +159,7 @@ fun TvMediaSourcePicker(
                                 sendFocus = false
                                 selectedSourceId = state.currentSourceId?.takeIf { id ->
                                     choice.sources.any { it.id == id && it.available }
-                                }
+                                } ?: choice.sources.firstOrNull { it.available }?.id
                             }
                         }, selected = edition?.id == choice.id, enabled = !state.applying)
                     }

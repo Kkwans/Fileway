@@ -19,7 +19,7 @@ data class TvMediaArtwork(
 
 enum class TvMediaRatingSource(val label: String) {
     DOUBAN("豆瓣"), IMDB("IMDb"), ROTTEN_TOMATOES_CRITICS("烂番茄 · 影评人"),
-    ROTTEN_TOMATOES_AUDIENCE("烂番茄 · 观众"), TMDB("TMDB"),
+    ROTTEN_TOMATOES_AUDIENCE("烂番茄 · 观众"), TMDB("TMDB"), UGREEN("绿联"),
 }
 
 data class TvMediaRating(
@@ -37,6 +37,7 @@ internal fun tvMediaRatingCountLabel(source: TvMediaRatingSource, count: Long?, 
         TvMediaRatingSource.IMDB, TvMediaRatingSource.TMDB -> "票"
         TvMediaRatingSource.ROTTEN_TOMATOES_CRITICS -> "位影评人"
         TvMediaRatingSource.ROTTEN_TOMATOES_AUDIENCE -> "位观众"
+        TvMediaRatingSource.UGREEN -> "票"
     }
     val lowerBound = if (precision == "lower_bound") "+" else ""
     return "${String.format(java.util.Locale.ROOT, "%,d", count)}$lowerBound $unit"

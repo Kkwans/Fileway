@@ -297,7 +297,7 @@ import java.util.Locale
                 creditsPage -> {
                     entry.credits = false
                     route.closeCredits()
-                    restore(tvMediaDetailFocusId(libraryId, itemId), "detail-back")
+                    restore(tvMediaDetailFocusId(libraryId, itemId), "detail-play")
                 }
                 navigation.pop() -> {
                     detailHolder.removeState(entry.id)

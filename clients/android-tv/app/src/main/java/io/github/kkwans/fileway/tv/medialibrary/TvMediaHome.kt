@@ -550,10 +550,12 @@ private fun CinemaHome(
                 CinemaSummary(card, library = false, compact = !geometry.showPlot, loader = imageLoader,
                     titleHeight = geometry.titleHeight, showMetadata = geometry.showMetadata)
                 Spacer(Modifier.height(geometry.actionGap))
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                FlowRow(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .onFocusChanged { if (it.hasFocus) { focusZone = CinemaHomeZone.ACTIONS; pendingZone = null; actionsPending = true } }
-                    .focusGroup().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    .focusGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically) {
                     val canPlay = card.canPlay && resume?.removing != true && (resume != null || onPlay != null)
                     val top = Modifier.focusProperties { up = FocusRequester.Cancel; down = FocusRequester.Cancel }
                     val start = Modifier.focusRequester(firstAction).then(top)

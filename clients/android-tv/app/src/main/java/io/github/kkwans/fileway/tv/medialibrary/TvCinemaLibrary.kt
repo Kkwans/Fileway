@@ -603,7 +603,7 @@ internal fun CinemaLibrary(
                     else paused && onMore != null && continueButton.requestFocus()
                 }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 val up = Modifier.focusProperties { up = ribbon.up }
-                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                     state.categories.forEach { choice ->
                         val checked = category == choice.id
@@ -635,22 +635,26 @@ internal fun CinemaLibrary(
                         }.tvMediaReturnFocus("ugreen", "navigation"),
                         quiet = true,
                     ) {
-                        Icon(painterResource(Art.drawable.fileway_ic_server), null, Modifier.size(16.dp), tint = colors.accent)
+                        Icon(painterResource(Art.drawable.fileway_ic_server), null, Modifier.size(16.dp))
                         Spacer(Modifier.width(5.dp))
-                        Text("绿联影视", style = tvTextStyle(13.5f, 18f, FontWeight.Medium), color = colors.accent)
+                        Text("绿联影视", style = tvTextStyle(13.5f, 18f, FontWeight.Medium))
                     }
                 }
                 if (onFilters != null) {
-                    MediaIconAction(
-                        if (filtersActive) "筛选（已启用）" else "筛选",
+                    TvRibbonAction(
                         onFilters,
-                        Art.drawable.fileway_ic_sliders,
                         Modifier.focusRequester(filterButton).onPreviewKeyEvent { ev ->
                             if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp) {
                                 ribbon.requestTopAt(0.84f); true
                             } else false
                         }.tvMediaReturnFocus("filters", "navigation"),
-                    )
+                        selected = filtersActive,
+                        quiet = true,
+                    ) {
+                        Icon(painterResource(Art.drawable.fileway_ic_sliders), null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(if (filtersActive) "已筛选" else "筛选", style = tvTextStyle(13.5f, 18f, FontWeight.Medium))
+                    }
                 }
                 if (sort.isNotEmpty() && onSort != null) TvRibbonAction({ sorting = true },
                     Modifier.focusRequester(sortButton).onPreviewKeyEvent { ev ->

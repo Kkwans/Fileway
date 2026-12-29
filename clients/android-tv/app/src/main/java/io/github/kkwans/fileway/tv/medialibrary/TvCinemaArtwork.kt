@@ -261,7 +261,6 @@ internal fun CinemaTile(card: TvMediaCard, loader: ImageLoader, width: Dp, resum
     val status = when {
         resume?.removing == true -> "正在移出…"
         resume != null -> listOfNotNull(resume.episodeLabel, resume.remainingLabel, card.availabilityLabel).joinToString(" · ")
-        card.progress?.isFinite() == true -> listOfNotNull("已看 ${(card.progress.coerceIn(0f, 1f) * 100).toInt()}%", card.availabilityLabel).joinToString(" · ")
         else -> fittedMeta
     }
     Column(Modifier.width(width).alpha(if (library || picked || focused) 1f else .8f)) {

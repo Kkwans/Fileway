@@ -107,11 +107,17 @@ internal fun Modifier.tvRibbonBackdrop(dark: Boolean): Modifier =
 internal fun TvRibbonAction(
     onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
     selected: Boolean = false, primary: Boolean = false, quiet: Boolean = false,
-    iconLabel: String? = null, progress: Float? = null, content: @Composable RowScope.() -> Unit,
+    iconLabel: String? = null, progress: Float? = null, fillWidth: Boolean = false,
+    content: @Composable RowScope.() -> Unit,
 ) {
     val active = enabled && LocalTvInteractive.current
     val dark = LocalTvRibbonDark.current
     val colors = if (dark) TvRibbonColors.dark else TvRibbonColors.light
+    val display = LocalTvDisplay.current
+    val focusAccent = display.focusAccent
+    val overlaySpec = display.resolvedOverlaySpec()
+    val accentColor = if (dark) Color(focusAccent.accentColorHex) else colors.accent
+    val focusColor = if (dark) Color(focusAccent.focusColorHex) else colors.focus
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val hovered by interaction.collectIsHoveredAsState()
@@ -127,16 +133,20 @@ internal fun TvRibbonAction(
         else spring(dampingRatio = .74f, stiffness = 480f),
         label = "action-scale",
     )
+    val baseFillAlpha = if (overlaySpec.alpha < 0.94f) overlaySpec.alpha else LocalTvSurfaces.current.chrome.alpha
     val fill by animateColorAsState(
         targetValue = when {
-            !enabled -> if (quiet) Color.Transparent else colors.surface
-            pressed -> if (dark) colors.accent else colors.selected
-            focused -> if (dark) Color(0xFFF6FBFA) else colors.surface
-            primary -> if (hovered && dark) Color(0x5236C5A2) else if (dark) Color(0x3836C5A2) else colors.play
-            hovered -> colors.raised
-            selected -> colors.selected
+            !enabled -> if (quiet) Color.Transparent else colors.surface.copy(alpha = (baseFillAlpha * 0.85f).coerceIn(0.4f, 1f))
+            pressed -> if (dark) accentColor else colors.selected
+            focused -> if (dark) focusColor else colors.surface
+            primary -> if (dark) {
+                if (hovered) accentColor.copy(alpha = (overlaySpec.alpha * 0.34f).coerceIn(0.24f, 0.48f))
+                else accentColor.copy(alpha = (overlaySpec.alpha * 0.24f).coerceIn(0.16f, 0.36f))
+            } else colors.play
+            hovered -> colors.raised.copy(alpha = baseFillAlpha)
+            selected -> colors.selected.copy(alpha = baseFillAlpha)
             quiet -> Color.Transparent
-            else -> LocalTvSurfaces.current.chrome
+            else -> LocalTvSurfaces.current.chrome.copy(alpha = baseFillAlpha)
         },
         animationSpec = tween(motion.duration(120), easing = TvRibbonEasing),
         label = "action-fill",
@@ -146,7 +156,7 @@ internal fun TvRibbonAction(
             !enabled -> colors.secondary.copy(alpha = .65f)
             pressed || focused -> if (dark) Color(0xFF0E1A1D) else colors.text
             primary -> if (dark) Color(0xFFF2FBF8) else colors.onPlay
-            selected -> colors.accent
+            selected -> accentColor
             else -> colors.text
         },
         animationSpec = tween(motion.duration(120), easing = TvRibbonEasing),
@@ -154,11 +164,11 @@ internal fun TvRibbonAction(
     )
     val edge by animateColorAsState(
         targetValue = when {
-            focused && active -> colors.focus
-            primary && dark && enabled -> Color(0x806CE6C5)
-            selected -> colors.accent.copy(alpha = .55f)
-            quiet || primary -> Color.Transparent
-            else -> LocalTvSurfaces.current.outline
+            focused && active -> focusColor
+            primary && dark && enabled -> accentColor.copy(alpha = 0.56f)
+            selected -> accentColor.copy(alpha = .55f)
+            quiet -> Color.Transparent
+            else -> Color.White.copy(alpha = if (dark) overlaySpec.borderAlpha else .15f)
         },
         animationSpec = tween(motion.duration(120), easing = TvRibbonEasing),
         label = "action-edge",
@@ -177,8 +187,11 @@ internal fun TvRibbonAction(
         contentAlignment = Alignment.Center,
     ) {
         val buttonShape = if (iconLabel != null) CircleShape else RoundedCornerShape(10.dp)
-        val geometry = if (iconLabel != null) Modifier.wrapContentSize().size(41.5.dp) else
-            Modifier.wrapContentHeight().heightIn(min = 41.5.dp)
+        val geometry = when {
+            iconLabel != null -> Modifier.wrapContentSize().size(41.5.dp)
+            fillWidth -> Modifier.fillMaxWidth().wrapContentHeight().heightIn(min = 41.5.dp)
+            else -> Modifier.wrapContentHeight().heightIn(min = 41.5.dp)
+        }
         Row(Modifier.align(Alignment.Center).then(geometry)
             .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
             .drawBehind {
@@ -189,22 +202,32 @@ internal fun TvRibbonAction(
                             Size(size.width + 2 * outset, size.height + 2 * outset),
                             CornerRadius(baseRadius + outset))
                     }
-                    halo(3.dp.toPx(), colors.focus)
+                    halo(3.dp.toPx(), focusColor)
                     halo(1.5.dp.toPx(), TvRibbonColors.ink)
                 }
             }
             .clip(buttonShape)
             .background(fill, buttonShape)
+            .then(
+                if (!quiet && !focused && dark && overlaySpec.sheenAlpha > 0f) {
+                    Modifier.background(
+                        Brush.verticalGradient(
+                            0f to Color.White.copy(alpha = overlaySpec.sheenAlpha * 0.9f),
+                            0.45f to Color.Transparent,
+                        ),
+                        buttonShape,
+                    )
+                } else Modifier,
+            )
             .drawBehind {
                 val p = progress?.takeIf { it.isFinite() && it > 0f }?.coerceIn(0f, 1f) ?: return@drawBehind
                 val fillW = size.width * p
                 val tone = if (primary && dark) {
-                    if (focused) Color(0xFFB4E2CE) else Color(0x406CE6C5)
-                } else colors.accent.copy(alpha = .24f)
+                    if (focused) accentColor.copy(alpha = .55f) else accentColor.copy(alpha = .28f)
+                } else accentColor.copy(alpha = .24f)
                 drawRect(tone, size = Size(fillW, size.height))
                 if (p < .995f) {
-                    val edgeColor = if (primary && dark) Color(0xFF6CE6C5).copy(alpha = .45f)
-                    else colors.accent.copy(alpha = .45f)
+                    val edgeColor = accentColor.copy(alpha = .45f)
                     drawLine(edgeColor, Offset(fillW, 0f), Offset(fillW, size.height), strokeWidth = 1.dp.toPx())
                 }
             }

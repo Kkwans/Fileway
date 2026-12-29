@@ -216,6 +216,12 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
                 .put("overlayStyle", ui.display.overlayStyle.key)
                 .put("overlayOpacityPercent", ui.display.overlayOpacityPercent)
                 .put("overlayBlurDp", ui.display.overlayBlurDp)
+                .put("themeMode", ui.display.themeMode.key)
+                .put("focusAccent", ui.display.focusAccent.key)
+                .put("backdropScrimMode", ui.display.backdropScrimMode.key)
+                .put("backdropBlurMode", ui.display.backdropBlurMode.key)
+                .put("fileGridTitleCenter", ui.display.fileGridTitleCenter)
+                .put("photoColumns", ui.display.photoColumns)
                 .put("clockAlways", ui.clockAlways).put("speedAlways", ui.speedAlways)
                 .put("clockDisplay", ui.clockDisplay.name).put("speedDisplay", ui.speedDisplay.name)
                 .put("timeReadoutKind", ui.timeReadoutKind.name)
@@ -432,7 +438,7 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
                 }
                 "overlayOpacityPercent" -> {
                     val value = p.getInt("value")
-                    require(value in 45..100 && value % 5 == 0) { "面板不透明度超出范围" }
+                    require(value in 55..100 && value % 5 == 0) { "面板不透明度超出范围" }
                     model.setDisplayPreferences(model.state.value.display.copy(
                         overlayOpacityPercent = value,
                         transparency = value < 95,
@@ -442,6 +448,37 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
                     val value = p.getInt("value")
                     require(value in 0..24 && value % 2 == 0) { "背景模糊度超出范围" }
                     model.setDisplayPreferences(model.state.value.display.copy(overlayBlurDp = value))
+                }
+                "themeMode" -> {
+                    val mode = TvThemeMode.entries.firstOrNull { it.key == p.getString("value") }
+                        ?: error("不支持此外观主题")
+                    model.setDisplayPreferences(model.state.value.display.copy(themeMode = mode))
+                    model.setDark(mode != TvThemeMode.LIGHT)
+                }
+                "focusAccent" -> {
+                    val accent = TvFocusAccent.entries.firstOrNull { it.key == p.getString("value") }
+                        ?: error("不支持此焦点高亮色")
+                    model.setDisplayPreferences(model.state.value.display.copy(focusAccent = accent))
+                }
+                "backdropScrimMode" -> {
+                    val scrim = TvBackdropScrimMode.entries.firstOrNull { it.key == p.getString("value") }
+                        ?: error("不支持此背景遮罩")
+                    model.setDisplayPreferences(model.state.value.display.copy(backdropScrimMode = scrim))
+                }
+                "backdropBlurMode" -> {
+                    val blur = TvBackdropBlurMode.entries.firstOrNull { it.key == p.getString("value") }
+                        ?: error("不支持此背景模糊")
+                    model.setDisplayPreferences(model.state.value.display.copy(
+                        backdropBlurMode = blur,
+                        overlayBlurDp = blur.blurDp,
+                    ))
+                }
+                "fileGridTitleCenter" -> model.setDisplayPreferences(
+                    model.state.value.display.copy(fileGridTitleCenter = p.get("value") as? Boolean ?: error("网格名称对齐设置无效")))
+                "photoColumns" -> {
+                    val cols = p.getInt("value")
+                    require(cols in 2..6) { "图片列数超出范围" }
+                    model.setDisplayPreferences(model.state.value.display.copy(photoColumns = cols))
                 }
                 "homeRotateSeconds" -> {
                     val value = p.getInt("value")

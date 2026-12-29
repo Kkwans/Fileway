@@ -132,6 +132,7 @@ internal fun TvMediaRatingTag(rating: TvMediaRating, compact: Boolean = false) {
         TvMediaRatingSource.ROTTEN_TOMATOES_CRITICS -> RatingTagStyle("烂番茄", Color(0xFFE53935), Color.White, Color(0xFFFF9E94), Color(0x29FA320A), Color(0x66FF5252))
         TvMediaRatingSource.ROTTEN_TOMATOES_AUDIENCE -> RatingTagStyle("爆米花", Color(0xFFF59E0B), Color(0xFF121212), Color(0xFFFFD180), Color(0x29F59E0B), Color(0x66FFB74D))
         TvMediaRatingSource.TMDB -> RatingTagStyle("TMDB", Color(0xFF01B4E4), Color(0xFF04141A), Color(0xFF7CE8FF), Color(0x2901B4E4), Color(0x6601B4E4))
+        TvMediaRatingSource.UGREEN -> RatingTagStyle("绿联", Color(0xFF28A39A), Color.White, Color(0xFF8EF0E8), Color(0x2E28A39A), Color(0x663CC8BE))
     }
     val outerShape = RoundedCornerShape(6.dp)
     val innerShape = RoundedCornerShape(4.dp)

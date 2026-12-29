@@ -542,13 +542,20 @@ fun TvMediaDetail(
                             castRow.bringIntoView()
                         }
                     }
-                    LazyRow(state = casts, modifier = Modifier
-                        .bringIntoViewRequester(castRow)
-                        .onFocusChanged { if (!it.hasFocus) focusedPerson = null }.focusGroup(),
-                        contentPadding = PaddingValues(horizontal = safe.horizontal, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(castGap)) {
-                        items(state.people, key = { it.id }, contentType = { "person" }) { person ->
-                            DetailPortrait(person, imageLoader, onPerson, width, circleAvatar) { focusedPerson = person.id }
+                    val visiblePeople = remember(state.people, targetCols) { state.people.take(targetCols) }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .bringIntoViewRequester(castRow)
+                            .onFocusChanged { if (!it.hasFocus) focusedPerson = null }
+                            .focusGroup()
+                            .padding(horizontal = safe.horizontal, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(castGap),
+                    ) {
+                        visiblePeople.forEach { person ->
+                            key(person.id) {
+                                DetailPortrait(person, imageLoader, onPerson, width, circleAvatar) { focusedPerson = person.id }
+                            }
                         }
                     }
                 }

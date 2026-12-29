@@ -73,6 +73,10 @@ data class UGreenFile(
     val clarity: Int,
     val clarityShow: String,
     val episode: Int,
+    val season: Int = 0,
+    val episodeId: Long = 0,
+    val episodeName: String = "",
+    val version: String = "",
 )
 
 data class UGreenActor(
@@ -226,6 +230,17 @@ private fun org.json.JSONArray.ugreenActorList(): List<UGreenActor> =
 private fun org.json.JSONArray.ugreenFileList(): List<UGreenFile> =
     (0 until length()).map { index ->
         val row = getJSONObject(index)
-        UGreenFile(row.ugreenLong("id"), row.ugreenText("name"), row.ugreenLong("size"), row.ugreenLong("duration") * 1000,
-            row.ugreenLong("clarity").toInt(), row.ugreenOptionalText("clarityShow").orEmpty(), row.ugreenLong("episode").toInt())
+        UGreenFile(
+            id = row.ugreenLong("id"),
+            name = row.ugreenText("name"),
+            size = row.ugreenLong("size"),
+            durationMs = row.ugreenLong("duration") * 1000,
+            clarity = row.ugreenLong("clarity").toInt(),
+            clarityShow = row.ugreenOptionalText("clarityShow").orEmpty(),
+            episode = row.ugreenLong("episode").toInt(),
+            season = row.ugreenLong("season").toInt(),
+            episodeId = row.ugreenLong("episodeId"),
+            episodeName = row.ugreenOptionalText("episodeName").orEmpty(),
+            version = row.ugreenOptionalText("version").orEmpty(),
+        )
     }

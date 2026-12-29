@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
@@ -106,7 +107,6 @@ internal fun TvPersonalScreen(
             val page = model.anchorKey()
             val columns = when {
                 music -> 1
-                favorites -> 3
                 else -> 4
             }
             val anchor = remember(restoreRequest, ribbon.enterRevision, active, state.sortAscending, returnToItem, files) { model.anchor() }
@@ -148,7 +148,7 @@ internal fun TvPersonalScreen(
                 state.recentPlayback.associateBy { ResourceRef(it.path, it.wirePath, it.name, false, "", 0).mediaKey }
             }
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(if (music) 36.dp else 20.dp)) {
-                if (columns < 4) {
+                if (music) {
                     val file = files[current]
                     val track = progress[file.mediaKey]
                     Column(Modifier.weight(.78f).fillMaxHeight()
@@ -204,18 +204,26 @@ internal fun TvPersonalScreen(
                                 Text(tail, style = tvTextStyle(14, 20))
                             } else Column {
                                 Box(Modifier.fillMaxWidth().aspectRatio(when {
-                                    favorites -> .8f
+                                    favorites -> 16f / 10f
                                     else -> 16f / 9f
                                 })) {
                                     TvThumbnail(model, file, Modifier.fillMaxSize())
                                     if (state.route == TvRoute.RECENT && track != null && track.durationMs > 0)
                                         MediaProgress(track.positionMs.toFloat() / track.durationMs, Modifier.align(Alignment.BottomCenter).fillMaxWidth())
                                 }
-                                Text(file.name, Modifier.padding(4.dp),
-                                    style = tvTextStyle(15, 21), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                if (state.route == TvRoute.RECENT && track != null)
+                                Text(file.name, Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                                    style = tvTextStyle(14.5f, 20f, FontWeight.Medium), maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                                if (favorites) Text(
+                                    file.path.substringBeforeLast('/').ifBlank { "/" },
+                                    Modifier.padding(horizontal = 6.dp),
+                                    style = tvTextStyle(12, 16),
+                                    color = LocalTvSurfaces.current.secondaryText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.StartEllipsis,
+                                )
+                                else if (state.route == TvRoute.RECENT && track != null)
                                     Text(tvTime(track.positionMs) + if (track.durationMs > 0) " / ${tvTime(track.durationMs)}" else "",
-                                        Modifier.padding(horizontal = 4.dp), style = tvTextStyle(13, 18), color = LocalTvSurfaces.current.secondaryText)
+                                        Modifier.padding(horizontal = 6.dp), style = tvTextStyle(13, 18), color = LocalTvSurfaces.current.secondaryText)
                             }
                         }
                     }

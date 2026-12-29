@@ -75,7 +75,32 @@ internal fun TvPhotoScreen(
         }
         if (model.context === owner && page == model.anchorKey()) albums = verified
     }
-    val covers = remember(albums) { albums.orEmpty().associate { it.directory.mediaKey to it.cover } }
+    val probedCovers = remember(owner.owner) { mutableStateMapOf<String, ResourceRef?>() }
+    val covers = remember(albums, probedCovers.toMap()) {
+        buildMap<String, ResourceRef> {
+            albums.orEmpty().forEach { put(it.directory.mediaKey, it.cover) }
+            probedCovers.forEach { (k, v) -> if (v != null && k !in this) put(k, v) }
+        }
+    }
+    LaunchedEffect(owner, page, folders, albums, interactive, blocked) {
+        if (!interactive || blocked || loading || folders.isEmpty()) return@LaunchedEffect
+        val missing = folders.filter { it.mediaKey !in covers && it.mediaKey !in probedCovers }.take(24)
+        for (folder in missing) {
+            ensureActive()
+            val found = runCatching {
+                withContext(Dispatchers.IO) {
+                    TvModel.directoryFiles(owner.api.browseDirectory(folder.wirePath))
+                        .firstOrNull { !it.directory && it.mediaKind() == MediaKind.IMAGE }
+                }
+            }.getOrNull()
+            if (found != null) {
+                probedCovers[folder.mediaKey] = found
+                model.photoCovers.record(folder.wirePath, found)
+            } else {
+                probedCovers[folder.mediaKey] = null
+            }
+        }
+    }
     val gallery = remember(folders, images, covers) {
         val sortedFolders = folders.sortedWith(
             compareByDescending<ResourceRef> { it.mediaKey in covers }
@@ -84,7 +109,10 @@ internal fun TvPhotoScreen(
         sortedFolders + images
     }
     var picker by remember(page, interactive, blocked, state.hideHashFolders) { mutableStateOf(false) }
-    var large by remember { mutableStateOf(false) }
+    val display = LocalTvDisplay.current
+    val viewMode = display.photoViewMode
+    val backFocus = remember { FocusRequester() }
+    var keepBackFocus by remember { mutableStateOf(false) }
     // Full-screen playback retains the page anchor, not active grid leases.
     if (!interactive) return
     val active = ribbon.bodyActive && LocalWindowInfo.current.isWindowFocused && !picker
@@ -128,7 +156,15 @@ internal fun TvPhotoScreen(
                     true
                 } else false
             }, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (state.path != "/") TvToolbarAction("上一级", Art.drawable.fileway_ic_arrow_back, { model.backDirectory() })
+            if (state.path != "/") TvToolbarAction(
+                "上一级",
+                Art.drawable.fileway_ic_arrow_back,
+                {
+                    keepBackFocus = true
+                    model.backDirectory()
+                },
+                Modifier.focusRequester(backFocus),
+            )
             Column(Modifier.weight(1f)) {
                 Text(if (state.path == "/") "图片" else state.path.trim('/').replace("/", "  /  "),
                     style = tvTextStyle(22, 30, FontWeight.SemiBold),
@@ -140,8 +176,20 @@ internal fun TvPhotoScreen(
             }
             if (current != null) {
                 TvButton(if (state.sortAscending) "名称升序" else "名称降序", model::toggleOrder, icon = Art.drawable.fileway_ic_sort)
-                TvButton(if (large) "4 列" else "3 列", { large = !large },
-                    icon = if (large) Art.drawable.fileway_ic_layout_cover else Art.drawable.fileway_ic_layout_list)
+                val nextMode = when (viewMode) {
+                    TvPhotoViewMode.GRID -> TvPhotoViewMode.GALLERY
+                    TvPhotoViewMode.GALLERY -> TvPhotoViewMode.LIST
+                    TvPhotoViewMode.LIST -> TvPhotoViewMode.GRID
+                }
+                TvButton(
+                    viewMode.label,
+                    { model.setDisplayPreferences(display.copy(photoViewMode = nextMode)) },
+                    icon = when (viewMode) {
+                        TvPhotoViewMode.GRID -> Art.drawable.fileway_ic_layout_cover
+                        TvPhotoViewMode.GALLERY -> Art.drawable.fileway_ic_layout_large
+                        TvPhotoViewMode.LIST -> Art.drawable.fileway_ic_layout_list
+                    },
+                )
             }
             TvToolbarAction("刷新", Art.drawable.fileway_ic_refresh, onRetry, enabled = !loading)
         }
@@ -176,8 +224,12 @@ internal fun TvPhotoScreen(
                     }
                 }
             }
-        } else key(page, large) {
-            val columns = if (large) 3 else 4
+        } else key(page, viewMode, display.photoColumns) {
+            val columns = when (viewMode) {
+                TvPhotoViewMode.GRID -> display.photoColumns.coerceIn(2, 6)
+                TvPhotoViewMode.GALLERY -> 2
+                TvPhotoViewMode.LIST -> 1
+            }
             val anchor = remember(active, restoreRequest, enter, ribbon.enterRevision, state.sortAscending) { model.anchor() }
             val target = remember(gallery, anchor) { gallery.indexOfFirst { it.mediaKey == anchor.key }
                 .takeIf { it >= 0 } ?: anchor.index.coerceIn(gallery.indices) }
@@ -189,6 +241,14 @@ internal fun TvPhotoScreen(
             }
             LaunchedEffect(active, restoring, target, loading, albums == null, restoreRequest, enter, ribbon.enterRevision) {
                 if (!active || !restoring || loading) return@LaunchedEffect
+                if (keepBackFocus && state.path != "/") {
+                    withFrameNanos { }
+                    if (runCatching { backFocus.requestFocus() }.getOrDefault(false)) {
+                        restoring = false
+                        return@LaunchedEffect
+                    }
+                }
+                keepBackFocus = false
                 restoreBrowseFocus(requester, { focused == gallery[target].mediaKey }, ::canUse) { grid.scrollToItem(target) }
                 restoring = false
             }
@@ -198,7 +258,7 @@ internal fun TvPhotoScreen(
                 state = grid,
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(if (viewMode == TvPhotoViewMode.LIST) 8.dp else 14.dp),
             ) {
                 itemsIndexed(gallery, key = { _, file -> file.mediaKey }) { index, file ->
                     val id = file.mediaKey
@@ -209,48 +269,94 @@ internal fun TvPhotoScreen(
                         selected = TvDirectorySelection(id, index)
                         model.rememberAnchor(id, grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset)
                     }
-                    TvBrowseAction(
-                        { if (canUse()) { select(); open(file) } },
-                        focus.fillMaxWidth().aspectRatio(if (large) 1.32f else 1.42f)
-                            .focusProperties { if (index < columns) up = header }
-                            .onFocusChanged {
-                                if (it.isFocused) {
-                                    focused = id
-                                    if ((!restoring || index == target) && canUse()) select()
-                                } else if (focused == id) focused = null
-                            }.semantics { contentDescription = file.name },
-                        showFocusFill = false,
-                        onHold = { if (canUse()) { select(); details(file) } },
-                        longPressMillis = state.detailsHoldMillis,
-                        focusedScale = 1.035f,
-                    ) {
-                        Box(
-                            Modifier.fillMaxSize()
-                                .clip(TvShape)
-                                .background(Color(0xFF132026))
-                                .border(
-                                    width = if (isFocused) 2.5.dp else .75.dp,
-                                    color = if (isFocused) Color(0xFFF6FBFA) else Color.White.copy(alpha = .09f),
-                                    shape = TvShape,
-                                ),
+                    if (viewMode == TvPhotoViewMode.LIST) {
+                        val dateText = file.modified.takeIf { it.isNotBlank() }?.let { tvDate(it).take(10) }
+                        TvBrowseAction(
+                            { if (canUse()) { keepBackFocus = false; select(); open(file) } },
+                            focus.fillMaxWidth().height(64.dp)
+                                .focusProperties { if (index < columns) up = header }
+                                .onFocusChanged {
+                                    if (it.isFocused) {
+                                        keepBackFocus = false
+                                        focused = id
+                                        if ((!restoring || index == target) && canUse()) select()
+                                    } else if (focused == id) focused = null
+                                }.semantics { contentDescription = file.name },
+                            showFocusFill = false,
+                            onHold = { if (canUse()) { select(); details(file) } },
+                            longPressMillis = state.detailsHoldMillis,
                         ) {
-                            if (cover != null || !file.directory) {
-                                TvThumbnail(model, cover ?: file, Modifier.fillMaxSize(), shape = RoundedCornerShape(0.dp), contentScale = ContentScale.Crop)
-                            } else {
-                                Box(
-                                    Modifier.fillMaxSize().background(
-                                        Brush.verticalGradient(listOf(Color(0xFF21323A), Color(0xFF142229)))
-                                    ),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        painterResource(Art.drawable.fileway_ic_folder),
-                                        null,
-                                        Modifier.padding(bottom = 18.dp).size(78.dp),
-                                        tint = Color(0xFF8AB5BF),
+                            Row(
+                                Modifier.fillMaxSize()
+                                    .clip(TvShape)
+                                    .background(if (isFocused) Color(0xFF213640) else Color(0xFF14232A))
+                                    .border(
+                                        width = if (isFocused) 2.dp else .75.dp,
+                                        color = if (isFocused) Color(display.focusAccent.focusColorHex) else Color.White.copy(alpha = .10f),
+                                        shape = TvShape,
                                     )
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                Box(Modifier.size(72.dp, 46.dp).clip(RoundedCornerShape(8.dp))) {
+                                    if (cover != null || !file.directory) {
+                                        TvThumbnail(model, cover ?: file, Modifier.fillMaxSize(), shape = RoundedCornerShape(8.dp), contentScale = ContentScale.Crop)
+                                    } else {
+                                        Box(Modifier.fillMaxSize().background(Color(0xFF23261F)), contentAlignment = Alignment.Center) {
+                                            Icon(painterResource(Art.drawable.fileway_ic_folder_filled), null, Modifier.size(26.dp), tint = Color(0xFFE6B86A))
+                                        }
+                                    }
                                 }
+                                Text(file.name, Modifier.weight(1f), style = tvTextStyle(15.5f, 22f, FontWeight.Medium), color = Color.White, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                                Text(if (file.directory) "相册" else tvSize(file.size), style = tvTextStyle(13f, 18f), color = LocalTvSurfaces.current.secondaryText)
+                                if (dateText != null) Text(dateText, style = tvTextStyle(13f, 18f), color = LocalTvSurfaces.current.secondaryText.copy(alpha = .75f))
                             }
+                        }
+                    } else {
+                        TvBrowseAction(
+                            { if (canUse()) { keepBackFocus = false; select(); open(file) } },
+                            focus.fillMaxWidth().aspectRatio(if (viewMode == TvPhotoViewMode.GALLERY) 1.65f else 1.42f)
+                                .focusProperties { if (index < columns) up = header }
+                                .onFocusChanged {
+                                    if (it.isFocused) {
+                                        keepBackFocus = false
+                                        focused = id
+                                        if ((!restoring || index == target) && canUse()) select()
+                                    } else if (focused == id) focused = null
+                                }.semantics { contentDescription = file.name },
+                            showFocusFill = false,
+                            onHold = { if (canUse()) { select(); details(file) } },
+                            longPressMillis = state.detailsHoldMillis,
+                            focusedScale = 1.035f,
+                        ) {
+                            Box(
+                                Modifier.fillMaxSize()
+                                    .clip(TvShape)
+                                    .background(Color(0xFF132026))
+                                    .border(
+                                        width = if (isFocused) 2.5.dp else .75.dp,
+                                        color = if (isFocused) Color(display.focusAccent.focusColorHex) else Color.White.copy(alpha = .09f),
+                                        shape = TvShape,
+                                    ),
+                            ) {
+                                if (cover != null || !file.directory) {
+                                    TvThumbnail(model, cover ?: file, Modifier.fillMaxSize(), shape = RoundedCornerShape(0.dp), contentScale = ContentScale.Crop)
+                                } else {
+                                    Box(
+                                        Modifier.fillMaxSize().background(
+                                            Brush.verticalGradient(listOf(Color(0xFF272A22), Color(0xFF161D1F)))
+                                        ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            painterResource(Art.drawable.fileway_ic_folder_filled),
+                                            null,
+                                            Modifier.padding(bottom = 18.dp).size(if (viewMode == TvPhotoViewMode.GALLERY) 84.dp else 68.dp),
+                                            tint = Color(0xFFE6B86A),
+                                        )
+                                    }
+                                }
                             if (file.directory || isFocused) {
                                 val dateText = file.modified.takeIf { it.isNotBlank() }?.let { tvDate(it).take(10) }
                                 Row(
@@ -266,10 +372,10 @@ internal fun TvPhotoScreen(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         if (file.directory) Icon(
-                                            painterResource(Art.drawable.fileway_ic_folder),
+                                            painterResource(Art.drawable.fileway_ic_folder_filled),
                                             "相册",
                                             Modifier.size(16.dp),
-                                            tint = Color(0xFF9AC5CF),
+                                            tint = Color(0xFFE6B86A),
                                         )
                                         Text(
                                             file.name,
@@ -291,6 +397,7 @@ internal fun TvPhotoScreen(
                                 }
                             }
                         }
+                    }
                     }
                 }
             }

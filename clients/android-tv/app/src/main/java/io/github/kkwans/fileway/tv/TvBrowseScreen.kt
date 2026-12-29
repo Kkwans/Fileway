@@ -33,7 +33,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -123,10 +126,53 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
     val canRestore by rememberUpdatedState(active && interactive && !panelOpen)
     val hasParent = !state.search && canBrowse && state.path != "/"
     val ready = !state.busy || state.search || state.files.isNotEmpty()
+    val sessionOwner = model.context
+    var enrichedFavorites by remember(sessionOwner?.owner, favorites.items) { mutableStateOf<Map<String, ResourceRef>>(emptyMap()) }
+    LaunchedEffect(sessionOwner, state.route, favorites.items) {
+        if (sessionOwner == null || state.route != TvRoute.FAVORITES) return@LaunchedEffect
+        val openable = favorites.items.filter { it.openable }
+        if (openable.isEmpty()) {
+            enrichedFavorites = emptyMap()
+            return@LaunchedEffect
+        }
+        val rows = runCatching {
+            withContext(Dispatchers.IO) {
+                sessionOwner.api.resourceBatch(openable.map { it.path }, openable.map { it.wirePath })
+            }
+        }.getOrNull() ?: return@LaunchedEffect
+        val map = mutableMapOf<String, ResourceRef>()
+        for (i in 0 until minOf(openable.size, rows.length())) {
+            val fav = openable[i]
+            val row = rows.optJSONObject(i) ?: continue
+            if (row.optInt("status") != 200) continue
+            val obj = row.optJSONObject("item") ?: continue
+            val isDir = obj.optBoolean("isDir", false)
+            val type = obj.optString("type", "")
+            val size = obj.optLong("size", 0L)
+            val modified = obj.optString("modified", "")
+            val res = obj.optJSONObject("resolution")
+            val previewW = res?.optInt("width", 0) ?: 0
+            val previewH = res?.optInt("height", 0) ?: 0
+            map[fav.wirePath] = ResourceRef(
+                path = fav.path,
+                wirePath = fav.wirePath,
+                name = fav.name,
+                directory = isDir,
+                type = type,
+                size = size,
+                modified = modified,
+                previewWidth = previewW,
+                previewHeight = previewH,
+            )
+        }
+        enrichedFavorites = map
+    }
     val files = when {
         state.search || canBrowse -> model.visibleFiles()
-        state.route == TvRoute.FAVORITES -> remember(favorites.items) {
-            favorites.items.filter { it.openable }.map { ResourceRef(it.path, it.wirePath, it.name, false, "", 0) }
+        state.route == TvRoute.FAVORITES -> remember(favorites.items, enrichedFavorites) {
+            favorites.items.filter { it.openable }.map {
+                enrichedFavorites[it.wirePath] ?: ResourceRef(it.path, it.wirePath, it.name, false, "", 0)
+            }
         }
         state.route == TvRoute.RECENT -> remember(state.recentPlayback) {
             state.recentPlayback.distinctBy { it.resourceKey }.map { it.resource() }
@@ -240,7 +286,8 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
                     if (!atHome && !fullPage) {
                         TvDirectoryHeader(state, hasParent, locationFocus, destinationFocus,
                             onBack = { backFromPage() }, onLocation = { locationOpen = true },
-                            onDown = { restoreRequest++ }) {
+                            onDown = { restoreRequest++ },
+                            onAncestor = model::browseAncestor) {
                             TvToolbarAction("在文件中搜索", Art.drawable.fileway_ic_search, { searchOpen = true },
                                 Modifier.size(41.dp).focusRequester(searchFocus))
                             TvRibbonAction({ sortOpen = true }, Modifier.height(41.dp).focusRequester(sortFocus)) {
@@ -970,30 +1017,59 @@ private fun TvFileCard(
     showPath: Boolean = false,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val dark = LocalTvRibbonDark.current
     val colors = MaterialTheme.colorScheme
-    val centered = LocalTvDisplay.current.fileGridTitleCenter
+    val display = LocalTvDisplay.current
+    val focusColor = if (dark) Color(display.focusAccent.focusColorHex) else colors.primary
+    val accentColor = if (dark) Color(display.focusAccent.accentColorHex) else colors.primary
+    val centered = display.fileGridTitleCenter
     val dateLabel = remember(file.modified) { file.modified.takeIf { it.isNotBlank() }?.let { tvDate(it).take(10) } }
+    val cardBg = when {
+        !dark -> if (focused) Color(0xFFEAF3F1) else Color.White
+        focused -> Color(0xFF213640)
+        selected -> Color(0xFF1A2D36)
+        else -> Color(0xFF14232A)
+    }
+    val cardBorder = when {
+        focused -> focusColor
+        selected -> accentColor.copy(alpha = .42f)
+        !dark -> Color(0xFF38515D).copy(alpha = .14f)
+        else -> Color.White.copy(alpha = .10f)
+    }
+    val thumbShape = RoundedCornerShape(9.dp)
     TvBrowseAction(
         onClick, modifier.onFocusChanged { focused = it.isFocused }, enabled,
         showFocusFill = false, focusedScale = focusedScale, onHold = onDetails, longPressMillis = detailHoldMillis,
-        containerColor = if (selected) LocalTvSurfaces.current.raised else Color.Transparent,
+        containerColor = Color.Transparent,
     ) {
         Column(
             Modifier.fillMaxWidth()
+                .drawBehind {
+                    if (focused && dark) {
+                        val outset = 2.5.dp.toPx()
+                        drawRoundRect(
+                            color = focusColor.copy(alpha = 0.28f),
+                            topLeft = Offset(-outset, -outset),
+                            size = Size(size.width + outset * 2, size.height + outset * 2),
+                            cornerRadius = CornerRadius(14.5.dp.toPx()),
+                        )
+                    }
+                }
                 .clip(TvShape)
-                .background(when {
-                    focused -> Color(0xFF223944)
-                    selected -> Color(0xFF1D3039)
-                    else -> Color(0xFF17262E)
-                })
+                .background(cardBg)
                 .border(
                     width = if (focused) 2.dp else .75.dp,
-                    color = if (focused) Color(0xFFF6FBFA) else Color.White.copy(alpha = if (selected) .22f else .13f),
+                    color = cardBorder,
                     shape = TvShape,
                 ),
         ) {
-            Box(Modifier.fillMaxWidth().height(artworkHeight).clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))) {
-                TvThumbnail(model, file, Modifier.fillMaxSize(), sourceIdentity, shape = RoundedCornerShape(0.dp), contentScale = ContentScale.Crop)
+            Box(
+                Modifier.fillMaxWidth()
+                    .padding(start = 6.dp, end = 6.dp, top = 6.dp)
+                    .height(artworkHeight)
+                    .clip(thumbShape),
+            ) {
+                TvThumbnail(model, file, Modifier.fillMaxSize(), sourceIdentity, shape = thumbShape, contentScale = ContentScale.Crop)
                 if (playback != null) TvPlaybackIndicator(playback)
             }
             if (!directoryCard && file.directory) {
@@ -1287,15 +1363,15 @@ fun TvThumbnail(
                 } else if (file.directory) {
                     Box(
                         Modifier.fillMaxSize().background(
-                            Brush.verticalGradient(listOf(Color(0xFF21323A), Color(0xFF142229)))
+                            Brush.verticalGradient(listOf(Color(0xFF272A22), Color(0xFF161D1F)))
                         ),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            painterResource(Art.drawable.fileway_ic_folder),
+                            painterResource(Art.drawable.fileway_ic_folder_filled),
                             null,
-                            Modifier.size(if (large) 92.dp else 78.dp),
-                            tint = Color(0xFF8AB5BF),
+                            Modifier.size(if (large) 88.dp else 68.dp),
+                            tint = Color(0xFFE6B86A),
                         )
                     }
                 } else {

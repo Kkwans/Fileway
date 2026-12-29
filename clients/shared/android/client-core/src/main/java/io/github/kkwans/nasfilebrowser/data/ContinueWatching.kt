@@ -40,15 +40,19 @@ class ContinueWatching(private val repository: MediaLibraryRepository, private v
     }
 
     fun load(reset: Boolean = true) {
-        if (!supported || mutable.value.removing != null || !reset && (mutable.value.loading || cursor == null)) return
+        if (!supported || mutable.value.removing != null) return
+        if (!reset && (mutable.value.loading || cursor == null)) return
+        if (reset) cursor = null
+        // Mark loading synchronously so a same-frame pagination trigger cannot cancel this reset.
+        mutable.value = mutable.value.copy(loading = true, error = null)
         job?.cancel()
-        job = scope.launch { read(reset) }
+        job = scope.launch { read(reset, staleRetried = false) }
     }
 
     /** A failed page keeps its original continuation unless the server invalidated it. */
     fun retry() = load(reset = retryReset)
 
-    private suspend fun read(reset: Boolean) {
+    private suspend fun read(reset: Boolean, staleRetried: Boolean = false) {
         mutable.value = mutable.value.copy(loading = true, error = null)
         val result = repository.homeRow(MediaCatalogRowId.CONTINUE, if (reset) null else cursor)
         coroutineContext.ensureActive()
@@ -65,6 +69,12 @@ class ContinueWatching(private val repository: MediaLibraryRepository, private v
                     MediaFailureKind.AUTHENTICATION, MediaFailureKind.FORBIDDEN, MediaFailureKind.NOT_FOUND,
                 )
                 val expired = result.error.kind in setOf(MediaFailureKind.CURSOR_STALE, MediaFailureKind.CURSOR_EXPIRED)
+                if (!reset && expired && !staleRetried) {
+                    cursor = null
+                    retryReset = true
+                    read(reset = true, staleRetried = true)
+                    return
+                }
                 if (inaccessible || expired) cursor = null
                 retryReset = reset || inaccessible || expired
                 val retained = if (inaccessible) emptyList() else mutable.value.items

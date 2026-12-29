@@ -17,6 +17,7 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.scrollBy
@@ -579,8 +580,47 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit, initialSection: 
                                         TvKeyValueRow("服务器地址", state.profile?.address.orEmpty().ifBlank { "未连接" })
                                         TvKeyValueRow("当前账号", model.context?.api?.identity?.username.orEmpty().ifBlank { "—" })
                                         TvKeyValueRow("应用版本", "栖卷 TV ${BuildConfig.VERSION_NAME}")
-                                        Spacer(Modifier.height(4.dp))
-                                        TvOptionRow("退出登录", { logoutConfirm = true }, icon = Art.drawable.fileway_ic_close)
+                                        Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(0.75.dp)
+                                            .background(LocalTvSurfaces.current.outline.copy(alpha = 0.6f)))
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+                                            val logoutInteraction = remember { MutableInteractionSource() }
+                                            val logoutFocused by logoutInteraction.collectIsFocusedAsState()
+                                            val logoutShape = RoundedCornerShape(10.dp)
+                                            Row(
+                                                Modifier.heightIn(min = 42.dp)
+                                                    .clip(logoutShape)
+                                                    .background(
+                                                        if (logoutFocused) Color(0xFFD94C4C) else Color(0x28E05A5A),
+                                                        logoutShape,
+                                                    )
+                                                    .border(
+                                                        if (logoutFocused) 2.dp else 1.dp,
+                                                        if (logoutFocused) Color(0xFFFFD8D8) else Color(0x66E05A5A),
+                                                        logoutShape,
+                                                    )
+                                                    .clickable(
+                                                        interactionSource = logoutInteraction,
+                                                        indication = null,
+                                                        role = androidx.compose.ui.semantics.Role.Button,
+                                                        onClick = { logoutConfirm = true },
+                                                    )
+                                                    .padding(horizontal = 18.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                Icon(
+                                                    painterResource(Art.drawable.fileway_ic_logout),
+                                                    null,
+                                                    Modifier.size(18.dp),
+                                                    tint = if (logoutFocused) Color.White else Color(0xFFFF9B9B),
+                                                )
+                                                Text(
+                                                    "退出登录",
+                                                    style = tvTextStyle(14.5f, 20f, FontWeight.Medium),
+                                                    color = if (logoutFocused) Color.White else Color(0xFFFFB2B2),
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }

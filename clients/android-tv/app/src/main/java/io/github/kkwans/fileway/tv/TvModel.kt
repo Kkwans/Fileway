@@ -405,6 +405,26 @@ class TvModel(application: Application) : AndroidViewModel(application) {
 
     internal fun openTab(route: TvRoute) = changeRoute(route, restoreDirectory = true)
 
+    fun browseAncestor(displayPath: String, wirePath: String) {
+        val current = state.value
+        if (current.route !in browseRoutes || current.search) return
+        val normalizedDisplay = if (displayPath.isBlank()) "/" else displayPath
+        val normalizedWire = if (wirePath.isBlank()) "/" else wirePath
+        if (current.path == normalizedDisplay && current.wirePath == normalizedWire) return
+        val cutIndex = stack.indexOfFirst { it.first == normalizedDisplay && it.second == normalizedWire }
+        val parents = if (cutIndex >= 0) stack.take(cutIndex) else emptyList()
+        openRequest++
+        loadDirectory(
+            DirectoryRequest(
+                path = normalizedDisplay,
+                wire = normalizedWire,
+                route = current.route,
+                transition = DirectoryTransition.BACK,
+                parents = parents,
+            ),
+        )
+    }
+
     internal fun leaveFiles() {
         ++openRequest
         // Do not destroy a completed file search, a failed retry or its parent stack on a media tab switch.

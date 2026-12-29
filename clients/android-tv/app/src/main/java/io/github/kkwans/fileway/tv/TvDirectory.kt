@@ -3,6 +3,7 @@ package io.github.kkwans.fileway.tv
 import android.view.KeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -46,17 +47,25 @@ internal fun TvDirectoryPreviewSlot(files: List<ResourceRef>, current: State<Int
 @Composable
 internal fun Modifier.tvDirectoryPane(): Modifier {
     val dark = LocalTvRibbonDark.current
-    val translucent = LocalTvDisplay.current.transparency
-    val outline = LocalTvSurfaces.current.outline
-    val panel = remember(dark, translucent, outline) {
+    val spec = LocalTvDisplay.current.resolvedOverlaySpec()
+    val panel = remember(dark, spec.alpha, spec.borderAlpha, spec.sheenAlpha) {
         val shape = RoundedCornerShape(18.dp)
-        val shades = when {
-            !translucent && dark -> listOf(Color(0xFF213235), Color(0xFF101B1E))
-            !translucent -> listOf(Color.White, Color(0xFFF5F9F9))
-            dark -> listOf(Color(0xD9233437), Color(0xC2121F23))
-            else -> listOf(Color.White.copy(.75f), Color.White.copy(.4f))
-        }
-        Modifier.clip(shape).background(Brush.linearGradient(shades)).border(.75.dp, outline, shape)
+        val a = if (spec.alpha < 0.94f) spec.alpha else if (dark) 0.92f else 0.94f
+        val shades = if (dark) listOf(Color(0xFF213235).copy(alpha = a), Color(0xFF101B1E).copy(alpha = a))
+        else listOf(Color.White.copy(alpha = a), Color(0xFFF5F9F9).copy(alpha = a))
+        Modifier.clip(shape)
+            .background(Brush.linearGradient(shades))
+            .then(
+                if (spec.sheenAlpha > 0f) {
+                    Modifier.background(
+                        Brush.verticalGradient(
+                            0f to Color.White.copy(alpha = spec.sheenAlpha),
+                            0.25f to Color.Transparent,
+                        ),
+                    )
+                } else Modifier,
+            )
+            .border(.75.dp, Color.White.copy(alpha = if (dark) spec.borderAlpha else .15f), shape)
     }
     return then(panel)
 }
@@ -64,17 +73,37 @@ internal fun Modifier.tvDirectoryPane(): Modifier {
 @Composable
 internal fun TvDirectoryHeader(
     state: TvState, hasParent: Boolean, location: FocusRequester, destination: FocusRequester,
-    onBack: () -> Unit, onLocation: () -> Unit, onDown: () -> Unit, tools: @Composable RowScope.() -> Unit,
+    onBack: () -> Unit, onLocation: () -> Unit, onDown: () -> Unit,
+    onAncestor: (displayPath: String, wirePath: String) -> Unit = { _, _ -> },
+    tools: @Composable RowScope.() -> Unit,
 ) {
-    val palette = if (state.dark) TvRibbonColors.dark else TvRibbonColors.light
+    val dark = LocalTvRibbonDark.current
+    val palette = if (dark) TvRibbonColors.dark else TvRibbonColors.light
     val title = when {
         state.search -> "搜索结果"
         hasParent -> state.path.substringAfterLast('/')
         state.route == TvRoute.VIDEO -> "视频文件"
         else -> "根目录"
     }
-    val path = if (state.search) "${state.searchQuery} · ${state.searchScope.label}"
-        else state.path.substringBeforeLast('/').trim('/').replace("/", "  ›  ").ifBlank { "根目录" }
+    val segments = remember(state.path, state.wirePath, state.search, hasParent) {
+        if (state.search || !hasParent) emptyList()
+        else {
+            val dParts = state.path.trim('/').split('/').filter(String::isNotBlank)
+            val wParts = state.wirePath.trim('/').split('/').filter(String::isNotBlank)
+            if (dParts.isNotEmpty() && dParts.size == wParts.size) {
+                buildList {
+                    add(Triple("根目录", "/", "/"))
+                    var accD = ""
+                    var accW = ""
+                    for (i in dParts.indices) {
+                        accD = "$accD/${dParts[i]}"
+                        accW = "$accW/${wParts[i]}"
+                        add(Triple(dParts[i], accD, accW))
+                    }
+                }
+            } else emptyList()
+        }
+    }
     Row(Modifier.fillMaxWidth().padding(bottom = 14.dp).height(41.dp).tvRemoteKeys {
         when (it.nativeKeyEvent.keyCode) {
             KeyEvent.KEYCODE_DPAD_UP -> destination != FocusRequester.Default && destination.requestFocus()
@@ -84,24 +113,59 @@ internal fun TvDirectoryHeader(
     }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (hasParent || state.search) TvToolbarAction(if (state.search) "返回目录" else "上一级",
             Art.drawable.fileway_ic_arrow_back, onBack, Modifier.size(41.dp))
-        TvBrowseAction(onLocation, Modifier.weight(1f).focusRequester(location).semantics { contentDescription = "当前位置" }) {
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val wide = maxWidth > 190.dp
-                val pathWidth = maxWidth * .5f
-                Row(Modifier.height(41.dp).padding(horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(painterResource(Art.drawable.fileway_ic_folder), null, Modifier.size(18.dp), tint = palette.text)
-                    if (wide && (hasParent || state.search)) {
-                        Text(path, Modifier.widthIn(max = pathWidth), fontSize = 15.sp, color = palette.text,
-                            maxLines = 1, overflow = TextOverflow.StartEllipsis)
-                        Text("›", color = palette.secondary, fontSize = 16.sp)
+        if (segments.size > 1) {
+            Row(
+                Modifier.weight(1f).horizontalScroll(rememberScrollState()).focusGroup().padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Icon(painterResource(Art.drawable.fileway_ic_folder_filled), null,
+                    Modifier.padding(end = 4.dp).size(18.dp), tint = Color(0xFFE6B86A))
+                segments.forEachIndexed { index, (label, dPath, wPath) ->
+                    val isLast = index == segments.lastIndex
+                    if (index > 0) {
+                        Text("›", color = palette.secondary.copy(alpha = .7f), fontSize = 15.sp,
+                            modifier = Modifier.padding(horizontal = 2.dp))
                     }
-                    Text(title, Modifier.weight(1f), fontSize = 19.sp, fontWeight = FontWeight.Medium,
-                        color = palette.accent, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                    TvBrowseAction(
+                        { if (isLast) onLocation() else onAncestor(dPath, wPath) },
+                        Modifier.then(if (isLast) Modifier.focusRequester(location) else Modifier)
+                            .semantics { contentDescription = if (isLast) "当前位置 $label" else "跳转到 $label" },
+                        showFocusFill = false,
+                    ) {
+                        Text(
+                            label,
+                            Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                            fontSize = if (isLast) 17.sp else 14.5f.sp,
+                            fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isLast) palette.accent else palette.text.copy(alpha = .85f),
+                            maxLines = 1,
+                            overflow = TextOverflow.MiddleEllipsis,
+                        )
+                    }
+                }
+            }
+        } else {
+            val path = if (state.search) "${state.searchQuery} · ${state.searchScope.label}" else "根目录"
+            TvBrowseAction(onLocation, Modifier.weight(1f).focusRequester(location).semantics { contentDescription = "当前位置" }) {
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val wide = maxWidth > 190.dp
+                    val pathWidth = maxWidth * .5f
+                    Row(Modifier.height(41.dp).padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(painterResource(Art.drawable.fileway_ic_folder_filled), null, Modifier.size(18.dp), tint = Color(0xFFE6B86A))
+                        if (wide && state.search) {
+                            Text(path, Modifier.widthIn(max = pathWidth), fontSize = 15.sp, color = palette.text,
+                                maxLines = 1, overflow = TextOverflow.StartEllipsis)
+                            Text("›", color = palette.secondary, fontSize = 16.sp)
+                        }
+                        Text(title, Modifier.weight(1f), fontSize = 19.sp, fontWeight = FontWeight.Medium,
+                            color = palette.accent, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                    }
                 }
             }
         }
-        Row(Modifier.widthIn(max = LocalTvLayout.current.contentWidth * .58f).horizontalScroll(rememberScrollState()),
+        Row(Modifier.widthIn(max = LocalTvLayout.current.contentWidth * .58f).horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = tools)
     }
 }
@@ -209,46 +273,56 @@ internal fun TvDirectoryPreview(
     ).joinToString("  ·  ")
     BoxWithConstraints(modifier) {
         val compact = maxHeight < 305.dp || maxWidth < 245.dp
-        val maxImageHeight = (maxHeight - if (compact) 128.dp else 174.dp).coerceAtLeast(100.dp)
-        val artHeight = minOf(maxWidth / 1.85f, maxImageHeight)
+        val maxImageHeight = (maxHeight - if (compact) 136.dp else 188.dp).coerceAtLeast(110.dp)
+        val previewShape = RoundedCornerShape(12.dp)
+        val innerWidth = (maxWidth - 24.dp).coerceAtLeast(120.dp)
+        val knownRatio = if (file.previewWidth > 0 && file.previewHeight > 0) {
+            (file.previewWidth.toFloat() / file.previewHeight.toFloat()).coerceIn(0.45f, 2.4f)
+        } else null
+        val dynamicArtHeight = when {
+            file.directory -> minOf(148.dp, maxImageHeight)
+            knownRatio != null -> (innerWidth / knownRatio).coerceIn(132.dp, maxImageHeight)
+            kind == MediaKind.IMAGE -> maxImageHeight
+            else -> (innerWidth / (16f / 9f)).coerceIn(124.dp, maxImageHeight)
+        }
         Column(
             Modifier.fillMaxWidth().tvDirectoryPane(),
             horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start,
         ) {
-            if (file.directory) {
-                Box(
-                    Modifier.fillMaxWidth().height(minOf(148.dp, artHeight)).background(remember {
-                        Brush.linearGradient(listOf(Color(0xFF21323A), Color(0xFF142229)))
-                    }),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painterResource(Art.drawable.fileway_ic_folder),
-                        null,
-                        Modifier.size(92.dp),
-                        tint = Color(0xFF8AB5BF),
-                    )
-                }
-            } else if (kind == MediaKind.IMAGE) {
-                Box(
-                    Modifier.fillMaxWidth().heightIn(min = 120.dp, max = maxImageHeight)
-                        .background(Color(0xFF0A1014)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    TvThumbnail(
-                        model, file,
-                        Modifier.fillMaxWidth().heightIn(max = maxImageHeight),
-                        shape = RoundedCornerShape(0.dp),
-                        large = true,
-                        contentScale = ContentScale.Fit,
-                    )
-                }
-            } else {
-                Box(
-                    Modifier.fillMaxWidth().height(artHeight).background(Color(0xFF0B1216)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    TvThumbnail(model, file, Modifier.fillMaxSize(), shape = RoundedCornerShape(0.dp), large = true, contentScale = ContentScale.Crop)
+            Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 12.dp)) {
+                if (file.directory) {
+                    Box(
+                        Modifier.fillMaxWidth().height(dynamicArtHeight)
+                            .clip(previewShape)
+                            .background(remember {
+                                Brush.linearGradient(listOf(Color(0xFF282B23), Color(0xFF171E20)))
+                            })
+                            .border(.75.dp, Color.White.copy(alpha = .08f), previewShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painterResource(Art.drawable.fileway_ic_folder_filled),
+                            null,
+                            Modifier.size(86.dp),
+                            tint = Color(0xFFE6B86A),
+                        )
+                    }
+                } else {
+                    Box(
+                        Modifier.fillMaxWidth().height(dynamicArtHeight)
+                            .clip(previewShape)
+                            .background(Color(0xFF0A1014))
+                            .border(.75.dp, Color.White.copy(alpha = .08f), previewShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        TvThumbnail(
+                            model, file,
+                            Modifier.fillMaxSize(),
+                            shape = previewShape,
+                            large = true,
+                            contentScale = if (kind == MediaKind.IMAGE) ContentScale.Crop else ContentScale.Fit,
+                        )
+                    }
                 }
             }
             Column(
@@ -291,22 +365,26 @@ internal fun TvDirectoryPreview(
                 }
                 Row(
                     Modifier.fillMaxWidth().padding(top = if (compact) 8.dp else 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     TvRibbonAction(
                         onOpen,
-                        Modifier.weight(1f).focusRequester(preview).tvRemoteKeys {
+                        Modifier.weight(1.25f).focusRequester(preview).tvRemoteKeys {
                             if (it.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) { onLeft(); true } else false
                         },
                         enabled,
                         primary = true,
+                        fillWidth = true,
                     ) {
                         if (!compact) {
                             Icon(
                                 painterResource(
-                                    if (file.directory) Art.drawable.fileway_ic_folder
-                                    else if (kind == MediaKind.VIDEO || kind == MediaKind.AUDIO) Art.drawable.fileway_ic_play_arrow
-                                    else Art.drawable.fileway_ic_file
+                                    when {
+                                        file.directory -> Art.drawable.fileway_ic_folder_filled
+                                        kind == MediaKind.VIDEO || kind == MediaKind.AUDIO -> Art.drawable.fileway_ic_play_arrow
+                                        kind == MediaKind.IMAGE -> Art.drawable.fileway_ic_image
+                                        else -> Art.drawable.fileway_ic_file
+                                    },
                                 ),
                                 null,
                                 Modifier.size(16.dp),
@@ -315,7 +393,7 @@ internal fun TvDirectoryPreview(
                         }
                         Text(label, fontSize = 14.sp, maxLines = 1)
                     }
-                    TvRibbonAction(onDetails, Modifier.focusRequester(details), enabled) {
+                    TvRibbonAction(onDetails, Modifier.weight(1f).focusRequester(details), enabled, fillWidth = true) {
                         Icon(painterResource(Art.drawable.fileway_ic_info), null, Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("详情", fontSize = 14.sp, maxLines = 1)
