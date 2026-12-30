@@ -222,6 +222,13 @@ internal fun TvPreferencesPanel(
                     PreferenceSlider("首页海报列数", if (display.homeColumns == 0) 4 else display.homeColumns, 4..9, " 列", done,
                         save = { model.setDisplayPreferences(display.copy(homeColumns = if (it == 4) 0 else it)) },
                         format = { if (it == 4) "自动" else "$it 列" })
+                    val mediaSourceLabels = remember { TvMediaSource.entries.associateWith { it.label } }
+                    PreferenceChoices(mediaSourceLabels, display.homeMediaSource, remember { FocusRequester() }, title = "首页数据源") {
+                        model.setDisplayPreferences(display.copy(homeMediaSource = it))
+                    }
+                    PreferenceChoices(mediaSourceLabels, display.libraryMediaSource, remember { FocusRequester() }, title = "默认片库") {
+                        model.setDisplayPreferences(display.copy(libraryMediaSource = it))
+                    }
                     TvOptionRow("校准屏幕边界", calibrate, Modifier.preferenceRule().focusRequester(calibration),
                         value = "查看安全区", destination = true, dense = true)
                 }
@@ -476,7 +483,7 @@ private fun PauseInfoPreview(model: TvModel, state: TvState, mode: TvPauseInfoMo
 }
 
 @Composable
-private fun <T : Enum<T>> PreferenceChoices(
+internal fun <T : Enum<T>> PreferenceChoices(
     choices: Map<T, String>, selected: T, selectedFocus: FocusRequester,
     title: String? = null, divider: Boolean = false,
     onPreview: ((T?) -> Unit)? = null, onSelect: (T) -> Unit,

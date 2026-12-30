@@ -118,6 +118,23 @@ internal fun TvUGreenSettingsSection(model: TvModel) {
             }
         }
 
+        val display = LocalTvDisplay.current
+        val sourceLabels = remember { TvMediaSource.entries.associateWith { it.label } }
+        TvSettingsGroup("影视数据源") {
+            PreferenceChoices(sourceLabels, display.homeMediaSource, remember { androidx.compose.ui.focus.FocusRequester() }, title = "首页数据源") {
+                model.setDisplayPreferences(display.copy(homeMediaSource = it))
+            }
+            PreferenceChoices(sourceLabels, display.libraryMediaSource, remember { androidx.compose.ui.focus.FocusRequester() }, title = "默认片库") {
+                model.setDisplayPreferences(display.copy(libraryMediaSource = it))
+            }
+            if (!loading && healthyLibraryCount == null &&
+                (display.homeMediaSource == TvMediaSource.UGREEN || display.libraryMediaSource == TvMediaSource.UGREEN)
+            ) {
+                Text("绿联未连接时将自动回退至栖卷影视", style = MaterialTheme.typography.bodySmall,
+                    color = LocalTvSurfaces.current.secondaryText)
+            }
+        }
+
         if (!deviceSessionReadOnly) {
             val normalizedPreview = remember(host, port) {
                 runCatching { normalizeUGreenEndpoint(host, port.toIntOrNull() ?: 9443) }.getOrNull()

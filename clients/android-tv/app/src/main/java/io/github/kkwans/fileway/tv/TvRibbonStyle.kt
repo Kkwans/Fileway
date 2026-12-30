@@ -86,7 +86,7 @@ internal object TvRibbonColors {
                 TvFocusAccent.MOON -> Triple(0xFF2A3D45L, 0xFF2C424CL, 0xFFDCE5E8L)
                 TvFocusAccent.MIST -> Triple(0xFF1F5A82L, 0xFF1D5378L, 0xFFD2E4F2L)
                 TvFocusAccent.JADE -> Triple(0xFF1A6B4AL, 0xFF185E42L, 0xFFCFE8DBL)
-                TvFocusAccent.CHAMPAGNE -> Triple(0xFF7A5D28L, 0xFF6B5022L, 0xFFEDE3CEL)
+                TvFocusAccent.WISTERIA -> Triple(0xFF4F3E8CL, 0xFF473780L, 0xFFE2DCF5L)
             }
             light.copy(focus = Color(fHex), accent = Color(aHex), selected = Color(sHex))
         }

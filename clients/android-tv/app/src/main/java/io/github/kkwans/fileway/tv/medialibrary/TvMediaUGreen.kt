@@ -4,17 +4,21 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
@@ -24,6 +28,9 @@ import io.github.kkwans.fileway.tv.*
 import io.github.kkwans.nasfilebrowser.app.SessionContext
 import io.github.kkwans.nasfilebrowser.data.*
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -142,6 +149,15 @@ private fun ugreenMergedPeople(
         }
 }
 
+private data class UGreenHomeShelfState(
+    val library: UGreenLibrary,
+    val videos: List<UGreenVideo> = emptyList(),
+    val page: Int = 1,
+    val hasMore: Boolean = false,
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
 @Composable
 internal fun TvMediaUGreenScreen(
     session: SessionContext,
@@ -150,17 +166,22 @@ internal fun TvMediaUGreenScreen(
     artworkRequests: TvCatalogArtworkRequests,
     onBack: () -> Unit,
     onPlayback: (UGreenVideo, UGreenDetail, UGreenFile, Long) -> Unit,
+    homeMode: Boolean = false,
+    onSwitchToFileway: (() -> Unit)? = null,
+    onHomeReady: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val interactive = LocalTvInteractive.current
     val display = LocalTvDisplay.current
     val layout = LocalTvLayout.current
     val libraryScroll = rememberLazyListState()
+    val homeScroll = rememberLazyListState()
     var read by remember { mutableStateOf<Job?>(null) }
 
     var connection by remember { mutableStateOf<UGreenConnection?>(null) }
     var editing by remember { mutableStateOf(false) }
     var libraries by remember { mutableStateOf<List<UGreenLibrary>>(emptyList()) }
+    var homeShelves by remember { mutableStateOf<List<UGreenHomeShelfState>>(emptyList()) }
     var selectedLibId by remember { mutableStateOf<Long?>(null) }
     var videos by remember { mutableStateOf<List<UGreenVideo>>(emptyList()) }
     var videoPage by remember { mutableStateOf(0) }
@@ -214,7 +235,110 @@ internal fun TvMediaUGreenScreen(
         }
     }
 
+    fun loadHomeShelves() {
+        loading = true
+        error = null
+        readPage {
+            when (val result = repository.ugreenLibraries()) {
+                is MediaReadResult.Success -> {
+                    currentCoroutineContext().ensureActive()
+                    libraries = result.value
+                    val targets = result.value.filter { it.videoCount > 0 }.take(6)
+                        .ifEmpty { result.value.take(6) }
+                    val loaded = coroutineScope {
+                        targets.map { lib ->
+                            async {
+                                when (val page = repository.ugreenVideos(lib.id, page = 1, limit = 24)) {
+                                    is MediaReadResult.Success -> UGreenHomeShelfState(
+                                        library = lib,
+                                        videos = page.value.items,
+                                        page = 1,
+                                        hasMore = page.value.hasMore && page.value.items.isNotEmpty(),
+                                    )
+                                    is MediaReadResult.Failure -> UGreenHomeShelfState(
+                                        library = lib,
+                                        error = "无法读取「${lib.name}」",
+                                    )
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                    currentCoroutineContext().ensureActive()
+                    homeShelves = loaded
+                    error = if (loaded.all { it.videos.isEmpty() } && loaded.any { it.error != null }) {
+                        "无法读取绿联媒体库，请重试。"
+                    } else null
+                    loading = false
+                    onHomeReady?.invoke()
+                }
+                is MediaReadResult.Failure -> {
+                    currentCoroutineContext().ensureActive()
+                    error = "无法读取绿联媒体库，请重试。"
+                    loading = false
+                    onHomeReady?.invoke()
+                }
+            }
+        }
+    }
+
+    fun loadMoreHomeShelf(libraryId: Long) {
+        val index = homeShelves.indexOfFirst { it.library.id == libraryId }
+        if (index < 0) return
+        val current = homeShelves[index]
+        if (current.loading || !current.hasMore) return
+        val nextPage = current.page + 1
+        homeShelves = homeShelves.toMutableList().also { it[index] = current.copy(loading = true, error = null) }
+        scope.launch {
+            val result = repository.ugreenVideos(libraryId, page = nextPage, limit = 24)
+            currentCoroutineContext().ensureActive()
+            val idx = homeShelves.indexOfFirst { it.library.id == libraryId }
+            if (idx < 0) return@launch
+            val latest = homeShelves[idx]
+            val updated = when (result) {
+                is MediaReadResult.Success -> {
+                    val merged = (latest.videos + result.value.items).distinctBy { it.libraryId to it.id }
+                    latest.copy(
+                        videos = merged,
+                        page = nextPage,
+                        hasMore = result.value.hasMore && merged.size > latest.videos.size,
+                        loading = false,
+                        error = null,
+                    )
+                }
+                is MediaReadResult.Failure -> latest.copy(loading = false, error = "加载失败，请重试")
+            }
+            homeShelves = homeShelves.toMutableList().also { it[idx] = updated }
+        }
+    }
+
+    fun playVideoDirectly(video: UGreenVideo) {
+        pendingVideo = video
+        detailError = null
+        loading = true
+        scope.launch {
+            when (val result = repository.ugreenDetail(video.libraryId, video.id)) {
+                is MediaReadResult.Success -> {
+                    currentCoroutineContext().ensureActive()
+                    val loaded = result.value
+                    val primary = loaded.files.firstOrNull { it.id == loaded.progressFileId }
+                        ?: loaded.files.firstOrNull()
+                    if (primary != null) {
+                        onPlayback(loaded.video, loaded, primary, ugreenResumeMs(loaded, primary))
+                    } else {
+                        detail = loaded
+                    }
+                }
+                is MediaReadResult.Failure -> detailError = "无法读取影片播放信息，请重试。"
+            }
+            loading = false
+        }
+    }
+
     fun loadLibraries() {
+        if (homeMode) {
+            loadHomeShelves()
+            return
+        }
         loading = true
         error = null
         readPage {
@@ -281,13 +405,16 @@ internal fun TvMediaUGreenScreen(
         }
     }
 
-    LaunchedEffect(repository) {
+    LaunchedEffect(repository, homeMode) {
         loading = true
         when (val result = repository.ugreenConnection()) {
             is MediaReadResult.Success -> connection = result.value
             is MediaReadResult.Failure -> error = "无法读取绿联连接配置。"
         }
-        if (connection?.configured == true) loadLibraries() else loading = false
+        if (connection?.configured == true) loadLibraries() else {
+            loading = false
+            if (homeMode) onHomeReady?.invoke()
+        }
     }
 
     LaunchedEffect(interactive, editing, searching, connection?.configured) {
@@ -334,16 +461,22 @@ internal fun TvMediaUGreenScreen(
         }
     }
 
-    BackHandler(enabled = interactive) { goBack() }
-
     val activeDetail = detail
+    val subPageOpen = selectedPerson != null || activeDetail != null || editing || searching || sourcePickerOpen
+    if (subPageOpen) LocalTvRibbon.current.Hide()
+
+    BackHandler(enabled = interactive && (subPageOpen || !homeMode)) { goBack() }
+
     val visibleVideos = if (searching) searchResults else videos
-    val videoMap = remember(visibleVideos) { visibleVideos.associateBy { "${it.libraryId}/${it.id}" } }
+    val videoMap = remember(visibleVideos, homeShelves) {
+        (visibleVideos + homeShelves.flatMap { it.videos }).associateBy { "${it.libraryId}/${it.id}" }
+    }
 
     TvMediaTheme {
         when {
             selectedPerson != null -> {
                 val person = selectedPerson!!
+                val colors = LocalMediaColors.current
                 val cards = remember(personWorks, artworkRequests) {
                     personWorks.map { ugreenVideoToCard(it, artworkRequests) }
                 }
@@ -353,19 +486,47 @@ internal fun TvMediaUGreenScreen(
                 TvMediaWorksPage(
                     header = {
                         Row(
-                            Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                            Modifier.fillMaxWidth().padding(
+                                start = MediaLayout.pageInset,
+                                end = MediaLayout.pageInset,
+                                top = layout.vertical,
+                                bottom = 16.dp,
+                            ).heightIn(min = 72.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
-                            MediaAction("返回", ::goBack, icon = Art.drawable.fileway_ic_arrow_back)
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(person.name, style = MediaType.pageTitle, color = LocalMediaColors.current.text)
-                                val sub = listOfNotNull(
-                                    person.roleLabel.takeIf(String::isNotBlank),
-                                    if (cards.isNotEmpty()) "相关作品 ${cards.size} 部" else null,
-                                ).joinToString(" · ")
-                                if (sub.isNotBlank()) Text(sub, style = MediaType.secondary, color = LocalMediaColors.current.secondary)
+                            person.portrait?.let { portrait ->
+                                MediaArtwork(
+                                    portrait,
+                                    imageLoader,
+                                    Modifier.size(72.dp).clip(RoundedCornerShape(10.dp)),
+                                    Art.drawable.fileway_ic_person,
+                                    imageAlignment = BiasAlignment(0f, -0.45f),
+                                )
                             }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    person.name,
+                                    style = MediaType.pageTitle,
+                                    color = colors.text,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (person.roleLabel.isNotBlank()) {
+                                    Text(
+                                        person.roleLabel,
+                                        style = MediaType.itemTitle,
+                                        color = colors.secondary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            Text(
+                                if (cards.isNotEmpty()) "相关作品 ${cards.size} 部" else "绿联片库",
+                                style = MediaType.itemTitle,
+                                color = colors.accent,
+                            )
                         }
                     },
                     cards = cards,
@@ -615,6 +776,52 @@ internal fun TvMediaUGreenScreen(
                     }
                 }
             }
+            homeMode -> {
+                val shelves = remember(homeShelves, artworkRequests) {
+                    homeShelves.map { shelf ->
+                        TvMediaShelf(
+                            id = "ugreen:${shelf.library.id}",
+                            title = shelf.library.name,
+                            items = shelf.videos.map { ugreenVideoToCard(it, artworkRequests) },
+                            loading = shelf.loading,
+                            error = shelf.error,
+                            hasMore = shelf.hasMore,
+                        )
+                    }
+                }
+                val featured = remember(shelves) {
+                    shelves.firstOrNull { it.items.isNotEmpty() }?.items.orEmpty()
+                }
+                val homeState = TvMediaHomeState(
+                    scopeKey = "${session.owner}:ugreen-home",
+                    featured = featured,
+                    shelves = shelves,
+                    loading = loading && shelves.all { it.items.isEmpty() },
+                    error = if (shelves.all { it.items.isEmpty() }) error ?: detailError else null,
+                    emptyTitle = "绿联影视暂无内容",
+                    emptyMessage = "请确认绿联云媒体库已完成扫描。",
+                )
+                TvMediaHome(
+                    state = homeState,
+                    imageLoader = imageLoader,
+                    onItem = { key -> videoMap[key]?.let(::openVideo) },
+                    onContinue = { },
+                    onPlay = { key -> videoMap[key]?.let(::playVideoDirectly) },
+                    onRetry = ::loadHomeShelves,
+                    onRetryShelf = { shelfId ->
+                        shelfId.removePrefix("ugreen:").toLongOrNull()?.let { id ->
+                            libraries.firstOrNull { it.id == id }?.let { loadHomeShelves() }
+                        }
+                    },
+                    onMoreShelf = { shelfId ->
+                        shelfId.removePrefix("ugreen:").toLongOrNull()?.let(::loadMoreHomeShelf)
+                    },
+                    autoRotate = display.rotateHome,
+                    interactionPaused = !interactive,
+                    scrollState = homeScroll,
+                    libraryOnly = false,
+                )
+            }
             else -> {
                 // Full cinema-center library reuse for UGreen!
                 val cards = remember(videos, artworkRequests) {
@@ -664,7 +871,7 @@ internal fun TvMediaUGreenScreen(
                     totalCount = activeLib?.videoCount?.toInt() ?: cards.size,
                     libraryColumns = display.libraryColumns,
                     rightActions = {
-                        TvRibbonAction(onBack, quiet = true) {
+                        TvRibbonAction({ onSwitchToFileway?.invoke() ?: onBack() }, quiet = true) {
                             Icon(painterResource(Art.drawable.fileway_ic_movie), null, Modifier.size(16.dp))
                             Spacer(Modifier.width(5.dp))
                             Text("栖卷影视", style = tvTextStyle(13.5f, 18f, FontWeight.Medium))

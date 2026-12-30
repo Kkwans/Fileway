@@ -86,6 +86,8 @@ class TvDisplayPreferencesTest {
             "ui_focus_accent" to "amber",
             "ui_photo_columns" to 9,
             "ui_button_style" to "minimal",
+            "ui_home_media_source" to "ugreen",
+            "ui_library_media_source" to "ugreen",
         ))
         assertEquals(TvOverlayStyle.CUSTOM, custom.overlayStyle)
         assertEquals(55, custom.overlayOpacityPercent)
@@ -94,9 +96,11 @@ class TvDisplayPreferencesTest {
         assertEquals(0f, custom.resolvedOverlaySpec().scrimAlpha, 0.001f)
         assertEquals(24, custom.resolvedOverlaySpec().blurDp)
         assertEquals(TvThemeMode.SYSTEM, custom.themeMode)
-        assertEquals(TvFocusAccent.CHAMPAGNE, custom.focusAccent)
+        assertEquals(TvFocusAccent.WISTERIA, custom.focusAccent)
         assertEquals(6, custom.photoColumns)
         assertEquals(TvButtonStyle.MINIMAL, custom.buttonStyle)
+        assertEquals(TvMediaSource.UGREEN, custom.homeMediaSource)
+        assertEquals(TvMediaSource.UGREEN, custom.libraryMediaSource)
 
         val reset = custom.resetMotion()
         assertEquals(TvOverlayStyle.SOLID, reset.overlayStyle)
@@ -104,7 +108,9 @@ class TvDisplayPreferencesTest {
         assertEquals(TvBackdropScrimMode.SOFT, reset.backdropScrimMode)
         assertEquals(TvBackdropBlurMode.OFF, reset.backdropBlurMode)
         assertEquals(TvThemeMode.SYSTEM, reset.themeMode)
-        assertEquals(TvFocusAccent.CHAMPAGNE, reset.focusAccent)
+        assertEquals(TvFocusAccent.WISTERIA, reset.focusAccent)
         assertEquals(TvButtonStyle.MINIMAL, reset.buttonStyle)
+        assertEquals(TvMediaSource.UGREEN, reset.homeMediaSource)
+        assertEquals(TvMediaSource.UGREEN, reset.libraryMediaSource)
     }
 }

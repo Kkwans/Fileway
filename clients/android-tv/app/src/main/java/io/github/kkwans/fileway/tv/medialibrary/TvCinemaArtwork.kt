@@ -222,8 +222,6 @@ internal fun CinemaSummary(
         ?: if (library) null else listOfNotNull(card.countryLabel, card.extentLabel,
             rating?.let { it.source.label + " " + it.valueLabel }).joinToString(" · ").ifBlank { null }
     Column(Modifier.fillMaxWidth(if (library) .71f else .62f)) {
-        if (!library && showMetadata) Box(Modifier.height(26.dp * LocalDensity.current.fontScale),
-            contentAlignment = Alignment.CenterStart) { Metadata() }
         val titleStyle = when {
             library && (compact || enlarged) -> tvTextStyle(30, 39, FontWeight.Medium)
             !library && titleHeight < 50.dp * LocalDensity.current.fontScale -> tvTextStyle(30, 38, FontWeight.Medium)
@@ -238,10 +236,18 @@ internal fun CinemaSummary(
         val slot = Modifier.fillMaxWidth().height(titleHeight)
         if (loader != null) CinemaTitleArtwork(details?.titleArtwork, card.title, loader, slot, title)
         else Box(slot, contentAlignment = Alignment.CenterStart) { title() }
-        if (library) Metadata()
+        if (library) {
+            Metadata()
+        } else if (showMetadata) {
+            Spacer(Modifier.height(4.dp))
+            Box(
+                Modifier.height(26.dp * LocalDensity.current.fontScale),
+                contentAlignment = Alignment.CenterStart,
+            ) { Metadata() }
+        }
         if (!compact) {
             // Late plot responses must not move the title or the action row.
-            Spacer(Modifier.height(if (library) 7.dp else 4.dp))
+            Spacer(Modifier.height(if (library) 7.dp else 6.dp))
             Box(Modifier.height(with(LocalDensity.current) { MediaType.body.lineHeight.toDp() })) {
                 if (!supporting.isNullOrBlank()) Text(supporting, style = MediaType.body,
                     color = Color(0xFFD8E2E7), maxLines = 1, overflow = TextOverflow.Ellipsis)

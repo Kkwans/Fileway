@@ -81,9 +81,18 @@ import java.util.Locale
 ) {
     val ribbon = LocalTvRibbon.current
     val interactive = LocalTvInteractive.current && ribbon.bodyActive
+    val display = LocalTvDisplay.current
     var ugreenAvailable by remember(repository) { mutableStateOf(false) }
+    var ugreenChecked by remember(repository) { mutableStateOf(false) }
     LaunchedEffect(repository) {
         ugreenAvailable = repository.ugreenLibraries() is MediaReadResult.Success
+        ugreenChecked = true
+    }
+    var librarySource by remember(display.libraryMediaSource, ugreenAvailable) {
+        mutableStateOf(
+            if (ugreenAvailable) display.libraryMediaSource
+            else io.github.kkwans.fileway.tv.TvMediaSource.FILEWAY
+        )
     }
     val health by session.api.sessionHealth.collectAsState()
     val account = MediaAccountScope(session.profile.id, session.profile.sourceRevision, session.account.key, session.account.userId)
@@ -191,6 +200,15 @@ import java.util.Locale
         }
         val searching = destination == TvDestination.SEARCH || page == TvMediaPage.Collections
         val ugreenOpen = page == TvMediaPage.UGreen
+        val useUGreenHome = destination == TvDestination.HOME && page == TvMediaPage.Root &&
+            display.homeMediaSource == io.github.kkwans.fileway.tv.TvMediaSource.UGREEN && ugreenAvailable
+        val useUGreenLibrary = libraryOnly && page == TvMediaPage.Root &&
+            librarySource == io.github.kkwans.fileway.tv.TvMediaSource.UGREEN && ugreenAvailable
+        val waitingUGreenStartup = page == TvMediaPage.Root && !ugreenChecked && (
+            (destination == TvDestination.HOME && display.homeMediaSource == io.github.kkwans.fileway.tv.TvMediaSource.UGREEN) ||
+            (libraryOnly && display.libraryMediaSource == io.github.kkwans.fileway.tv.TvMediaSource.UGREEN)
+        )
+        val ugreenRootActive = useUGreenHome || useUGreenLibrary
         val downloadsOpen = page == TvMediaPage.Downloads
         val downloadItems: List<io.github.kkwans.nasfilebrowser.download.DownloadRecord> =
             downloads?.state?.collectAsStateWithLifecycle()?.value?.items ?: emptyList()
@@ -240,7 +258,7 @@ import java.util.Locale
             })
             personPage != null -> TvMediaFocusTarget("person-back", "search-person")
             collectionPage != null -> TvMediaFocusTarget("collection-back", "search-collection")
-            ugreenOpen -> null
+            ugreenOpen || ugreenRootActive || waitingUGreenStartup -> null
             favorites && favoriteStatus.waitForFirstCard -> null
             favorites -> TvMediaFocusTarget(savedRow?.items?.firstOrNull()?.ref?.let(::tvMediaKey) ?: "catalog", "favorite")
             history -> TvMediaFocusTarget(watching.items.firstOrNull()?.id ?: "catalog", "history")
@@ -362,7 +380,7 @@ import java.util.Locale
             if (!interactive) {
                 entered = false
                 restoreTarget = null
-            } else if (!entered && !playing && playbackOrigin == null && !ugreenOpen && entryFocusTarget != null) {
+            } else if (!entered && !playing && playbackOrigin == null && !ugreenOpen && !ugreenRootActive && !waitingUGreenStartup && entryFocusTarget != null) {
                 entered = true
                 val previous = entry.focus ?: anchors[destination].takeIf { page == TvMediaPage.Root }
                 restoreTarget = previous?.takeUnless {
@@ -568,6 +586,37 @@ import java.util.Locale
                     )
                 } else if (ugreenOpen) {
                     TvMediaUGreenScreen(session, repository, imageLoader, art, ::back, onUGreenPlayback)
+                } else if (waitingUGreenStartup) {
+                    io.github.kkwans.fileway.tv.TvLoadingSkeleton(
+                        if (libraryOnly) io.github.kkwans.fileway.tv.TvSkeleton.LIBRARY
+                        else io.github.kkwans.fileway.tv.TvSkeleton.HOME,
+                    )
+                } else if (useUGreenHome) {
+                    TvMediaUGreenScreen(
+                        session = session,
+                        repository = repository,
+                        imageLoader = imageLoader,
+                        artworkRequests = art,
+                        onBack = onExit,
+                        onPlayback = onUGreenPlayback,
+                        homeMode = true,
+                        onHomeReady = onHomeReady,
+                    )
+                } else if (useUGreenLibrary) {
+                    TvMediaUGreenScreen(
+                        session = session,
+                        repository = repository,
+                        imageLoader = imageLoader,
+                        artworkRequests = art,
+                        onBack = {
+                            if (display.libraryMediaSource == io.github.kkwans.fileway.tv.TvMediaSource.FILEWAY) {
+                                librarySource = io.github.kkwans.fileway.tv.TvMediaSource.FILEWAY
+                            } else onExit()
+                        },
+                        onPlayback = onUGreenPlayback,
+                        homeMode = false,
+                        onSwitchToFileway = { librarySource = io.github.kkwans.fileway.tv.TvMediaSource.FILEWAY },
+                    )
                 } else if (itemId == null || !route.supported) {
                     if (collectionPage != null && route.supported) {
                         val cursor = route.collectionWorksCursor
@@ -800,7 +849,9 @@ import java.util.Locale
                             onFilters = if (libraryOnly) ({ filtersOpen = true }) else null,
                             libraryColumns = LocalTvDisplay.current.libraryColumns,
                             onLibraryColumns = onLibraryColumns,
-                            onUGreen = if (ugreenAvailable) ({ push(TvMediaPage.UGreen) }) else null,
+                            onUGreen = if (ugreenAvailable) ({
+                                librarySource = io.github.kkwans.fileway.tv.TvMediaSource.UGREEN
+                            }) else null,
                             totalCount = entries.size.takeIf { route.catalogCursor == null && route.catalogError == null && !route.catalogLoading },
                             scrollState = if (libraryOnly) libraryScroll else homeScroll,
                             libraryOnly = libraryOnly,

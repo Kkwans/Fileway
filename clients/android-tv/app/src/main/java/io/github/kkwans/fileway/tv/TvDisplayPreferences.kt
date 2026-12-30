@@ -24,7 +24,12 @@ enum class TvFocusAccent(
     MOON("moon", "月白", 0xFFF2F6F8, 0xFFB8CDD4, 0xFF2B3A40),
     MIST("mist", "雾蓝", 0xFFCDE6FF, 0xFF78B4DC, 0xFF223B4D),
     JADE("jade", "松翠", 0xFFC8F3DC, 0xFF68C59B, 0xFF214236),
-    CHAMPAGNE("champagne", "暖砂", 0xFFF3E2C0, 0xFFD4B57B, 0xFF3D3628),
+    WISTERIA("wisteria", "暮紫", 0xFFE5DCFF, 0xFFA692EA, 0xFF292544),
+}
+
+enum class TvMediaSource(internal val key: String, val label: String) {
+    FILEWAY("fileway", "栖卷影视"),
+    UGREEN("ugreen", "绿联影视"),
 }
 
 enum class TvButtonStyle(internal val key: String, val label: String) {
@@ -102,6 +107,8 @@ data class TvDisplayPreferences(
     val photoColumns: Int = 4,
     val photoViewMode: TvPhotoViewMode = TvPhotoViewMode.GRID,
     val buttonStyle: TvButtonStyle = TvButtonStyle.SOFT,
+    val homeMediaSource: TvMediaSource = TvMediaSource.FILEWAY,
+    val libraryMediaSource: TvMediaSource = TvMediaSource.FILEWAY,
 ) {
     internal fun resolvedOverlaySpec(): TvOverlaySurfaceSpec {
         val scrim = backdropScrimMode.alpha
@@ -158,6 +165,8 @@ data class TvDisplayPreferences(
             photoColumns = photoColumns,
             photoViewMode = photoViewMode,
             buttonStyle = buttonStyle,
+            homeMediaSource = homeMediaSource,
+            libraryMediaSource = libraryMediaSource,
         )
 
     internal fun saveTo(store: SharedPreferences) {
@@ -190,6 +199,8 @@ data class TvDisplayPreferences(
             .putInt(PHOTO_COLUMNS, photoColumns)
             .putString(PHOTO_VIEW_MODE, photoViewMode.key)
             .putString(BUTTON_STYLE, buttonStyle.key)
+            .putString(HOME_MEDIA_SOURCE, homeMediaSource.key)
+            .putString(LIBRARY_MEDIA_SOURCE, libraryMediaSource.key)
             .apply()
     }
 
@@ -222,6 +233,8 @@ data class TvDisplayPreferences(
         private const val PHOTO_COLUMNS = "ui_photo_columns"
         private const val PHOTO_VIEW_MODE = "ui_photo_view_mode"
         private const val BUTTON_STYLE = "ui_button_style"
+        private const val HOME_MEDIA_SOURCE = "ui_home_media_source"
+        private const val LIBRARY_MEDIA_SOURCE = "ui_library_media_source"
 
         fun restore(values: Map<String, *>): TvDisplayPreferences {
             val defaults = TvDisplayPreferences()
@@ -256,7 +269,7 @@ data class TvDisplayPreferences(
                     "moon", "pure" -> TvFocusAccent.MOON
                     "mist", "ice" -> TvFocusAccent.MIST
                     "jade" -> TvFocusAccent.JADE
-                    "champagne", "amber" -> TvFocusAccent.CHAMPAGNE
+                    "wisteria", "champagne", "amber" -> TvFocusAccent.WISTERIA
                     else -> defaults.focusAccent
                 },
                 backdropScrimMode = TvBackdropScrimMode.entries.find { it.key == values[BACKDROP_SCRIM_MODE] }
@@ -268,6 +281,10 @@ data class TvDisplayPreferences(
                     ?: defaults.photoViewMode,
                 buttonStyle = TvButtonStyle.entries.find { it.key == values[BUTTON_STYLE] }
                     ?: defaults.buttonStyle,
+                homeMediaSource = TvMediaSource.entries.find { it.key == values[HOME_MEDIA_SOURCE] }
+                    ?: defaults.homeMediaSource,
+                libraryMediaSource = TvMediaSource.entries.find { it.key == values[LIBRARY_MEDIA_SOURCE] }
+                    ?: defaults.libraryMediaSource,
             ).normalized()
         }
     }
