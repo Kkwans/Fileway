@@ -1,7 +1,14 @@
 package io.github.kkwans.fileway.tv.medialibrary
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -15,9 +22,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Icon
@@ -62,8 +71,8 @@ private fun ugreenVideoToCard(
         backdrop = video.backdrop?.let { art.forEndpoint(it.url) },
         yearLabel = video.year.takeIf { it > 0 }?.toString(),
         kindLabel = kindLabel,
-        extentLabel = ugreenDurationLabel(video.durationMs) ?: clarity,
-        overview = video.introduction.trim().takeIf(String::isNotBlank),
+        extentLabel = listOfNotNull(ugreenDurationLabel(video.durationMs), clarity).joinToString(" · ").ifBlank { null },
+        overview = video.introduction.trim().takeIf(String::isNotBlank) ?: video.tagline.trim().takeIf(String::isNotBlank),
         ratings = ratings,
         canPlay = true,
         canFavorite = false,
@@ -149,6 +158,12 @@ private fun ugreenMergedPeople(
         }
 }
 
+private data class UGreenLibraryCache(
+    val videos: List<UGreenVideo>,
+    val page: Int,
+    val hasMore: Boolean,
+)
+
 private data class UGreenHomeShelfState(
     val library: UGreenLibrary,
     val videos: List<UGreenVideo> = emptyList(),
@@ -198,7 +213,10 @@ internal fun TvMediaUGreenScreen(
     var detailError by remember { mutableStateOf<String?>(null) }
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
+    var searchedOnce by remember { mutableStateOf(false) }
+    var searchFilter by remember { mutableStateOf(0) } // 0=all, 1=movie, 2=tv
     var searchResults by remember { mutableStateOf<List<UGreenVideo>>(emptyList()) }
+    var libraryCache by remember(repository) { mutableStateOf<Map<Long, UGreenLibraryCache>>(emptyMap()) }
     var loading by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -209,7 +227,20 @@ internal fun TvMediaUGreenScreen(
         read = scope.launch { block() }
     }
 
-    fun loadVideos(library: UGreenLibrary, append: Boolean = false) {
+    fun loadVideos(library: UGreenLibrary, append: Boolean = false, forceRefresh: Boolean = false) {
+        if (!append && !forceRefresh) {
+            val cached = libraryCache[library.id]
+            if (cached != null && cached.videos.isNotEmpty()) {
+                read?.cancel()
+                selectedLibId = library.id
+                videos = cached.videos
+                videoPage = cached.page
+                hasNext = cached.hasMore
+                error = null
+                loading = false
+                return
+            }
+        }
         val next = if (append) videoPage + 1 else 1
         if (!append) {
             selectedLibId = library.id
@@ -224,9 +255,12 @@ internal fun TvMediaUGreenScreen(
             when (result) {
                 is MediaReadResult.Success -> {
                     val previous = if (append) videos else emptyList()
-                    videos = (previous + result.value.items).distinctBy { it.libraryId to it.id }
+                    val merged = (previous + result.value.items).distinctBy { it.libraryId to it.id }
+                    val more = result.value.hasMore && merged.size > previous.size
+                    videos = merged
                     videoPage = next
-                    hasNext = result.value.hasMore && videos.size > previous.size
+                    hasNext = more
+                    libraryCache = libraryCache + (library.id to UGreenLibraryCache(merged, next, more))
                     error = null
                 }
                 is MediaReadResult.Failure -> error = "无法读取绿联媒体库，请重试。"
@@ -388,11 +422,13 @@ internal fun TvMediaUGreenScreen(
     }
 
     fun runSearch() {
-        if (query.isBlank()) return
+        val keyword = query.trim()
+        if (keyword.isBlank()) return
+        searchedOnce = true
         loading = true
         error = null
         readPage {
-            val result = repository.ugreenSearch(query.trim())
+            val result = repository.ugreenSearch(keyword)
             currentCoroutineContext().ensureActive()
             when (result) {
                 is MediaReadResult.Success -> {
@@ -456,7 +492,7 @@ internal fun TvMediaUGreenScreen(
             editing -> { editing = false; error = null }
             detail != null -> { detail = null; pendingVideo = null; detailError = null }
             pendingVideo != null && detailError != null -> { pendingVideo = null; detailError = null }
-            searching -> { searching = false; searchResults = emptyList(); error = null }
+            searching -> { searching = false; searchResults = emptyList(); searchedOnce = false; searchFilter = 0; error = null }
             else -> onBack()
         }
     }
@@ -735,44 +771,178 @@ internal fun TvMediaUGreenScreen(
                 }
             }
             searching -> {
+                val colors = LocalMediaColors.current
+                val movieCount = remember(searchResults) { searchResults.count { it.type != 2 } }
+                val tvCount = remember(searchResults) { searchResults.count { it.type == 2 } }
+                val filteredResults = remember(searchResults, searchFilter) {
+                    when (searchFilter) {
+                        1 -> searchResults.filter { it.type != 2 }
+                        2 -> searchResults.filter { it.type == 2 }
+                        else -> searchResults
+                    }
+                }
+                val resultCards = remember(filteredResults, artworkRequests) {
+                    filteredResults.map { ugreenVideoToCard(it, artworkRequests) }
+                }
+                val quickTitles = remember(videos, libraryCache) {
+                    (videos + libraryCache.values.flatMap { it.videos })
+                        .map { it.name.trim() }
+                        .filter(String::isNotBlank)
+                        .distinct()
+                        .take(12)
+                }
+                val columns = (layout.contentWidth / 136.dp).toInt().coerceIn(2, 6)
+                val posterWidth = (layout.contentWidth - 28.dp - 14.dp * (columns - 1)) / columns
+                val grid = key(query, searchFilter) { rememberLazyGridState() }
                 Column(
-                    Modifier.fillMaxSize().padding(horizontal = layout.horizontal, vertical = layout.vertical),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    Modifier.fillMaxSize().padding(
+                        start = layout.horizontal,
+                        end = layout.horizontal,
+                        top = layout.vertical + 8.dp,
+                        bottom = layout.vertical,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        MediaAction("返回", ::goBack, icon = Art.drawable.fileway_ic_arrow_back)
-                        TvField(
-                            "搜索绿联影视",
-                            query,
-                            { query = it },
-                            Modifier.weight(1f).focusRequester(formFocus),
-                            options = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = { runSearch() }),
+                        TvSearchInput(
+                            prompt = "搜索绿联影视片名、演员或导演",
+                            query = query,
+                            edit = { value ->
+                                query = value
+                                if (value.isBlank()) {
+                                    searchResults = emptyList()
+                                    searchedOnce = false
+                                    searchFilter = 0
+                                    error = null
+                                }
+                            },
+                            submit = ::runSearch,
+                            modifier = Modifier.weight(1f).focusRequester(formFocus),
                         )
-                        MediaAction("搜索", ::runSearch, enabled = query.isNotBlank() && !loading, primary = true)
+                        if (query.isNotBlank()) {
+                            MediaAction(
+                                "清空",
+                                {
+                                    query = ""
+                                    searchResults = emptyList()
+                                    searchedOnce = false
+                                    searchFilter = 0
+                                    error = null
+                                },
+                                icon = Art.drawable.fileway_ic_close,
+                            )
+                            MediaAction(
+                                "搜索",
+                                ::runSearch,
+                                primary = true,
+                                enabled = !loading,
+                                icon = Art.drawable.fileway_ic_search,
+                            )
+                        }
+                    }
+                    if (searchedOnce || searchResults.isNotEmpty()) {
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            listOf(
+                                0 to "全部" + if (searchResults.isNotEmpty()) " ${searchResults.size}" else "",
+                                1 to "电影" + if (movieCount > 0) " $movieCount" else "",
+                                2 to "剧集" + if (tvCount > 0) " $tvCount" else "",
+                            ).forEach { (id, label) ->
+                                MediaAction(label, { searchFilter = id }, selected = searchFilter == id)
+                            }
+                        }
                     }
                     when {
-                        loading -> MediaLoadingStatus("正在搜索绿联影视")
-                        error != null -> MediaStatus(error!!, ::runSearch)
-                        searchResults.isEmpty() -> MediaStatus(if (query.isBlank()) "输入片名搜索绿联媒体库" else "没有找到相关影视")
-                        else -> TvMediaHome(
-                            state = TvMediaHomeState(
-                                scopeKey = "${session.owner}:ugreen-search",
-                                shelves = listOf(TvMediaShelf("catalog", "搜索结果", searchResults.map { ugreenVideoToCard(it, artworkRequests) })),
-                                categories = emptyList(),
-                                selectedCategory = "",
-                            ),
-                            imageLoader = imageLoader,
-                            onItem = { key -> videoMap[key]?.let(::openVideo) },
-                            onContinue = { },
-                            libraryOnly = true,
-                            totalCount = searchResults.size,
-                            libraryColumns = display.libraryColumns,
-                        )
+                        loading -> TvLoadingSkeleton(TvSkeleton.SEARCH, Modifier.weight(1f), "正在搜索")
+                        error != null -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Column(
+                                Modifier.widthIn(max = 420.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(colors.surface.copy(alpha = 0.82f))
+                                    .border(.75.dp, Color.White.copy(alpha = .12f), RoundedCornerShape(16.dp))
+                                    .padding(horizontal = 28.dp, vertical = 24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Text(error!!, style = MediaType.body, color = colors.text, textAlign = TextAlign.Center)
+                                MediaAction("重试", ::runSearch, icon = Art.drawable.fileway_ic_refresh, primary = true)
+                            }
+                        }
+                        !searchedOnce && searchResults.isEmpty() -> {
+                            if (quickTitles.isNotEmpty()) {
+                                Column(
+                                    Modifier.weight(1f).fillMaxWidth().padding(top = 6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Text("快速查找", style = tvTextStyle(15, 20, FontWeight.Medium), color = colors.secondary)
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        quickTitles.forEach { chip ->
+                                            MediaAction(chip, { query = chip; runSearch() })
+                                        }
+                                    }
+                                }
+                            } else {
+                                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Icon(
+                                            painterResource(Art.drawable.fileway_ic_search),
+                                            null,
+                                            Modifier.size(34.dp),
+                                            tint = colors.secondary.copy(alpha = .65f),
+                                        )
+                                        Text(
+                                            "输入片名、演员或导演搜索绿联媒体库",
+                                            style = MediaType.body,
+                                            color = colors.secondary,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        resultCards.isEmpty() -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Column(
+                                Modifier.widthIn(max = 420.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(colors.surface.copy(alpha = 0.78f))
+                                    .border(.75.dp, Color.White.copy(alpha = .12f), RoundedCornerShape(16.dp))
+                                    .padding(horizontal = 28.dp, vertical = 24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text("未找到相关影视", style = MediaType.pageTitle, color = colors.text)
+                                Text(
+                                    "当前关键词「${query.trim()}」没有匹配结果",
+                                    style = MediaType.body,
+                                    color = colors.secondary,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        }
+                        else -> LazyVerticalGrid(
+                            columns = GridCells.Fixed(columns),
+                            state = grid,
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(18.dp),
+                        ) {
+                            items(resultCards.size, key = { "ugreen-search:" + resultCards[it].id }) { i ->
+                                val card = resultCards[i]
+                                MediaPoster(card, imageLoader, { videoMap[card.id]?.let(::openVideo) }, width = posterWidth)
+                            }
+                        }
                     }
                 }
             }
@@ -845,7 +1015,7 @@ internal fun TvMediaUGreenScreen(
                     ),
                     categories = categories,
                     selectedCategory = selectedLibId?.toString().orEmpty(),
-                    loading = loading && videos.isEmpty(),
+                    loading = loading && libraries.isEmpty(),
                     error = if (videos.isEmpty()) error ?: detailError else null,
                     emptyTitle = "绿联媒体库暂无内容",
                     emptyMessage = "当前媒体库没有可浏览的影片。",
@@ -876,12 +1046,12 @@ internal fun TvMediaUGreenScreen(
                             Spacer(Modifier.width(5.dp))
                             Text("栖卷影视", style = tvTextStyle(13.5f, 18f, FontWeight.Medium))
                         }
-                        TvRibbonAction({ searching = true; searchResults = emptyList(); error = null }, quiet = true) {
+                        TvRibbonAction({ searching = true; searchResults = emptyList(); searchedOnce = false; searchFilter = 0; error = null }, quiet = true) {
                             Icon(painterResource(Art.drawable.fileway_ic_search), null, Modifier.size(16.dp))
                             Spacer(Modifier.width(5.dp))
                             Text("搜索", style = tvTextStyle(13.5f, 18f, FontWeight.Medium))
                         }
-                        TvRibbonAction({ if (activeLib != null) loadVideos(activeLib, false) else loadLibraries() }, quiet = true) {
+                        TvRibbonAction({ if (activeLib != null) loadVideos(activeLib, append = false, forceRefresh = true) else loadLibraries() }, quiet = true) {
                             Icon(painterResource(Art.drawable.fileway_ic_refresh), null, Modifier.size(16.dp))
                             Spacer(Modifier.width(5.dp))
                             Text("刷新", style = tvTextStyle(13.5f, 18f, FontWeight.Medium))

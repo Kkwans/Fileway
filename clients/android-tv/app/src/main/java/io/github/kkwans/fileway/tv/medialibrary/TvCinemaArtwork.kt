@@ -184,10 +184,30 @@ internal fun CinemaBackdrop(
                 }
             }
         } else if (card.poster != null) {
-            MediaArtwork(card.poster, loader,
-                Modifier.align(Alignment.TopEnd).padding(end = layout.horizontal, top = layout.vertical + 55.dp)
-                    .width(minOf(layout.contentWidth * .2f, layout.height * .25f))
-                    .aspectRatio(2f / 3f).clip(MediaLayout.shape), decorative = true)
+            val posterWidth = minOf(layout.contentWidth * .2f, layout.height * .25f)
+            val posterHeight = posterWidth * 1.5f
+            val pw = with(density) { posterWidth.roundToPx() }.coerceIn(1, 1024)
+            val ph = with(density) { posterHeight.roundToPx() }.coerceIn(1, 1536)
+            val fallbackRequest = remember(card.poster, pw, ph, duration) {
+                card.poster.request.newBuilder().size(pw, ph).crossfade(duration).build()
+            }
+            var posterReady by remember(fallbackRequest) { mutableStateOf(false) }
+            key(fallbackRequest) {
+                AsyncImage(
+                    model = fallbackRequest,
+                    imageLoader = loader,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.align(Alignment.TopEnd)
+                        .padding(end = layout.horizontal, top = layout.vertical + 55.dp)
+                        .width(posterWidth)
+                        .aspectRatio(2f / 3f)
+                        .clip(MediaLayout.shape)
+                        .alpha(if (posterReady) 1f else 0f),
+                    onSuccess = { posterReady = true },
+                    onError = { posterReady = false },
+                )
+            }
         }
         Box(Modifier.matchParentSize().drawBehind {
             drawImage(shade, dstSize = IntSize(size.width.toInt(), size.height.toInt()))
@@ -202,9 +222,14 @@ internal fun CinemaSummary(
 ) {
     val colors = LocalMediaColors.current
     val enlarged = LocalTvDisplay.current.fontPercent >= 110 || LocalDensity.current.fontScale >= 1.1f
-    val line = listOfNotNull(if (library) null else card.kindLabel, card.yearLabel,
-        if (library) card.countryLabel else null, card.genreLabel,
-        if (library) card.extentLabel else null).filter(String::isNotBlank).joinToString("   ·   ")
+    val hasDetailTags = !card.countryLabel.isNullOrBlank() || !card.genreLabel.isNullOrBlank()
+    val line = listOfNotNull(
+        if (!library || !hasDetailTags) card.kindLabel else null,
+        card.yearLabel,
+        if (library) card.countryLabel else null,
+        card.genreLabel,
+        if (library) card.extentLabel else null,
+    ).filter(String::isNotBlank).joinToString("   ·   ")
     val rating = card.primaryRating ?: card.ratings.firstOrNull()
     @Composable fun Metadata() {
         Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {

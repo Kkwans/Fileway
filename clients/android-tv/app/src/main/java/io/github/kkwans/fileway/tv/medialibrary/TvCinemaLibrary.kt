@@ -704,7 +704,7 @@ internal fun CinemaLibrary(
                         }, Modifier.focusRequester(continueButton).focusProperties { up = if (hasTab) tab else ribbon.up },
                             enabled = onMore != null)
                     }
-                } else if (awaiting) MediaLoadingStatus("正在加载片库…")
+                } else if (awaiting) TvInlinePosterGridSkeleton(columns, width, Modifier.fillMaxWidth().weight(1f))
                 else empty(onRetry?.let { retry -> {
                     // Transfer focus before the empty-state action leaves composition.
                     if (hasTab) tab.requestFocus()

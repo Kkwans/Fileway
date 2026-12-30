@@ -136,9 +136,9 @@ private fun TvTitleLight(title: Rect, phase: FloatState, measuredTop: Float?) {
     }.graphicsLayer {
         translationX = (2f * phase.floatValue - 1f) * size.width
     }.drawWithCache {
-        val mint = TvRibbonColors.accent
-        val clear = mint.copy(alpha = 0f)
-        val light = Brush.horizontalGradient(listOf(clear, mint.copy(alpha = .29f), clear))
+        val accent = Color(0xFF7AD6BE)
+        val clear = accent.copy(alpha = 0f)
+        val light = Brush.horizontalGradient(listOf(clear, accent.copy(alpha = .29f), clear))
         onDrawBehind { drawRect(light) }
     })
 }
@@ -179,12 +179,13 @@ private fun TvLoadingLabel(
 internal fun TvLoadingSkeleton(layout: TvSkeleton, modifier: Modifier = Modifier, message: String = "正在加载") {
     val safe = LocalTvLayout.current
     val search = layout == TvSkeleton.SEARCH
-    val circleAvatar = LocalTvDisplay.current.castAvatarCircle
+    val display = LocalTvDisplay.current
+    val circleAvatar = display.castAvatarCircle
     val scale = LocalDensity.current.fontScale
     // These pages use the live grid metrics in dp. Scaling a 16:9 reference independently on
     // the two axes would produce a different poster ratio and a visible jump on first load.
     val measuredTop = (safe.contentTop - 16.dp).value.takeIf {
-        layout == TvSkeleton.HOME || layout == TvSkeleton.MEDIA_FAVORITES
+        layout == TvSkeleton.HOME || layout == TvSkeleton.MEDIA_FAVORITES || layout == TvSkeleton.LIBRARY
     }
     val home = if (layout == TvSkeleton.HOME) cinemaHomeLayout(safe, scale) else null
     val homePosters = home?.let { safe.height - safe.vertical - 8.dp - 22.dp * scale - it.posterWidth * 1.5f }
@@ -249,18 +250,40 @@ internal fun TvLoadingSkeleton(layout: TvSkeleton, modifier: Modifier = Modifier
             TvSkeleton.HOME -> if (home != null && actionsTop != null && homePosters != null && heading != null) {
                 val bottom = (actionsTop - home.actionGap).value
                 if (home.showPlot) block(0f, bottom - 18f * scale, 293f, 12.5f)
-                if (home.showMetadata) block(0f, bottom - home.titleHeight.value -
-                    (if (home.showPlot) 4f + 24f * scale else 0f) - 16f * scale, 182.5f, 11.5f)
-                actions(0f, actionsTop.value + 3f, 138, 118, 42)
-                block(0f, heading.value + 1f * scale, 248f, 26f, 13f, true)
-                block((safe.contentWidth.value - 100f).coerceAtLeast(260f), heading.value + 1f * scale, 100f, 26f, 13f, true)
+                if (home.showMetadata) block(0f, bottom - (if (home.showPlot) 6f + 24f * scale else 0f) - 20f * scale, 188f, 14f)
+                actions(0f, actionsTop.value + 3f, 106, 118, 42)
+                var tabLeft = 0f
+                for (tabW in floatArrayOf(64f, 76f, 76f, 76f)) {
+                    block(tabLeft, heading.value + 1f * scale, tabW, 26f, 13f, true)
+                    tabLeft += tabW + 8f
+                }
+                block((safe.contentWidth.value - 26f).coerceAtLeast(320f), heading.value + 6f * scale, 26f, 14f, 4f, false)
                 val width = home.posterWidth * home.columns + CinemaHomeLayout.posterGap * (home.columns - 1)
                 cards(0f, homePosters.value, width.value, home.columns, CinemaHomeLayout.posterGap.value, 2f / 3f)
             }
             TvSkeleton.LIBRARY -> {
-                block(0f, 147f, 245f, 12f)
-                block(0f, 176f, 280f, 11f)
-                cards(0f, 254f, 864f, 6, 16f, 2f / 3, subtitle = true)
+                val cols = if (display.libraryColumns in 4..8) display.libraryColumns
+                else ((safe.contentWidth.value + 16f) / 136f).toInt().coerceIn(4, 7)
+                val topOrigin = measuredTop ?: 78f
+                block(0f, topOrigin + 42f, 220f, 34f, 7f)
+                block(0f, topOrigin + 86f, 200f, 18f, 5f)
+                block(0f, topOrigin + 114f, 320f, 12f, 4f)
+                var chipX = 0f
+                for (w in floatArrayOf(54f, 54f, 54f, 64f, 54f, 64f)) {
+                    block(chipX, topOrigin + 150f, w, 30f, 15f, true)
+                    chipX += w + 8f
+                }
+                var toolX = safe.contentWidth.value
+                for (w in floatArrayOf(58f, 76f, 58f, 76f)) {
+                    toolX -= w
+                    block(toolX, topOrigin + 152f, w, 26f, 13f, true)
+                    toolX -= 8f
+                }
+                val gap = 16f
+                val cardW = (safe.contentWidth.value - gap * (cols - 1)) / cols
+                val rowStride = cardW * 1.5f + 9f + 41.6f * scale + 19f
+                cards(0f, topOrigin + 198f, safe.contentWidth.value, cols, gap, 2f / 3f, subtitle = true)
+                cards(0f, topOrigin + 198f + rowStride, safe.contentWidth.value, cols, gap, 2f / 3f, subtitle = true)
             }
             TvSkeleton.DETAIL -> {
                 block(0f, 198f, 148f, 12f)
@@ -297,32 +320,41 @@ internal fun TvLoadingSkeleton(layout: TvSkeleton, modifier: Modifier = Modifier
                 }
             }
             TvSkeleton.FILES -> {
-                val names = floatArrayOf(.23f, .32f, .18f, .49f, .41f, .38f, .27f)
-                repeat(7) { i ->
-                    val y = 198f + i * 44f
-                    block(14f, y - 4f, 48f, 30f, 6f, true)
-                    block(72f, y + 5f, 510f * names[i], 11f)
-                    block(399f, y + 6f, 36f, 10f)
-                    block(463f, y + 6f, 67.5f, 10f)
+                block(0f, 100f, 188f, 28f, 8f, true)
+                var rx = 864f
+                repeat(4) {
+                    rx -= 32f
+                    block(rx, 100f, 32f, 28f, 8f, true)
+                    rx -= 8f
                 }
-                picture(570f, 148f, 294f, 158f)
-                block(586f, 322f, 176f, 10.5f)
-                block(586f, 347f, 243f, 9.5f)
-                block(586f, 365f, 160f, 9.5f)
-                actions(586f, 398f, 116, 42)
+                val inspector = display.fileShowInspector
+                val gridW = if (inspector) 552f else 864f
+                repeat(2) { r ->
+                    cards(0f, 144f + r * 168f, gridW, 4, 12f, 1.15f, caption = true)
+                }
+                if (inspector) {
+                    picture(572f, 144f, 292f, 164f)
+                    block(588f, 324f, 172f, 12f)
+                    block(588f, 348f, 128f, 10f)
+                    actions(588f, 384f, 124, 104)
+                }
             }
             TvSkeleton.PHOTOS -> {
-                picture(9f, 156f, 446f, 289f)
-                block(16f, 459f, 107f, 14.5f)
-                block(16f, 485f, 264f, 10.5f)
-                repeat(4) { cards(487f, 147f + 87f * it, 377f, 3, 12f, 1.56f, caption = false) }
+                block(0f, 98f, 84f, 22f, 6f)
+                block(0f, 126f, 64f, 11f, 4f)
+                block(636f, 98f, 106f, 30f, 8f, true)
+                block(752f, 98f, 70f, 30f, 8f, true)
+                block(832f, 98f, 32f, 30f, 8f, true)
+                val pCols = display.photoColumns.coerceIn(2, 6)
+                repeat(2) { r ->
+                    cards(0f, 152f + r * 158f, 864f, pCols, 14f, 1.6f, caption = false)
+                }
             }
             TvSkeleton.FAVORITES -> {
-                picture(0f, 147f, 354f, 190f)
-                block(16f, 352f, 178f, 11.5f)
-                block(16f, 394f, 291f, 11f)
-                actions(16f, 432f, 116, 42)
-                cards(377f, 155f, 487f, 3, 16f, 2f / 3)
+                block(0f, 98f, 112f, 22f, 6f)
+                repeat(2) { r ->
+                    cards(0f, 144f + r * 158f, 864f, 4, 14f, 1.25f, caption = true)
+                }
             }
             TvSkeleton.MEDIA_FAVORITES -> {
                 val columns = TvFavoriteGrid.columns(safe, scale)
@@ -336,7 +368,14 @@ internal fun TvLoadingSkeleton(layout: TvSkeleton, modifier: Modifier = Modifier
                 }
             }
             TvSkeleton.HISTORY -> repeat(2) { cards(0f, 155f + 159f * it, 864f, 4, 15f, 16f / 9) }
-            TvSkeleton.SEARCH -> repeat(2) { cards(0f, 120f * it, 864f, 6, 13f, 16f / 9, caption = false) }
+            TvSkeleton.SEARCH -> {
+                val sCols = (safe.contentWidth / 136.dp).toInt().coerceIn(2, 6)
+                val sGap = 14f
+                val cardW = (safe.contentWidth.value - 28f - sGap * (sCols - 1)) / sCols
+                val stride = cardW * 1.5f + 38f
+                cards(14f, 14f, safe.contentWidth.value - 28f, sCols, sGap, 2f / 3f, caption = true)
+                cards(14f, 14f + stride, safe.contentWidth.value - 28f, sCols, sGap, 2f / 3f, caption = true)
+            }
         }
         val shimmerMask = Path().apply {
             addPath(copy)
@@ -393,4 +432,88 @@ internal fun TvLoadingSkeleton(layout: TvSkeleton, modifier: Modifier = Modifier
             }
         }
     }
+}
+
+/** Local poster-grid shimmer used inside Library category switches without hiding hero/tabs. */
+@Composable
+internal fun TvInlinePosterGridSkeleton(
+    columns: Int,
+    posterWidth: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier,
+) {
+    val safe = LocalTvLayout.current
+    val dark = true
+    var visible by remember { mutableStateOf(false) }
+    val reduced = LocalTvMotion.current.reduced
+    val shimmerPhase = rememberTvLoadingPhase(visible && !reduced, 1800)
+    val scale = LocalDensity.current.fontScale
+    Box(
+        modifier
+            .padding(start = safe.horizontal, end = safe.horizontal, top = 10.dp)
+            .onVisibilityChanged { visible = it }
+            .drawWithCache {
+                val copy = Path()
+                val tiles = Path()
+                val gap = 16.dp.toPx()
+                val rowGap = 19.dp.toPx()
+                val cardW = posterWidth.toPx()
+                val cardH = cardW * 1.5f
+                val corner = CornerRadius(11.dp.toPx())
+                val textCorner = CornerRadius(4.dp.toPx())
+                val titleLengths = floatArrayOf(.58f, .44f, .64f, .50f)
+                val stride = cardH + 9.dp.toPx() + 41.6.dp.toPx() * scale + rowGap
+                repeat(2) { r ->
+                    val y = r * stride
+                    if (y < size.height) {
+                        repeat(columns) { c ->
+                            val x = c * (cardW + gap)
+                            tiles.addRoundRect(RoundRect(x, y, x + cardW, y + cardH, corner))
+                            copy.addRoundRect(
+                                RoundRect(x, y + cardH + 10.dp.toPx(), x + cardW * titleLengths[(r + c) % 4], y + cardH + 22.dp.toPx(), textCorner),
+                            )
+                            copy.addRoundRect(
+                                RoundRect(x, y + cardH + 28.dp.toPx(), x + cardW * .42f, y + cardH + 37.dp.toPx(), textCorner),
+                            )
+                        }
+                    }
+                }
+                val shimmerMask = Path().apply {
+                    addPath(copy)
+                    addPath(tiles)
+                }
+                val vein = if (dark) Color(0xFFE5F9F3) else Color(0xFF123A3D)
+                val ghost = if (dark) Color(0xFFCFEDE6) else Color(0xFF173F44)
+                val fill = Brush.linearGradient(listOf(vein.copy(alpha = .18f), ghost.copy(alpha = .105f)))
+                val shimmerTint = if (dark) Color(0xFFE8FBF5) else Color(0xFF174548)
+                val shimmerAlpha = if (dark) .30f else .18f
+                val edge = Stroke(.75.dp.toPx())
+                onDrawBehind {
+                    clipRect {
+                        drawPath(copy, vein, alpha = .17f)
+                        drawPath(tiles, fill)
+                        drawPath(tiles, vein, alpha = .065f, style = edge)
+                        if (!reduced) {
+                            val p = tvSweepPosition(shimmerPhase.floatValue)
+                            val bandW = (size.width * 0.34f).coerceAtLeast(1f)
+                            val slant = size.height * 0.32f
+                            val startX = -bandW - slant + (size.width + bandW * 2f + slant) * p
+                            val shimmerBrush = Brush.linearGradient(
+                                colors = listOf(
+                                    shimmerTint.copy(alpha = 0f),
+                                    shimmerTint.copy(alpha = shimmerAlpha * 0.45f),
+                                    shimmerTint.copy(alpha = shimmerAlpha),
+                                    shimmerTint.copy(alpha = shimmerAlpha * 0.45f),
+                                    shimmerTint.copy(alpha = 0f),
+                                ),
+                                start = Offset(startX, 0f),
+                                end = Offset(startX + bandW, slant),
+                            )
+                            clipPath(shimmerMask) {
+                                drawRect(shimmerBrush)
+                            }
+                        }
+                    }
+                }
+            },
+    )
 }

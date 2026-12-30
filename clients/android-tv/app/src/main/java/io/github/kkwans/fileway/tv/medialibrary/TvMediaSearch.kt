@@ -291,7 +291,7 @@ internal fun TvMediaSearchScreen(query: String, searched: Boolean, mode: TvMedia
 }
 
 @Composable
-private fun TvSearchInput(
+internal fun TvSearchInput(
     prompt: String, query: String, edit: (String) -> Unit, submit: () -> Unit, modifier: Modifier,
 ) {
     val colors = LocalMediaColors.current

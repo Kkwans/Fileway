@@ -397,7 +397,7 @@ private val PlayerCardBorder = Color.White.copy(alpha = .09f)
             if (catalog?.series == true) TvPlayerEpisodes(model, catalog, focus, onBack)
             else if (rows.isEmpty()) {
                 val singleFile = state.file
-                if (singleFile != null) TvPlayerSingleQueueCard(model, singleFile, player, catalog, focus)
+                if (singleFile != null) TvPlayerSingleQueueCard(model, state, singleFile, player, catalog, focus)
                 else TvPlayerMessage("播放列表为空", focus)
             }
             else if (quick) TvPlayerChoiceList(rows, focus, Modifier.weight(1f, fill = false))
@@ -1187,7 +1187,7 @@ private fun TvSpeedEditor(
                                     if (col == 0) left = FocusRequester.Cancel
                                     if (col == indices.lastIndex) right = FocusRequester.Cancel
                                 })
-                            TvPlayerQueueListRow(model, file, index, row, player.playing, player.phase, modifier)
+                            TvPlayerQueueListRow(model, state, file, index, row, player.playing, player.phase, modifier)
                         }
                         if (indices.size < columns) Spacer(Modifier.weight(1f))
                     }
@@ -1210,7 +1210,7 @@ private fun TvSpeedEditor(
             colors = ButtonDefaults.colors(containerColor = Color(0x40142023), focusedContainerColor = TvPlayerDesign.raised,
                 contentColor = TvPlayerDesign.text, focusedContentColor = TvPlayerDesign.text)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                TvThumbnail(model, items.first(), Modifier.width(128.dp).height(72.dp), shape = TvShape)
+                TvPlayerQueueArtwork(model, state, items.first(), Modifier.width(128.dp).height(72.dp), TvShape)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(items.first().name,
                         Modifier.then(if (focused) Modifier.basicMarquee() else Modifier),
@@ -1247,14 +1247,43 @@ private fun TvSpeedEditor(
                         if (index == 0) left = FocusRequester.Cancel
                         if (index == items.lastIndex) right = FocusRequester.Cancel
                     })
-                TvPlayerQueueCard(model, file, index, artworkHeight, row, player.playing, player.phase, modifier)
+                TvPlayerQueueCard(model, state, file, index, artworkHeight, row, player.playing, player.phase, modifier)
             }
         }
     }
 }
 
+@Composable private fun TvPlayerQueueArtwork(
+    model: TvModel,
+    state: TvMediaState,
+    file: ResourceRef,
+    modifier: Modifier,
+    shape: androidx.compose.ui.graphics.Shape,
+) {
+    val ugreenMeta = state.ugreenMeta
+    if (ugreenMeta != null && file.wirePath.startsWith("/@ugreen/")) {
+        val owner = model.context
+        val context = androidx.compose.ui.platform.LocalContext.current
+        val artwork = remember(owner, ugreenMeta.repo, context, ugreenMeta.video.backdrop, ugreenMeta.video.poster) {
+            if (owner == null) null
+            else (ugreenMeta.video.backdrop ?: ugreenMeta.video.poster)?.let {
+                io.github.kkwans.fileway.tv.medialibrary.TvCatalogArtworkRequests(owner, ugreenMeta.repo, context)
+                    .forEndpoint(it.url)
+            }
+        }
+        io.github.kkwans.fileway.tv.medialibrary.MediaArtwork(
+            artwork = artwork,
+            imageLoader = model.imageLoader,
+            modifier = modifier.clip(shape),
+            fallbackTitle = ugreenMeta.video.name,
+        )
+    } else {
+        TvThumbnail(model, file, modifier, shape = shape, contentScale = ContentScale.Crop)
+    }
+}
+
 @Composable private fun TvPlayerQueueListRow(
-    model: TvModel, file: ResourceRef, index: Int, row: TvPlayerRow.Choice,
+    model: TvModel, state: TvMediaState, file: ResourceRef, index: Int, row: TvPlayerRow.Choice,
     playing: Boolean, phase: String, modifier: Modifier = Modifier,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -1281,7 +1310,7 @@ private fun TvSpeedEditor(
             val thumbShape = RoundedCornerShape(6.dp)
             Box(Modifier.width(82.dp).height(42.dp).clip(thumbShape)
                 .then(if (row.selected) Modifier.border(1.25.dp, TvPlayerDesign.accent.copy(alpha = .78f), thumbShape) else Modifier)) {
-                TvThumbnail(model, file, Modifier.fillMaxSize(), shape = thumbShape, contentScale = ContentScale.Crop)
+                TvPlayerQueueArtwork(model, state, file, Modifier.fillMaxSize(), thumbShape)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(file.name, Modifier.then(if (focused) Modifier.basicMarquee() else Modifier),
@@ -1298,7 +1327,7 @@ private fun TvSpeedEditor(
 }
 
 @Composable private fun TvPlayerQueueCard(
-    model: TvModel, file: ResourceRef, index: Int, artworkHeight: androidx.compose.ui.unit.Dp,
+    model: TvModel, state: TvMediaState, file: ResourceRef, index: Int, artworkHeight: androidx.compose.ui.unit.Dp,
     row: TvPlayerRow.Choice, playing: Boolean, phase: String, modifier: Modifier = Modifier,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -1330,7 +1359,7 @@ private fun TvSpeedEditor(
                     },
                     shape = artworkShape,
                 )) {
-                TvThumbnail(model, file, Modifier.fillMaxSize(), shape = artworkShape, contentScale = ContentScale.Crop)
+                TvPlayerQueueArtwork(model, state, file, Modifier.fillMaxSize(), artworkShape)
                 Box(Modifier.align(Alignment.TopStart).padding(6.dp)
                     .background(Color(0xB8081114), RoundedCornerShape(5.dp))
                     .padding(horizontal = 5.dp, vertical = 1.dp)) {
@@ -2262,6 +2291,7 @@ internal fun tvAudioInfo(state: TvMediaState, player: PlayerState): String? {
 @Composable
 private fun ColumnScope.TvPlayerSingleQueueCard(
     model: TvModel,
+    state: TvMediaState,
     file: ResourceRef,
     player: PlayerState,
     catalog: TvPlayerCatalog?,
@@ -2335,7 +2365,7 @@ private fun ColumnScope.TvPlayerSingleQueueCard(
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     Box(Modifier.width(176.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp))) {
-                        TvThumbnail(model, file, Modifier.fillMaxSize(), shape = RoundedCornerShape(0.dp), contentScale = ContentScale.Crop)
+                        TvPlayerQueueArtwork(model, state, file, Modifier.fillMaxSize(), RoundedCornerShape(0.dp))
                         Text(
                             "播放中",
                             Modifier.align(Alignment.BottomStart).padding(6.dp)
