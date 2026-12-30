@@ -22,9 +22,9 @@ enum class TvFocusAccent(
 ) {
     MINT("mint", "霜青", 0xFFE6FFF5, 0xFF7AD6BE, 0xFF28423F),
     MOON("moon", "月白", 0xFFF2F6F8, 0xFFB8CDD4, 0xFF2B3A40),
-    MIST("mist", "雾蓝", 0xFFE0F0FF, 0xFF7FB3D5, 0xFF243A4A),
-    JADE("jade", "松翠", 0xFFDCF6E8, 0xFF6BC29B, 0xFF234036),
-    CHAMPAGNE("champagne", "暖砂", 0xFFF6EFE0, 0xFFD2B783, 0xFF3A352A),
+    MIST("mist", "雾蓝", 0xFFCDE6FF, 0xFF78B4DC, 0xFF223B4D),
+    JADE("jade", "松翠", 0xFFC8F3DC, 0xFF68C59B, 0xFF214236),
+    CHAMPAGNE("champagne", "暖砂", 0xFFF3E2C0, 0xFFD4B57B, 0xFF3D3628),
 }
 
 enum class TvButtonStyle(internal val key: String, val label: String) {

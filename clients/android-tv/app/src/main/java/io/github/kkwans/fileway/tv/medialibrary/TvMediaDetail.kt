@@ -18,6 +18,8 @@ import io.github.kkwans.fileway.tv.TvLoadingSkeleton
 import io.github.kkwans.fileway.tv.TvRibbonAction
 import io.github.kkwans.fileway.tv.TvRibbonColors
 import io.github.kkwans.fileway.tv.TvSkeleton
+import io.github.kkwans.fileway.tv.LocalTvRibbonDark
+import io.github.kkwans.fileway.tv.tvRibbonBackdrop
 import io.github.kkwans.fileway.tv.tvTextStyle
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
@@ -620,6 +622,7 @@ fun TvMediaCredits(
     onRetry: () -> Unit,
     onMore: () -> Unit,
     modifier: Modifier = Modifier,
+    backdrop: TvMediaArtwork? = null,
 ) {
     val colors = LocalMediaColors.current
     val firstFocus = remember { FocusRequester() }
@@ -627,18 +630,27 @@ fun TvMediaCredits(
     val focus = LocalTvMediaFocusBinding.current
     val interactive = LocalTvInteractive.current
     val restorePerson = focus?.targetId?.takeIf { focus.targetOrigin == "person" }
-    val directors = remember(people) { people.filter { it.kind == "director" } }
-    val actors = remember(people) { people.filter { it.kind == "actor" || (it.kind.isBlank() && it.roleLabel.contains("演员")) } }
-    val writersAndOthers = remember(people) {
+    val directors = remember(people) {
+        people.filter { it.kind == "director" || (it.kind.isBlank() && it.roleLabel.contains("导演")) }
+    }
+    val actors = remember(people) {
+        val dirIds = directors.mapTo(mutableSetOf()) { it.id }
+        people.filter { it.id !in dirIds && (it.kind == "actor" || (it.kind.isBlank() && it.roleLabel.contains("演员"))) }
+    }
+    val writersAndOthers = remember(people, directors, actors) {
         val taken = (directors + actors).mapTo(mutableSetOf()) { it.id }
         people.filterNot { it.id in taken }
     }
     val sections = remember(directors, actors, writersAndOthers) {
-        listOf(
-            "导演" to directors,
-            "演员" to actors,
-            "编剧与其他" to writersAndOthers,
-        ).filter { it.second.isNotEmpty() }
+        if (directors.isEmpty() && actors.isEmpty()) {
+            if (writersAndOthers.isNotEmpty()) listOf("" to writersAndOthers) else emptyList()
+        } else {
+            listOf(
+                "导演" to directors,
+                "演员" to actors,
+                "编剧与其他" to writersAndOthers,
+            ).filter { it.second.isNotEmpty() }
+        }
     }
     val firstPersonId = sections.firstOrNull()?.second?.firstOrNull()?.id
     LaunchedEffect(interactive, firstPersonId) {
@@ -650,7 +662,20 @@ fun TvMediaCredits(
         // Automatically load remaining credit pages so directors, actors, and writers are grouped completely.
         if (hasMore && !loading && error == null) onMore()
     }
-    Column(modifier.fillMaxSize().background(colors.canvas)) {
+    Box(modifier.fillMaxSize().tvRibbonBackdrop(LocalTvRibbonDark.current)) {
+        if (backdrop != null) {
+            MediaArtwork(backdrop, imageLoader, Modifier.fillMaxSize(), decorative = true)
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        0f to colors.canvas.copy(alpha = 0.78f),
+                        0.45f to colors.canvas.copy(alpha = 0.88f),
+                        1f to colors.canvas.copy(alpha = 0.96f),
+                    ),
+                ),
+            )
+        }
+        Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().padding(
                 start = MediaLayout.pageInset,
@@ -685,13 +710,15 @@ fun TvMediaCredits(
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             sections.forEach { (sectionTitle, members) ->
-                item(key = "section:$sectionTitle", span = { GridItemSpan(maxLineSpan) }, contentType = "section") {
-                    Text(
-                        sectionTitle,
-                        Modifier.padding(top = 6.dp, bottom = 2.dp),
-                        style = tvTextStyle(18, 24, FontWeight.SemiBold),
-                        color = colors.text.copy(alpha = .92f),
-                    )
+                if (sectionTitle.isNotBlank()) {
+                    item(key = "section:$sectionTitle", span = { GridItemSpan(maxLineSpan) }, contentType = "section") {
+                        Text(
+                            sectionTitle,
+                            Modifier.padding(top = 6.dp, bottom = 2.dp),
+                            style = tvTextStyle(18, 24, FontWeight.SemiBold),
+                            color = colors.text.copy(alpha = .92f),
+                        )
+                    }
                 }
                 items(members, key = { "$sectionTitle:${it.id}" }, contentType = { "person" }) { person ->
                     val cleanedRole = remember(person.roleLabel, sectionTitle) {
@@ -728,6 +755,7 @@ fun TvMediaCredits(
             if (people.isEmpty() && !hasMore && !loading && error == null) item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
                 Text("暂无演职员资料", style = MediaType.body, color = colors.secondary)
             }
+        }
         }
     }
 }

@@ -2324,7 +2324,7 @@ private fun ColumnScope.TvPlayerSingleQueueCard(
                         .focusProperties { up = toggleFocus }
                         .border(
                             if (focused) 2.dp else .75.dp,
-                            if (focused) Color(0xFFF6FBFA) else Color.White.copy(alpha = .12f),
+                            if (focused) LocalTvPalette.current.focus else Color.White.copy(alpha = .12f),
                             itemShape,
                         ),
                 ),
@@ -2399,7 +2399,7 @@ private fun ColumnScope.TvPlayerSingleQueueCard(
                         .focusProperties { up = toggleFocus }
                         .border(
                             if (focused) 2.dp else .75.dp,
-                            if (focused) Color(0xFFF6FBFA) else Color.White.copy(alpha = .12f),
+                            if (focused) LocalTvPalette.current.focus else Color.White.copy(alpha = .12f),
                             itemShape,
                         ),
                 ),

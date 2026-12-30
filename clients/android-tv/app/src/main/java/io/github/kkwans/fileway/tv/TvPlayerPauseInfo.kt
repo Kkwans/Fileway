@@ -37,6 +37,7 @@ import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import io.github.kkwans.fileway.design.R as Art
 import io.github.kkwans.fileway.tv.medialibrary.MediaArtwork
+import io.github.kkwans.fileway.tv.medialibrary.TvCatalogArtworkRequests
 import io.github.kkwans.fileway.tv.medialibrary.TvMediaArtwork
 import io.github.kkwans.fileway.tv.medialibrary.TvMediaRating
 import io.github.kkwans.fileway.tv.medialibrary.TvMediaRatingTag
@@ -533,6 +534,86 @@ internal fun TvPlayerPauseSummary(
         bottomReserve = bottomReserve,
         imageLoader = model.imageLoader,
         creditArtwork = { person -> person.portraitEndpoint?.takeIf(String::isNotBlank)?.let { catalog.art.forEndpoint(it) } },
+    )
+}
+
+@Composable
+internal fun TvPlayerUGreenPauseSummary(
+    model: TvModel,
+    meta: TvUGreenPlaybackMeta,
+    state: TvMediaState,
+    player: PlayerState,
+    mode: TvPauseInfoMode,
+    bottomReserve: Dp,
+) {
+    if (mode == TvPauseInfoMode.ICON_ONLY) return
+    val owner = model.context ?: return
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val art = remember(owner, meta.repo, context) {
+        TvCatalogArtworkRequests(owner, meta.repo, context)
+    }
+    val video = meta.video
+    val activeFile = meta.activeFile
+    val data = remember(meta, player.width, player.height, player.sourceVideoCodec, player.sourceDynamicRange, state.compatible) {
+        val poster = (video.poster ?: video.backdrop)?.let { art.forEndpoint(it.url) }
+        val ratings = if (video.score > 0.0 && video.score.isFinite()) {
+            val scoreLabel = if (video.score % 1.0 == 0.0) String.format(java.util.Locale.US, "%.0f", video.score)
+            else String.format(java.util.Locale.US, "%.1f", video.score)
+            listOf(TvMediaRating(io.github.kkwans.fileway.tv.medialibrary.TvMediaRatingSource.UGREEN, scoreLabel))
+        } else emptyList()
+        val metadata = listOfNotNull(
+            video.year.takeIf { it > 0 }?.toString(),
+            if (video.type == 2) "剧集" else "电影",
+            (activeFile.durationMs / 60_000L).takeIf { it > 0L }?.let { "$it 分钟" },
+        ).joinToString(" · ")
+        val rawBadges = buildList {
+            if (player.width > 0 && player.height > 0) add("${player.width}×${player.height}")
+            else io.github.kkwans.nasfilebrowser.data.ugreenClarityLabel(activeFile.clarity).takeIf(String::isNotBlank)?.let(::add)
+            tvCodecLabel(player.sourceVideoCodec)?.let(::add)
+            if (state.compatible) add("SDR") else tvKnownSpec(player.sourceDynamicRange)?.let(::add)
+        }
+        val techTags = tvDetailTechTags(rawBadges)
+        val chapter = if (video.type == 2 && activeFile.episode > 0) {
+            val epName = activeFile.episodeName.trim().takeIf(String::isNotBlank)
+            if (epName != null) "第 ${activeFile.episode} 集 · $epName" else "第 ${activeFile.episode} 集"
+        } else null
+        val credits = meta.detail.actors.take(8).mapIndexed { index, actor ->
+            val dept = actor.department.trim()
+            val kind = when {
+                dept.contains("Direct", ignoreCase = true) || dept.contains("导演") -> "director"
+                dept.contains("Writ", ignoreCase = true) || dept.contains("编剧") -> "writer"
+                dept.contains("Act", ignoreCase = true) || dept.contains("演") -> "actor"
+                else -> "actor"
+            }
+            MediaCredit(
+                id = if (actor.id > 0L) actor.id.toString() else "ug:$index",
+                personId = if (actor.id > 0L) actor.id.toString() else "ug:$index",
+                kind = kind,
+                name = actor.name,
+                role = actor.role.trim().removePrefix("饰").trim(),
+                roles = emptyList(),
+                portraitEndpoint = actor.avatar?.url,
+                position = index.toLong(),
+            )
+        }
+        TvPauseDisplayData(
+            title = video.name,
+            chapter = chapter,
+            poster = poster,
+            ratings = ratings,
+            metadata = metadata,
+            techTags = techTags,
+            offline = false,
+            overview = video.introduction.trim().takeIf(String::isNotBlank),
+            credits = credits,
+        )
+    }
+    TvPlayerPauseOverlay(
+        data = data,
+        mode = mode,
+        bottomReserve = bottomReserve,
+        imageLoader = model.imageLoader,
+        creditArtwork = { person -> person.portraitEndpoint?.takeIf(String::isNotBlank)?.let { art.forEndpoint(it) } },
     )
 }
 

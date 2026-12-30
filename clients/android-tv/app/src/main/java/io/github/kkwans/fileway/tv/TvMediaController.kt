@@ -28,6 +28,14 @@ import java.util.concurrent.atomic.AtomicBoolean
 enum class TvHdrMode(val title: String) { AUTO("自动"), NATIVE("原画"), SDR("SDR 兼容") }
 data class TvSourceTrack(val index: Int, val codec: String, val title: String, val language: String, val preferred: Boolean,
     val label: String = "", val forced: Boolean = false)
+data class TvUGreenPlaybackMeta(
+    val video: UGreenVideo,
+    val detail: UGreenDetail,
+    val activeFile: UGreenFile,
+    val files: List<UGreenFile>,
+    val repo: MediaLibraryRepository,
+)
+
 data class TvMediaState(
     val file: ResourceRef? = null, val queue: MediaQueue? = null, val info: JSONObject? = null,
     val busy: Boolean = false, val error: String? = null, val notice: String? = null,
@@ -47,6 +55,7 @@ data class TvMediaState(
     val catalogSource: Boolean = false,
     val downloadSource: Boolean = false,
     val ugreenSource: Boolean = false,
+    val ugreenMeta: TvUGreenPlaybackMeta? = null,
     val mediaEpoch: Long = 0,
 ) {
     val fileSource: Boolean get() = file != null && !catalogSource && !downloadSource && !ugreenSource
@@ -488,11 +497,22 @@ class TvMediaController(
             }
         }
     }
-    internal fun openUGreen(repo: MediaLibraryRepository, video: UGreenVideo, file: UGreenFile, resumeMs: Long) =
-        openUGreenPlayback(repo, video, file, resumeMs, null)
+    internal fun openUGreen(
+        repo: MediaLibraryRepository,
+        video: UGreenVideo,
+        file: UGreenFile,
+        resumeMs: Long,
+        detail: UGreenDetail? = null,
+    ) = openUGreenPlayback(repo, video, file, resumeMs, null, detail)
 
-    private fun openUGreenPlayback(repo: MediaLibraryRepository, video: UGreenVideo, file: UGreenFile,
-        resumeMs: Long, restore: DecoderRestore?) {
+    private fun openUGreenPlayback(
+        repo: MediaLibraryRepository,
+        video: UGreenVideo,
+        file: UGreenFile,
+        resumeMs: Long,
+        restore: DecoderRestore?,
+        detail: UGreenDetail? = null,
+    ) {
         val owner = current() ?: return
         if (!repo.scope.matchesTvSession(owner)) return
         val expected = ++epoch
@@ -510,11 +530,37 @@ class TvMediaController(
         subtitleFallbackIntent = SubtitleIntent.Auto
         subtitleFallbackSource = -1
         catalogSelection = null
-        val display = ResourceRef("", "/@ugreen/${video.libraryId}/${video.id}", video.name, false, "video", file.size)
+        val orderedFiles = detail?.files.orEmpty()
+            .ifEmpty { listOf(file) }
+            .sortedWith(compareBy({ it.season }, { it.episode }, { it.id }))
+        fun refFor(f: UGreenFile): ResourceRef {
+            val epLabel = if (video.type == 2 && f.episode > 0) {
+                val epName = f.episodeName.trim().takeIf(String::isNotBlank)
+                val seasonPrefix = if (f.season > 1) "S${f.season} " else ""
+                if (epName != null) "${seasonPrefix}第 ${f.episode} 集 · $epName" else "${seasonPrefix}第 ${f.episode} 集"
+            } else {
+                val clarity = ugreenClarityLabel(f.clarity).takeIf(String::isNotBlank)
+                listOfNotNull(video.name, clarity).joinToString(" · ")
+            }
+            return ResourceRef("", "/@ugreen/${video.libraryId}/${video.id}/${f.id}", epLabel, false, "video", f.size)
+        }
+        val queueRefs = orderedFiles.map(::refFor)
+        val activeIndex = orderedFiles.indexOfFirst { it.id == file.id }.coerceAtLeast(0)
+        val display = queueRefs.getOrElse(activeIndex) { refFor(file) }
+        val queue = MediaQueue.snapshot(++sequence, owner.owner, display, queueRefs, MediaQueueSource.DIRECTORY)
+        val meta = detail?.let { TvUGreenPlaybackMeta(video, it, file, orderedFiles, repo) }
         lastCatalogItem = null
-        retryRequest = TvPlaybackRetry(owner, expected) { openUGreenPlayback(repo, video, file, resumeMs, restore) }
-        mutable.value = TvMediaState(file = display, mode = mutable.value.mode, busy = true, catalogSource = true,
-            ugreenSource = true, mediaEpoch = expected)
+        retryRequest = TvPlaybackRetry(owner, expected) { openUGreenPlayback(repo, video, file, resumeMs, restore, detail) }
+        mutable.value = TvMediaState(
+            file = display,
+            queue = queue,
+            mode = mutable.value.mode,
+            busy = true,
+            catalogSource = true,
+            ugreenSource = true,
+            ugreenMeta = meta,
+            mediaEpoch = expected,
+        )
         operation = scope.launch(cache.request()) {
             try {
                 lock.withLock {
@@ -558,7 +604,7 @@ class TvMediaController(
                             if (snapshot.canSavePosition && mutable.value.firstConfirmedPositionMs == null) {
                                 retryRequest = TvPlaybackRetry(owner, expected) {
                                     player.decoderRestoreSnapshot()?.let(checkpoint::resume)?.let { live ->
-                                        openUGreenPlayback(repo, video, file, live.positionMs, live)
+                                        openUGreenPlayback(repo, video, file, live.positionMs, live, detail)
                                     }
                                 }
                             }
@@ -1911,7 +1957,17 @@ class TvMediaController(
         if (epoch==expected&&mutable.value.file?.mediaKey == resourceKey) mutable.update { it.copy(error = "无法解码这张图片，可重试或返回") }
     }
     fun imageReady(resourceKey:String,expected:Long) { if(epoch==expected&&mutable.value.file?.mediaKey==resourceKey)mutable.update{it.copy(imageReady=true)} }
-    fun navigateQueue(delta: Int) { val queue = state.value.queue ?: return; queue.select(queue.index + delta)?.let { open(it.current, it.items) } }
+    fun navigateQueue(delta: Int) {
+        val queue = state.value.queue ?: return
+        val target = queue.select(queue.index + delta) ?: return
+        val meta = state.value.ugreenMeta
+        if (meta != null) {
+            val nextFile = meta.files.getOrNull(target.index) ?: return
+            openUGreen(meta.repo, meta.video, nextFile, 0L, meta.detail)
+        } else {
+            open(target.current, target.items)
+        }
+    }
     private fun restoreDisplacedPlayback(displaced: Boolean) {
         // A lease request from an earlier foreground visit is no longer valid.
         if (mutable.value.busy && !mutable.value.downloadSource) {

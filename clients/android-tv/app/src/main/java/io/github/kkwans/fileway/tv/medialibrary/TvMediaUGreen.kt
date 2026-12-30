@@ -12,8 +12,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import coil3.ImageLoader
 import io.github.kkwans.fileway.design.R as Art
@@ -123,11 +126,18 @@ private fun ugreenMergedPeople(
     return grouped.values
         .sortedBy { it.priority }
         .map { acc ->
+            val kind = when (acc.priority) {
+                0 -> "director"
+                1 -> "actor"
+                2 -> "writer"
+                else -> if (acc.jobs.any { it.isNotBlank() }) "actor" else ""
+            }
             TvMediaPerson(
                 id = acc.id,
                 name = acc.name,
                 roleLabel = acc.jobs.joinToString(" · "),
                 portrait = acc.portrait,
+                kind = kind,
             )
         }
 }
@@ -139,7 +149,7 @@ internal fun TvMediaUGreenScreen(
     imageLoader: ImageLoader,
     artworkRequests: TvCatalogArtworkRequests,
     onBack: () -> Unit,
-    onPlayback: (UGreenVideo, UGreenFile, Long) -> Unit,
+    onPlayback: (UGreenVideo, UGreenDetail, UGreenFile, Long) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val interactive = LocalTvInteractive.current
@@ -158,6 +168,10 @@ internal fun TvMediaUGreenScreen(
     var detail by remember { mutableStateOf<UGreenDetail?>(null) }
     var selectedSeason by remember { mutableStateOf(1) }
     var creditsOpen by remember { mutableStateOf(false) }
+    var selectedPerson by remember { mutableStateOf<TvMediaPerson?>(null) }
+    var personWorks by remember { mutableStateOf<List<UGreenVideo>>(emptyList()) }
+    var personLoading by remember { mutableStateOf(false) }
+    var personError by remember { mutableStateOf<String?>(null) }
     var sourcePickerOpen by remember { mutableStateOf(false) }
     var pendingVideo by remember { mutableStateOf<UGreenVideo?>(null) }
     var detailError by remember { mutableStateOf<String?>(null) }
@@ -283,11 +297,34 @@ internal fun TvMediaUGreenScreen(
         }
     }
 
+    fun openPerson(person: TvMediaPerson) {
+        selectedPerson = person
+        personWorks = emptyList()
+        personLoading = true
+        personError = null
+        val fallback = (listOfNotNull(detail?.video) + videos).distinctBy { it.libraryId to it.id }
+        readPage {
+            when (val result = repository.ugreenSearch(person.name)) {
+                is MediaReadResult.Success -> {
+                    val found = (result.value.movies + result.value.tv).distinctBy { it.libraryId to it.id }
+                    personWorks = found.ifEmpty { fallback.take(1) }
+                    personError = null
+                }
+                is MediaReadResult.Failure -> {
+                    personWorks = fallback.take(1)
+                    personError = if (personWorks.isEmpty()) "无法加载相关作品" else null
+                }
+            }
+            personLoading = false
+        }
+    }
+
     fun goBack() {
         read?.cancel()
         loading = false
         when {
             sourcePickerOpen -> sourcePickerOpen = false
+            selectedPerson != null -> { selectedPerson = null; personWorks = emptyList(); personError = null }
             creditsOpen -> creditsOpen = false
             editing -> { editing = false; error = null }
             detail != null -> { detail = null; pendingVideo = null; detailError = null }
@@ -305,9 +342,53 @@ internal fun TvMediaUGreenScreen(
 
     TvMediaTheme {
         when {
+            selectedPerson != null -> {
+                val person = selectedPerson!!
+                val cards = remember(personWorks, artworkRequests) {
+                    personWorks.map { ugreenVideoToCard(it, artworkRequests) }
+                }
+                val workMap = remember(personWorks) {
+                    personWorks.associateBy { "${it.libraryId}/${it.id}" }
+                }
+                TvMediaWorksPage(
+                    header = {
+                        Row(
+                            Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            MediaAction("返回", ::goBack, icon = Art.drawable.fileway_ic_arrow_back)
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(person.name, style = MediaType.pageTitle, color = LocalMediaColors.current.text)
+                                val sub = listOfNotNull(
+                                    person.roleLabel.takeIf(String::isNotBlank),
+                                    if (cards.isNotEmpty()) "相关作品 ${cards.size} 部" else null,
+                                ).joinToString(" · ")
+                                if (sub.isNotBlank()) Text(sub, style = MediaType.secondary, color = LocalMediaColors.current.secondary)
+                            }
+                        }
+                    },
+                    cards = cards,
+                    imageLoader = imageLoader,
+                    loading = personLoading,
+                    error = personError,
+                    emptyMessage = "暂未找到相关作品",
+                    hasMore = false,
+                    onItem = { key ->
+                        val target = workMap[key] ?: return@TvMediaWorksPage
+                        selectedPerson = null
+                        openVideo(target)
+                    },
+                    onRetry = { openPerson(person) },
+                    onMore = { },
+                )
+            }
             activeDetail != null && creditsOpen -> {
                 val merged = remember(activeDetail.actors, artworkRequests) {
                     ugreenMergedPeople(activeDetail.actors, artworkRequests)
+                }
+                val creditBackdrop = remember(activeDetail.video, artworkRequests) {
+                    (activeDetail.video.backdrop ?: activeDetail.video.poster)?.let { artworkRequests.forEndpoint(it.url) }
                 }
                 TvMediaCredits(
                     title = activeDetail.video.name,
@@ -317,9 +398,10 @@ internal fun TvMediaUGreenScreen(
                     hasMore = false,
                     imageLoader = imageLoader,
                     onBack = { creditsOpen = false },
-                    onPerson = { },
+                    onPerson = { personId -> merged.firstOrNull { it.id == personId }?.let(::openPerson) },
                     onRetry = { },
                     onMore = { },
+                    backdrop = creditBackdrop,
                 )
             }
             activeDetail != null -> {
@@ -405,10 +487,10 @@ internal fun TvMediaUGreenScreen(
                     imageLoader = imageLoader,
                     onBack = ::goBack,
                     onPlay = {
-                        primaryFile?.let { onPlayback(video, it, ugreenResumeMs(activeDetail, it)) }
+                        primaryFile?.let { onPlayback(video, activeDetail, it, ugreenResumeMs(activeDetail, it)) }
                     },
                     onPlayFromStart = if (overallProgress != null && primaryFile != null) {
-                        { onPlayback(video, primaryFile, 0L) }
+                        { onPlayback(video, activeDetail, primaryFile, 0L) }
                     } else null,
                     onSources = if (!isSeries && activeDetail.files.size > 1) {
                         { sourcePickerOpen = true }
@@ -418,9 +500,10 @@ internal fun TvMediaUGreenScreen(
                     },
                     onEpisode = { epId ->
                         activeDetail.files.firstOrNull { it.id.toString() == epId }?.let { file ->
-                            onPlayback(video, file, ugreenResumeMs(activeDetail, file))
+                            onPlayback(video, activeDetail, file, ugreenResumeMs(activeDetail, file))
                         }
                     },
+                    onPerson = { personId -> mergedPeople.firstOrNull { it.id == personId }?.let(::openPerson) },
                     onAllPeople = if (mergedPeople.isNotEmpty()) ({ creditsOpen = true }) else null,
                 )
                 if (sourcePickerOpen && activeDetail.files.size > 1) {
@@ -452,7 +535,7 @@ internal fun TvMediaUGreenScreen(
                         onConfirm = { _, sourceId ->
                             sourcePickerOpen = false
                             activeDetail.files.firstOrNull { it.id.toString() == sourceId }?.let { file ->
-                                onPlayback(video, file, ugreenResumeMs(activeDetail, file))
+                                onPlayback(video, activeDetail, file, ugreenResumeMs(activeDetail, file))
                             }
                         },
                         artwork = card.backdrop ?: card.poster,
@@ -580,12 +663,26 @@ internal fun TvMediaUGreenScreen(
                     libraryOnly = true,
                     totalCount = activeLib?.videoCount?.toInt() ?: cards.size,
                     libraryColumns = display.libraryColumns,
-                    navigation = {
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            CinemaChip("← 栖卷", onBack)
-                            CinemaChip("搜索", { searching = true; searchResults = emptyList(); error = null })
-                            CinemaChip("刷新", { if (activeLib != null) loadVideos(activeLib, false) else loadLibraries() })
-                            CinemaChip("配置", { editing = true; error = null })
+                    rightActions = {
+                        TvRibbonAction(onBack, quiet = true) {
+                            Icon(painterResource(Art.drawable.fileway_ic_movie), null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("栖卷影视", style = tvTextStyle(13.5f, 18f, FontWeight.Medium))
+                        }
+                        TvRibbonAction({ searching = true; searchResults = emptyList(); error = null }, quiet = true) {
+                            Icon(painterResource(Art.drawable.fileway_ic_search), null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("搜索", style = tvTextStyle(13.5f, 18f, FontWeight.Medium))
+                        }
+                        TvRibbonAction({ if (activeLib != null) loadVideos(activeLib, false) else loadLibraries() }, quiet = true) {
+                            Icon(painterResource(Art.drawable.fileway_ic_refresh), null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("刷新", style = tvTextStyle(13.5f, 18f, FontWeight.Medium))
+                        }
+                        TvRibbonAction({ editing = true; error = null }, quiet = true) {
+                            Icon(painterResource(Art.drawable.fileway_ic_settings), null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("配置", style = tvTextStyle(13.5f, 18f, FontWeight.Medium))
                         }
                     },
                 )

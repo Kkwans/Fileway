@@ -118,7 +118,7 @@ internal fun TvMediaMatchDialog(
     onMatched: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val colors = TvRibbonColors.dark
+    val colors = LocalMediaColors.current
     val surfaces = LocalTvSurfaces.current
     var identification by remember(ref) { mutableStateOf<MediaProviderIdentification?>(null) }
     var loadingId by remember(ref) { mutableStateOf(true) }

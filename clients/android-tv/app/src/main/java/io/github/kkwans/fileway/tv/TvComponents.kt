@@ -107,6 +107,7 @@ private val TvTypography = Typography(
             LocalContentColor provides palette.text,
             LocalTvSurfaces provides surfaces,
             LocalTvPalette provides palette,
+            io.github.kkwans.fileway.tv.medialibrary.LocalMediaColors provides palette,
             LocalTvRibbonDark provides immersive,
             content = content,
         )

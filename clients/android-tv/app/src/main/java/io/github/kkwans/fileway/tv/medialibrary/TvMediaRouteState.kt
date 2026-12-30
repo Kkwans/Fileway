@@ -51,6 +51,8 @@ internal class TvMediaRouteState(
     var catalogError by mutableStateOf<String?>(null); private set
     var catalogCursor by mutableStateOf<MediaCatalogCursor?>(null); private set
     private val catalogBudget = LibraryPageBudget()
+    private var catalogStaleRetried = false
+    private val homeRowStaleRetried = mutableSetOf<MediaCatalogRowId>()
     val seasonsBudget = LibraryPageBudget()
     val episodesBudget = LibraryPageBudget()
     val favoritesBudget = LibraryPageBudget()
@@ -402,6 +404,7 @@ internal class TvMediaRouteState(
         homeRowJobs[rowId] = scope.launch {
             when (val result = repository.homeRow(rowId, cursor).currentResult()) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
+                    homeRowStaleRetried.remove(rowId)
                     val incoming = rowState(result.value) ?: return@launch
                     updateHomeRow(rowId) { latest ->
                         if (favorite) {
@@ -423,6 +426,11 @@ internal class TvMediaRouteState(
                             replacingFavorites = false
                             updateHomeRow(rowId) { TvMediaHomeRowState(rowId, error = tvMediaFailure(result.error)) }
                         } else if (result.error.kind in setOf(MediaFailureKind.CURSOR_STALE, MediaFailureKind.CURSOR_EXPIRED, MediaFailureKind.CONFLICT)) {
+                            if (homeRowStaleRetried.add(rowId)) {
+                                updateHomeRow(rowId) { it.copy(cursor = null, hasMore = false, loading = false, error = null, retryAppend = false) }
+                                loadHomeRow(rowId, append = false)
+                                return@launch
+                            }
                             updateHomeRow(rowId) { it.copy(cursor = null, hasMore = false, loading = false,
                                 error = tvMediaFailure(result.error), retryAppend = false) }
                         } else homeRows = homeRows.filterNot { it.rowId == rowId }
@@ -587,6 +595,7 @@ internal class TvMediaRouteState(
         peopleJob = scope.launch {
             when (val result = repository.searchPeople(searchedQuery, cursor = cursor).currentResult()) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
+                    catalogStaleRetried = false
                     val page = result.value
                     people = tvSearchPage(people, page, reset, searchBudget) { "${it.ref.libraryId}/${it.ref.personId}" }
                     peopleCursor = page.nextCursor
@@ -611,6 +620,7 @@ internal class TvMediaRouteState(
         collectionsJob = scope.launch {
             when (val result = repository.searchCollections(searchedQuery, cursor = cursor).currentResult()) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
+                    catalogStaleRetried = false
                     val page = result.value
                     collections = tvSearchPage(collections, page, reset, searchBudget) { "${it.ref.libraryId}/${it.ref.collectionId}" }
                     collectionsCursor = page.nextCursor
@@ -653,6 +663,7 @@ internal class TvMediaRouteState(
         collectionWorksJob = scope.launch {
             when (val result = repository.collectionWorks(item, cursor = cursor).currentResult()) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
+                    catalogStaleRetried = false
                     val page = result.value
                     collectionWorks = tvSearchPage(collectionWorks, page, reset, collectionBudget) { tvMediaKey(it.ref) }
                     collectionWorksCursor = page.nextCursor
@@ -686,6 +697,7 @@ internal class TvMediaRouteState(
         filesJob = scope.launch {
             when (val result = repository.searchFiles(searchedQuery, cursor = cursor).currentResult()) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
+                    catalogStaleRetried = false
                     val page = result.value
                     files = tvSearchPage(files, page, reset, searchBudget) { it.fileId }
                     filesCursor = page.nextCursor
@@ -811,6 +823,7 @@ internal class TvMediaRouteState(
         searchJob = scope.launch {
             when (val result = repository.catalog(query, continuation).currentResult()) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
+                    catalogStaleRetried = false
                     val page = result.value
                     searchResults = tvSearchPage(searchResults, page, reset, searchBudget) { tvMediaKey(it.ref) }
                     searchCursor = page.nextCursor
@@ -849,6 +862,7 @@ internal class TvMediaRouteState(
         catalogJob = scope.launch {
             when (val result = repository.catalog(query, cursor).currentResult()) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
+                    catalogStaleRetried = false
                     val page = result.value
                     val previousCount = if (reset) 0 else catalog.size
                     catalog = (if (reset) page.items else catalog + page.items).distinctBy { tvMediaKey(it.ref) }
@@ -862,6 +876,19 @@ internal class TvMediaRouteState(
                     if (page.items.isNotEmpty()) checking = false
                 }
                 is MediaReadResult.Failure -> if (result.scope == repository.scope) {
+                    val stale = result.error.kind in setOf(
+                        MediaFailureKind.CURSOR_STALE,
+                        MediaFailureKind.CURSOR_EXPIRED,
+                        MediaFailureKind.CONFLICT,
+                    )
+                    if (stale && !catalogStaleRetried) {
+                        catalogStaleRetried = true
+                        catalogCursor = null
+                        catalogBudget.reset()
+                        catalogLoading = false
+                        loadCatalog(reset = true, discardCurrent = false)
+                        return@launch
+                    }
                     val recovery = tvLibraryRecovery(result.error, cursor != null)
                     if (recovery == LibraryRecovery.Clear) {
                         catalog = emptyList(); privateShelf = emptyList(); catalogCursor = null
@@ -946,6 +973,7 @@ internal class TvMediaRouteState(
         creditsJob = scope.launch {
             when (val result = repository.listItemCredits(item.libraryId, item.itemId, revision, limit = 50, cursor = cursor).currentResult()) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
+                    catalogStaleRetried = false
                     val page = result.value
                     credits = (if (reset) page.items else credits + page.items).distinctBy { it.id }
                     creditsCursor = page.nextCursor
@@ -1262,6 +1290,7 @@ internal class TvMediaRouteState(
         seasonsJob = scope.launch {
             when (val result = repository.seasons(item, limit = 20, cursor = cursor).currentResult()) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
+                    catalogStaleRetried = false
                     val page = result.value
                     seasonsError = tvLibraryPageError(page.state, page.nextCursor != null)
                     if (seasonsError != null) { seasonsLoading = false; return@launch }
@@ -1309,6 +1338,7 @@ internal class TvMediaRouteState(
         episodesJob = scope.launch {
             when (val result = repository.episodes(item, season, limit = limit, cursor = cursor).currentResult()) {
                 is MediaReadResult.Success -> if (result.scope == repository.scope) {
+                    catalogStaleRetried = false
                     val page = result.value
                     episodesError = tvLibraryPageError(page.state, page.nextCursor != null)
                     if (episodesError != null) { episodesLoading = false; return@launch }

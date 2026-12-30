@@ -398,6 +398,7 @@ internal fun CinemaLibrary(
     onLibraryColumns: ((Int) -> Unit)? = null,
     onUGreen: (() -> Unit)? = null,
     onMore: ((String) -> Unit)?, onRetry: ((String) -> Unit)?, navigation: @Composable () -> Unit,
+    rightActions: (@Composable RowScope.() -> Unit)? = null,
     empty: @Composable (retryShelf: (() -> Unit)?) -> Unit,
 ) {
     val layout = LocalTvLayout.current
@@ -613,12 +614,16 @@ internal fun CinemaLibrary(
                         }, up.then(if (checked) Modifier.focusRequester(tab) else Modifier)
                             .tvMediaReturnFocus(choice.id, "category"), checked)
                     }
-                    if (state.categories.isNotEmpty()) Spacer(Modifier.padding(horizontal = 6.dp).width(1.dp).height(16.dp).background(colors.secondary.copy(alpha = .3f)))
+                    if (state.categories.isNotEmpty() && rightActions == null) Spacer(Modifier.padding(horizontal = 6.dp).width(1.dp).height(16.dp).background(colors.secondary.copy(alpha = .3f)))
                     navigation()
                 }
                 if (totalCount != null && totalCount >= 0 && layout.contentWidth > 790.dp) {
                     Text("$totalCount 部", style = MediaType.secondary, color = colors.secondary)
                     Spacer(Modifier.padding(start = 10.dp).width(1.dp).height(16.dp).background(colors.secondary.copy(alpha = .3f)))
+                }
+                if (rightActions != null) {
+                    rightActions()
+                    Spacer(Modifier.padding(horizontal = 4.dp).width(1.dp).height(16.dp).background(colors.secondary.copy(alpha = .3f)))
                 }
                 val cycleOrder = remember { listOf(0, 5, 6, 7, 8) }
                 if (onUGreen != null) {

@@ -1,6 +1,10 @@
 package io.github.kkwans.fileway.tv.medialibrary
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -74,6 +78,7 @@ fun TvMediaHome(
     onLibraryColumns: ((Int) -> Unit)? = null,
     onUGreen: (() -> Unit)? = null,
     navigation: @Composable () -> Unit = {},
+    rightActions: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val catalog = state.shelves.firstOrNull { it.id == "catalog" }
     val bands = if (libraryOnly) emptyList() else remember(state) { cinemaBands(state) }
@@ -87,7 +92,7 @@ fun TvMediaHome(
             if (cold && (!libraryOnly || state.categories.isEmpty() || state.loading)) TvLoadingSkeleton(skeleton)
             else if (libraryOnly) CinemaLibrary(state, catalog, imageLoader, onItem, onCategory, scrollState,
                 totalCount, sortOptions, selectedSort, onSort, filtersActive, onFilters, libraryColumns,
-                onLibraryColumns, onUGreen, onMoreShelf, onRetryShelf, navigation) { retryShelf ->
+                onLibraryColumns, onUGreen, onMoreShelf, onRetryShelf, navigation, rightActions) { retryShelf ->
                 val category = state.categories.firstOrNull { it.id == state.selectedCategory && it.id != "all" }
                 val description = if (category != null && state.error == null) state.copy(
                     emptyTitle = "这个分类还没有内容。", emptyMessage = "当前分类为“${category.label}”，可切换分类或调整筛选条件。"
@@ -140,18 +145,50 @@ private fun CinemaEmpty(state: TvMediaHomeState, failure: String?, retry: (() ->
     val layout = LocalTvLayout.current
     val upTarget = LocalTvRibbon.current.up
     val colors = LocalMediaColors.current
-    Column(Modifier.fillMaxSize().padding(horizontal = layout.horizontal)
-        .padding(bottom = layout.vertical).verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)) {
-        Text(if (failure == null) state.emptyTitle else "暂时无法加载", style = MediaType.pageTitle, color = colors.text)
-        Text(failure ?: state.error ?: state.emptyMessage, style = MediaType.body, color = colors.secondary)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (retry != null) MediaAction(if (failure != null) "重试" else "刷新", retry,
-                Modifier.tvMediaReturnFocus("retry", "navigation").focusProperties { up = upTarget },
-                icon = Art.drawable.fileway_ic_refresh, primary = failure != null)
-            if (manage != null) MediaAction("管理片库", manage)
-            if (files != null) MediaAction("浏览文件", files, Modifier.tvMediaReturnFocus("files", "navigation")
-                .focusProperties { up = upTarget }, primary = failure == null || retry == null)
+    Box(
+        Modifier.fillMaxSize().padding(horizontal = layout.horizontal, vertical = layout.vertical),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier.widthIn(max = 460.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(colors.surface.copy(alpha = 0.78f))
+                .border(.75.dp, Color.White.copy(alpha = .12f), RoundedCornerShape(16.dp))
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 32.dp, vertical = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(
+                painterResource(if (failure != null) Art.drawable.fileway_ic_refresh else Art.drawable.fileway_ic_movie),
+                null,
+                Modifier.size(38.dp),
+                tint = if (failure != null) colors.accent else colors.secondary,
+            )
+            Text(
+                if (failure == null) state.emptyTitle else "暂时无法加载",
+                style = MediaType.pageTitle,
+                color = colors.text,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            Text(
+                failure ?: state.error ?: state.emptyMessage,
+                style = MediaType.body,
+                color = colors.secondary,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            Row(
+                Modifier.padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (retry != null) MediaAction(if (failure != null) "重试" else "刷新", retry,
+                    Modifier.tvMediaReturnFocus("retry", "navigation").focusProperties { up = upTarget },
+                    icon = Art.drawable.fileway_ic_refresh, primary = failure != null)
+                if (manage != null) MediaAction("管理片库", manage)
+                if (files != null) MediaAction("浏览文件", files, Modifier.tvMediaReturnFocus("files", "navigation")
+                    .focusProperties { up = upTarget }, primary = failure == null || retry == null)
+            }
         }
     }
 }

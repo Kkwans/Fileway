@@ -72,7 +72,7 @@ import java.util.Locale
     onPersonalFiles: () -> Unit,
     onPlayback: (MediaCatalogVariant, Boolean, MediaCatalogContinue?, (() -> Boolean)?) -> Unit,
     onDownload: (List<MediaDownloadRequest>) -> Unit,
-    onUGreenPlayback: (io.github.kkwans.nasfilebrowser.data.UGreenVideo, io.github.kkwans.nasfilebrowser.data.UGreenFile, Long) -> Unit,
+    onUGreenPlayback: (io.github.kkwans.nasfilebrowser.data.UGreenVideo, io.github.kkwans.nasfilebrowser.data.UGreenDetail, io.github.kkwans.nasfilebrowser.data.UGreenFile, Long) -> Unit,
     downloads: io.github.kkwans.fileway.tv.TvDownloadController? = null,
     onOpenDownload: ((io.github.kkwans.nasfilebrowser.download.DownloadRecord) -> Unit)? = null,
     onAllDownloads: (() -> Unit)? = null,
@@ -855,7 +855,8 @@ import java.util.Locale
                                 route.creditsLoading, route.creditsError, route.creditsCursor != null, imageLoader,
                                 onBack = ::back, onPerson = ::openDetailPerson,
                                 onRetry = { route.loadCredits(true) }, onMore = { route.loadCredits(false) },
-                                modifier = Modifier.weight(1f))
+                                modifier = Modifier.weight(1f),
+                                backdrop = art.forArtwork(card?.backdrop ?: card?.artwork))
                         } else {
                         if (downloadBusy) MediaInlineLoading("正在准备下载片源…")
                         downloadError?.let { MediaStatus(it, { downloadError = null }) }

@@ -642,10 +642,15 @@ private data class TvPlaybackIssue(val message: String, val page: TvPlayerPage? 
                 ?.getDisplay(android.view.Display.DEFAULT_DISPLAY)
             tvActiveHdrBadge(player, display?.hdrCapabilities?.supportedHdrTypes, state.compatible)
         }
+        val ugreenMeta = state.ugreenMeta
         if (showCatalogSummary && catalog != null) {
             val controlsReserve = with(LocalDensity.current) { controlsHeight.toDp() }.takeIf { it > 0.dp }
                 ?: (layout.playerVertical + 102.dp)
             TvPlayerPauseSummary(model, catalog, interfaceState.pauseInfoMode, controlsReserve, state, player)
+        } else if (showFileSummary && ugreenMeta != null) {
+            val controlsReserve = with(LocalDensity.current) { controlsHeight.toDp() }.takeIf { it > 0.dp }
+                ?: (layout.playerVertical + 102.dp)
+            TvPlayerUGreenPauseSummary(model, ugreenMeta, state, player, interfaceState.pauseInfoMode, controlsReserve)
         } else if (showFileSummary) {
             val controlsReserve = with(LocalDensity.current) { controlsHeight.toDp() }.takeIf { it > 0.dp }
                 ?: (layout.playerVertical + 102.dp)

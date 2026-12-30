@@ -130,8 +130,8 @@ internal fun TvSessionShell(model: TvModel, session: SessionContext, playing: Bo
                         }
                     },
                     onDownload = { if (model.context === session) model.downloadMedia(it) },
-                    onUGreenPlayback = { video, file, resumeMs ->
-                        if (model.context === session) model.media.openUGreen(repository, video, file, resumeMs)
+                    onUGreenPlayback = { video, detail, file, resumeMs ->
+                        if (model.context === session) model.media.openUGreen(repository, video, file, resumeMs, detail)
                     },
                     onLibraryColumns = { next ->
                         model.setDisplayPreferences(model.state.value.display.copy(libraryColumns = next))

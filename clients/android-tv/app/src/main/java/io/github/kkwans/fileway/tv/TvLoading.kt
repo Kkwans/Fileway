@@ -155,7 +155,7 @@ internal fun TvLoadingLabel(message: String, modifier: Modifier = Modifier, inli
 private fun TvLoadingLabel(
     message: String, modifier: Modifier, dark: Boolean, phase: FloatState, inline: Boolean = false,
 ) {
-    val palette = if (dark) TvRibbonColors.dark else TvRibbonColors.light
+    val palette = LocalTvPalette.current
     val reduced = LocalTvMotion.current.reduced
     Row(
         modifier.semantics { liveRegion = LiveRegionMode.Polite },

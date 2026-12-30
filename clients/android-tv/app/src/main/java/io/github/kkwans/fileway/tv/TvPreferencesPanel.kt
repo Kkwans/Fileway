@@ -406,7 +406,7 @@ private fun PreferencePreview(model: TvModel, state: TvState, section: TvSetting
 private fun PauseInfoPreview(model: TvModel, state: TvState, mode: TvPauseInfoMode, height: Dp, bytesPerSecond: Long) {
     val cards = LocalTvPreviewCards.current
     val backdrop = cards.firstNotNullOfOrNull { it.backdrop } ?: cards.firstNotNullOfOrNull { it.poster }
-    val colors = TvRibbonColors.dark
+    val colors = LocalTvPalette.current
     val iconOnly = mode == TvPauseInfoMode.ICON_ONLY
     val title = pauseLabels.getValue(mode) + if (mode != state.pauseInfoMode) " · 预览" else ""
     val description = when (mode) {
