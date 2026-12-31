@@ -219,6 +219,8 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
                 .put("overlayBlurDp", ui.display.overlayBlurDp)
                 .put("themeMode", ui.display.themeMode.key)
                 .put("focusAccent", ui.display.focusAccent.key)
+                .put("homeMediaSource", ui.display.homeMediaSource.key)
+                .put("libraryMediaSource", ui.display.libraryMediaSource.key)
                 .put("backdropScrimMode", ui.display.backdropScrimMode.key)
                 .put("backdropBlurMode", ui.display.backdropBlurMode.key)
                 .put("fileGridTitleCenter", ui.display.fileGridTitleCenter)
@@ -465,6 +467,16 @@ class TvRemoteGateway(private val model:TvModel,context:Context){
                     val accent = TvFocusAccent.entries.firstOrNull { it.key == p.getString("value") }
                         ?: error("不支持此焦点高亮色")
                     model.setDisplayPreferences(model.state.value.display.copy(focusAccent = accent))
+                }
+                "homeMediaSource" -> {
+                    val source = TvMediaSource.entries.firstOrNull { it.key == p.getString("value") }
+                        ?: error("不支持此首页数据源")
+                    model.setDisplayPreferences(model.state.value.display.copy(homeMediaSource = source))
+                }
+                "libraryMediaSource" -> {
+                    val source = TvMediaSource.entries.firstOrNull { it.key == p.getString("value") }
+                        ?: error("不支持此片库数据源")
+                    model.setDisplayPreferences(model.state.value.display.copy(libraryMediaSource = source))
                 }
                 "backdropScrimMode" -> {
                     val scrim = TvBackdropScrimMode.entries.firstOrNull { it.key == p.getString("value") }

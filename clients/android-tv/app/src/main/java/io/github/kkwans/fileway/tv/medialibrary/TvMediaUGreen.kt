@@ -3,6 +3,7 @@ package io.github.kkwans.fileway.tv.medialibrary
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -23,6 +24,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -184,9 +190,12 @@ internal fun TvMediaUGreenScreen(
     homeMode: Boolean = false,
     onSwitchToFileway: (() -> Unit)? = null,
     onHomeReady: (() -> Unit)? = null,
+    onLibraryColumns: ((Int) -> Unit)? = null,
+    onConfigureUGreen: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val interactive = LocalTvInteractive.current
+    val ribbon = LocalTvRibbon.current
     val display = LocalTvDisplay.current
     val layout = LocalTvLayout.current
     val libraryScroll = rememberLazyListState()
@@ -740,15 +749,34 @@ internal fun TvMediaUGreenScreen(
                     )
                 }
             }
+            pendingVideo != null && activeDetail == null && detailError != null -> {
+                val colors = LocalMediaColors.current
+                val target = pendingVideo!!
+                Box(Modifier.fillMaxSize().padding(horizontal = layout.horizontal, vertical = layout.vertical), contentAlignment = Alignment.Center) {
+                    Column(
+                        Modifier.widthIn(max = 440.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(colors.surface.copy(alpha = 0.84f))
+                            .border(.75.dp, Color.White.copy(alpha = .12f), RoundedCornerShape(16.dp))
+                            .padding(horizontal = 28.dp, vertical = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(target.name, style = MediaType.pageTitle, color = colors.text, textAlign = TextAlign.Center)
+                        Text(detailError!!, style = MediaType.body, color = colors.secondary, textAlign = TextAlign.Center)
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            MediaAction("重试", { openVideo(target) }, icon = Art.drawable.fileway_ic_refresh, primary = true)
+                            MediaAction("返回", ::goBack)
+                        }
+                    }
+                }
+            }
             connection != null && (connection?.configured != true || editing) -> {
                 Column(
                     Modifier.fillMaxSize().padding(horizontal = layout.horizontal, vertical = layout.vertical),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        MediaAction("返回", ::goBack, icon = Art.drawable.fileway_ic_arrow_back)
-                        Text("绿联影视", style = MediaType.pageTitle)
-                    }
+                    Text("绿联影视", style = MediaType.pageTitle)
                     TvUGreenConnectionForm(connection, busy, error, Modifier.weight(1f), formFocus,
                         onSave = { host, port, username, password, insecure ->
                             busy = true; error = null
@@ -933,7 +961,7 @@ internal fun TvMediaUGreenScreen(
                         else -> LazyVerticalGrid(
                             columns = GridCells.Fixed(columns),
                             state = grid,
-                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            modifier = Modifier.weight(1f).fillMaxWidth().focusGroup(),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                             verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -1040,23 +1068,29 @@ internal fun TvMediaUGreenScreen(
                     libraryOnly = true,
                     totalCount = activeLib?.videoCount?.toInt() ?: cards.size,
                     libraryColumns = display.libraryColumns,
+                    onLibraryColumns = onLibraryColumns,
                     rightActions = {
-                        TvRibbonAction({ onSwitchToFileway?.invoke() ?: onBack() }, quiet = true) {
+                        fun topAt(fraction: Float) = Modifier.onPreviewKeyEvent { ev ->
+                            if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp) {
+                                ribbon.requestTopAt(fraction); true
+                            } else false
+                        }
+                        TvRibbonAction({ onSwitchToFileway?.invoke() ?: onBack() }, topAt(0.68f), quiet = true) {
                             Icon(painterResource(Art.drawable.fileway_ic_movie), null, Modifier.size(16.dp))
                             Spacer(Modifier.width(5.dp))
                             Text("栖卷影视", style = tvTextStyle(13.5f, 18f, FontWeight.Medium))
                         }
-                        TvRibbonAction({ searching = true; searchResults = emptyList(); searchedOnce = false; searchFilter = 0; error = null }, quiet = true) {
+                        TvRibbonAction({ searching = true; searchResults = emptyList(); searchedOnce = false; searchFilter = 0; error = null }, topAt(0.76f), quiet = true) {
                             Icon(painterResource(Art.drawable.fileway_ic_search), null, Modifier.size(16.dp))
                             Spacer(Modifier.width(5.dp))
                             Text("搜索", style = tvTextStyle(13.5f, 18f, FontWeight.Medium))
                         }
-                        TvRibbonAction({ if (activeLib != null) loadVideos(activeLib, append = false, forceRefresh = true) else loadLibraries() }, quiet = true) {
+                        TvRibbonAction({ if (activeLib != null) loadVideos(activeLib, append = false, forceRefresh = true) else loadLibraries() }, topAt(0.83f), quiet = true) {
                             Icon(painterResource(Art.drawable.fileway_ic_refresh), null, Modifier.size(16.dp))
                             Spacer(Modifier.width(5.dp))
                             Text("刷新", style = tvTextStyle(13.5f, 18f, FontWeight.Medium))
                         }
-                        TvRibbonAction({ editing = true; error = null }, quiet = true) {
+                        TvRibbonAction({ onConfigureUGreen?.invoke() ?: run { editing = true; error = null } }, topAt(0.90f), quiet = true) {
                             Icon(painterResource(Art.drawable.fileway_ic_settings), null, Modifier.size(16.dp))
                             Spacer(Modifier.width(5.dp))
                             Text("配置", style = tvTextStyle(13.5f, 18f, FontWeight.Medium))

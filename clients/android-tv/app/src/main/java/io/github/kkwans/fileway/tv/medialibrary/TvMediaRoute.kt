@@ -78,6 +78,7 @@ import java.util.Locale
     onAllDownloads: (() -> Unit)? = null,
     openDownloadsToken: Long = 0L,
     onLibraryColumns: ((Int) -> Unit)? = null,
+    onConfigureUGreen: (() -> Unit)? = null,
 ) {
     val ribbon = LocalTvRibbon.current
     val interactive = LocalTvInteractive.current && ribbon.bodyActive
@@ -585,7 +586,11 @@ import java.util.Locale
                         onAllDownloads = { onAllDownloads?.invoke() },
                     )
                 } else if (ugreenOpen) {
-                    TvMediaUGreenScreen(session, repository, imageLoader, art, ::back, onUGreenPlayback)
+                    TvMediaUGreenScreen(
+                        session, repository, imageLoader, art, ::back, onUGreenPlayback,
+                        onLibraryColumns = onLibraryColumns,
+                        onConfigureUGreen = onConfigureUGreen,
+                    )
                 } else if (waitingUGreenStartup) {
                     io.github.kkwans.fileway.tv.TvLoadingSkeleton(
                         if (libraryOnly) io.github.kkwans.fileway.tv.TvSkeleton.LIBRARY
@@ -601,6 +606,8 @@ import java.util.Locale
                         onPlayback = onUGreenPlayback,
                         homeMode = true,
                         onHomeReady = onHomeReady,
+                        onLibraryColumns = onLibraryColumns,
+                        onConfigureUGreen = onConfigureUGreen,
                     )
                 } else if (useUGreenLibrary) {
                     TvMediaUGreenScreen(
@@ -616,6 +623,8 @@ import java.util.Locale
                         onPlayback = onUGreenPlayback,
                         homeMode = false,
                         onSwitchToFileway = { librarySource = io.github.kkwans.fileway.tv.TvMediaSource.FILEWAY },
+                        onLibraryColumns = onLibraryColumns,
+                        onConfigureUGreen = onConfigureUGreen,
                     )
                 } else if (itemId == null || !route.supported) {
                     if (collectionPage != null && route.supported) {

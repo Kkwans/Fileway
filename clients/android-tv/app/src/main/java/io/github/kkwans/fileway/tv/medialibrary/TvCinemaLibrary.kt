@@ -606,12 +606,17 @@ internal fun CinemaLibrary(
                 val up = Modifier.focusProperties { up = ribbon.up }
                 Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    state.categories.forEach { choice ->
+                    state.categories.forEachIndexed { idx, choice ->
                         val checked = category == choice.id
+                        val wrapLeft = if (idx == 0) Modifier.onPreviewKeyEvent { ev ->
+                            if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionLeft) {
+                                densityButton.requestFocus(); true
+                            } else false
+                        } else Modifier
                         CinemaChip(choice.label, {
                             binding?.onOpen?.invoke(choice.id, "category")
                             onCategory?.invoke(choice.id)
-                        }, up.then(if (checked) Modifier.focusRequester(tab) else Modifier)
+                        }, up.then(wrapLeft).then(if (checked) Modifier.focusRequester(tab) else Modifier)
                             .tvMediaReturnFocus(choice.id, "category"), checked)
                     }
                     if (state.categories.isNotEmpty() && rightActions == null) Spacer(Modifier.padding(horizontal = 6.dp).width(1.dp).height(16.dp).background(colors.secondary.copy(alpha = .3f)))

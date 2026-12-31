@@ -129,7 +129,7 @@ private fun TvSettingsIndex(
     val hud = TvRemoteHudPreferences.from(preferences)
     val cache = snapshot.content.optJSONObject("cache")
     val updates = snapshot.content.optJSONObject("updates")
-    val hasInterface = listOf("dark", "gridColumns", "safePercent", "fontPercent", "hideHashFolders", "castAvatarCircle").any(preferences::has)
+    val hasInterface = listOf("dark", "themeMode", "focusAccent", "gridColumns", "photoColumns", "safePercent", "fontPercent", "hideHashFolders", "castAvatarCircle", "fileGridTitleCenter", "homeMediaSource", "libraryMediaSource").any(preferences::has)
     val hasMotion = listOf("motionMode", "speedPercent", "focusPercent", "fadeBackground", "rotateHome", "transparency", "overlayStyle", "buttonStyle", "overlayOpacityPercent", "overlayBlurDp", "backdropScrimMode", "backdropBlurMode").any(preferences::has)
     val hasPlayback = hud.modern || hud.clockAlways != null || hud.speedAlways != null ||
         listOf("seekStepSeconds", "detailsHoldMillis", "controlsTimeoutSeconds", "pauseInfoMode", "decoder").any(preferences::has)
@@ -269,7 +269,29 @@ private fun TvSettingsDetailPage(
                     TvSettingError(errors["INTERFACE"])
                     SettingsGroup("外观与布局") {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            toggle("dark", "深色外观")
+                            if (preferences.has("themeMode")) {
+                                choices(
+                                    "themeMode",
+                                    "外观主题",
+                                    listOf("dark" to "深色", "light" to "浅色", "system" to "跟随系统"),
+                                    inlineSegmented = true,
+                                )
+                            } else {
+                                toggle("dark", "深色外观")
+                            }
+                            if (preferences.has("focusAccent")) {
+                                choices(
+                                    "focusAccent",
+                                    "焦点高亮色",
+                                    listOf(
+                                        "mint" to "霜青",
+                                        "moon" to "月白",
+                                        "mist" to "雾蓝",
+                                        "jade" to "松翠",
+                                        "wisteria" to "暮紫",
+                                    ),
+                                )
+                            }
                             if (preferences.has("castAvatarCircle")) {
                                 val (circle, change, error) = rememberTvSetting(model, snapshot, "castAvatarCircle", preferences.optBoolean("castAvatarCircle", false))
                                 TvInlineSegmentedChoices(
@@ -284,6 +306,12 @@ private fun TvSettingsDetailPage(
                             slider("fontPercent", "界面字号", 18..23, "%", 5)
                             slider("safePercent", "安全边距", 0..8, "%")
                             slider("gridColumns", "文件列数", 2..6, " 列")
+                            if (preferences.has("photoColumns")) {
+                                slider("photoColumns", "图片列数", 2..6, " 列")
+                            }
+                            if (preferences.has("fileGridTitleCenter")) {
+                                toggle("fileGridTitleCenter", "网格名称居中", true)
+                            }
                             if (preferences.has("libraryColumns")) {
                                 val (rawLib, saveLib, libErr) = rememberTvSetting(model, snapshot, "libraryColumns", preferences.optInt("libraryColumns", 0))
                                 val uiLib = if (rawLib == 0) 3 else rawLib
@@ -299,6 +327,22 @@ private fun TvSettingsDetailPage(
                                     saveHome(if (it == 4) 0 else it)
                                 }
                                 TvSettingError(homeErr)
+                            }
+                            if (preferences.has("homeMediaSource")) {
+                                choices(
+                                    "homeMediaSource",
+                                    "首页数据源",
+                                    listOf("fileway" to "栖卷影视", "ugreen" to "绿联影视"),
+                                    inlineSegmented = true,
+                                )
+                            }
+                            if (preferences.has("libraryMediaSource")) {
+                                choices(
+                                    "libraryMediaSource",
+                                    "默认片库",
+                                    listOf("fileway" to "栖卷影视", "ugreen" to "绿联影视"),
+                                    inlineSegmented = true,
+                                )
                             }
                             toggle("hideHashFolders", "隐藏以 # 开头的文件夹", true)
                         }

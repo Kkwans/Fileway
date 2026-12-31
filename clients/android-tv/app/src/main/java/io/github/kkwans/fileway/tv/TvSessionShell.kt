@@ -136,6 +136,9 @@ internal fun TvSessionShell(model: TvModel, session: SessionContext, playing: Bo
                     onLibraryColumns = { next ->
                         model.setDisplayPreferences(model.state.value.display.copy(libraryColumns = next))
                     },
+                    onConfigureUGreen = {
+                        model.openTab(TvRoute.SETTINGS)
+                    },
                     downloads = model.downloads,
                     onOpenDownload = { record ->
                         if (model.context === session) model.openDownload(record)
