@@ -65,8 +65,11 @@ def main():
                              capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
     package = re.search(r"^package: name='([^']+)' versionCode='([0-9]+)' versionName='([^']+)'", badging, re.MULTILINE)
     minimum = re.search(r"^sdkVersion:'([0-9]+)'", badging, re.MULTILINE)
-    if not package or not minimum or package.group(1) != PACKAGE or package.group(3) != tag.group(1):
-        parser.error("APK package or actual version does not match the TV release")
+    if not package or not minimum or package.group(1) != PACKAGE:
+        parser.error("APK package does not match the TV release")
+    apk_version = package.group(3)
+    if not re.fullmatch(r"\d{1,6}\.\d{1,6}\.\d{1,6}(-[A-Za-z0-9][A-Za-z0-9.-]{0,31})?", apk_version) or apk_version.split("-", 1)[0] != tag.group(1):
+        parser.error("APK version does not match the TV release tag")
     version_code, min_sdk = int(package.group(2)), int(minimum.group(1))
     if not 0 < version_code < 2**63 or min_sdk != 28:
         parser.error("APK version code or minimum SDK is incompatible")
