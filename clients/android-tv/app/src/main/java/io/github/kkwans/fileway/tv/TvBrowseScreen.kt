@@ -1048,7 +1048,7 @@ private fun TvFileCard(
     val centered = display.fileGridTitleCenter
     val dateLabel = remember(file.modified) { file.modified.takeIf { it.isNotBlank() }?.let { tvDate(it).take(10) } }
     val cardBg = when {
-        !dark -> if (focused) Color(0xFFEAF3F1) else Color.White
+        !dark -> if (focused) LocalTvPalette.current.selected else Color.White
         focused -> Color(0xFF213640)
         selected -> Color(0xFF1A2D36)
         else -> Color(0xFF14232A)
@@ -1092,7 +1092,11 @@ private fun TvFileCard(
                     .height(artworkHeight)
                     .clip(thumbShape),
             ) {
-                TvThumbnail(model, file, Modifier.fillMaxSize(), sourceIdentity, shape = thumbShape, contentScale = ContentScale.Crop)
+                TvThumbnail(
+                    model, file, Modifier.fillMaxSize(), sourceIdentity,
+                    shape = thumbShape, contentScale = ContentScale.Crop,
+                    showExtensionBadge = playback == null,
+                )
                 if (playback != null) TvPlaybackIndicator(playback)
             }
             if (!directoryCard && file.directory) {
@@ -1108,8 +1112,12 @@ private fun TvFileCard(
                 verticalArrangement = Arrangement.spacedBy(3.dp),
                 horizontalAlignment = if (alignCenter) Alignment.CenterHorizontally else Alignment.Start,
             ) {
+                val displayTitle = remember(file.name, directoryCard, file.directory) {
+                    if (directoryCard || file.directory) file.name
+                    else file.name.replace(".", ".\u200B").replace("_", "_\u200B")
+                }
                 Text(
-                    file.name,
+                    displayTitle,
                     Modifier.fillMaxWidth(),
                     minLines = if (directoryCard || file.directory) 1 else 2,
                     maxLines = if (directoryCard || file.directory) 1 else 2,
@@ -1350,6 +1358,7 @@ internal fun TvVideoFallbackArtwork(
 fun TvThumbnail(
     model: TvModel, file: ResourceRef, modifier: Modifier = Modifier, sourceIdentity: String = file.modified,
     shape: Shape = TvShape, large: Boolean = false, contentScale: ContentScale = ContentScale.Fit,
+    showExtensionBadge: Boolean = true,
 ) {
     val owner = model.context
     val kind = file.mediaKind()
@@ -1381,7 +1390,7 @@ fun TvThumbnail(
             val resource = lease
             if (!ready) {
                 if (!file.directory && kind == MediaKind.VIDEO) {
-                    val ext = file.name.substringAfterLast('.', "").uppercase().takeIf { it.length in 2..4 }
+                    val ext = if (showExtensionBadge) file.name.substringAfterLast('.', "").uppercase().takeIf { it.length in 2..4 } else null
                     TvVideoFallbackArtwork(Modifier.fillMaxSize(), badge = ext, compact = !large)
                 } else if (file.directory) {
                     val dark = LocalTvRibbonDark.current

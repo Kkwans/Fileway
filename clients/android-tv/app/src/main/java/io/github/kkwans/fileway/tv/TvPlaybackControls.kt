@@ -180,19 +180,23 @@ internal fun TvHudAction(
         primary && focused -> motion.focusScale.coerceAtMost(1.045f)
         else -> 1f
     }, tween(motion.duration(if (pressed) 80 else 125)), label = "player-button")
+    val accentColor = TvPlayerDesign.accent
+    val focusColor = TvPlayerDesign.focus
+    val onAccentColor = TvPlayerDesign.onAccent
+    val selectedBg = TvPlayerDesign.selected
     val foreground = when {
         !enabled -> Color.White.copy(alpha = .32f)
-        quickTrigger && (focused || pressed) -> TvPlayerDesign.accent
-        focused || pressed -> Color(0xFF0D1917)
+        quickTrigger && (focused || pressed) -> accentColor
+        focused || pressed -> onAccentColor
         else -> TvPlayerDesign.text
     }
     val fill = when {
-        !enabled -> if (primary) Color(0x1AE2FFF2) else Color.Transparent
-        quickTrigger && (pressed || focused) -> Color(0xDE193A36)
-        pressed -> TvPlayerDesign.accent
-        focused -> Color(0xFFEEFAF5)
-        hovered && enabled -> Color(0x45E2FFF2)
-        primary -> Color(0x24E2FFF2)
+        !enabled -> if (primary) Color.White.copy(alpha = .08f) else Color.Transparent
+        quickTrigger && (pressed || focused) -> selectedBg
+        pressed -> accentColor
+        focused -> focusColor
+        hovered && enabled -> accentColor.copy(alpha = .24f)
+        primary -> accentColor.copy(alpha = .16f)
         glass -> Color(0x990E1C1F)
         else -> Color.Transparent
     }
@@ -201,8 +205,7 @@ internal fun TvHudAction(
         modifier = modifier.height(48.dp).drawBehind {
             if (primary && focused) {
                 val radius = (primaryCircleSize.toPx() * scale) / 2f
-                drawCircle(Color(0xED09221C), radius + 2.dp.toPx())
-                drawCircle(Color(0xFFD1FFEB), radius + 3.5.dp.toPx(), style = Stroke(2.dp.toPx()))
+                drawCircle(focusColor.copy(alpha = .28f), radius + 4.dp.toPx())
             }
         }.tvTouch(onClick, enabled, interaction, requestFocusOnTouch = !quickTrigger)
             .hoverable(interaction, enabled = enabled).focusProperties { canFocus = enabled }
@@ -224,8 +227,8 @@ internal fun TvHudAction(
         Row(shell.align(Alignment.Center).graphicsLayer { scaleX = scale; scaleY = scale }
             .background(fill, CircleShape)
             .then(when {
-                quickTrigger && enabled && focused -> Modifier.border(1.5.dp, TvPlayerDesign.accent, CircleShape)
-                primary || glass -> Modifier.border(.75.dp, Color.White.copy(alpha = .2f), CircleShape)
+                quickTrigger && enabled && focused -> Modifier.border(1.5.dp, focusColor, CircleShape)
+                (primary && !focused) || (glass && !focused) -> Modifier.border(.75.dp, Color.White.copy(alpha = .2f), CircleShape)
                 else -> Modifier
             })
             .then(if (titleAction) Modifier.padding(horizontal = 14.dp)
@@ -490,6 +493,8 @@ internal fun TvTimeline(
             }
         }.focusable(enabled), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         Text(elapsed, Modifier.width(width), style = style, textAlign = TextAlign.Start, maxLines = 1)
+        val timelineAccent = TvPlayerDesign.accent
+        val timelineFocus = TvPlayerDesign.focus
         Box(Modifier.weight(1f).fillMaxHeight().drawBehind {
             val progress = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
             val cursor = hint?.fraction(duration) ?: progress
@@ -498,14 +503,14 @@ internal fun TvTimeline(
             val y = size.height / 2
             drawLine(TvPlayerDesign.feedback, Offset(0f, y), Offset(size.width, y),
                 strokeWidth = (thickness + 2.dp).toPx(), cap = StrokeCap.Round)
-            drawMediaProgressTrack(progress, Color(0xFF484B4C), TvPlayerDesign.accent,
+            drawMediaProgressTrack(progress, Color(0xFF484B4C), timelineAccent,
                 cachedRanges = coverage, downloadedColor = Color(0xFFABADAE), thickness = thickness)
             if (duration > 0) {
                 val center = Offset(size.width * cursor, y)
-                if (active) drawCircle(Color(0x4FBAFFDF), 10.dp.toPx(), center)
+                if (active) drawCircle(timelineFocus.copy(alpha = .30f), 10.dp.toPx(), center)
                 val radius = (if (active) 6.dp else 4.5.dp).toPx()
                 drawCircle(TvPlayerDesign.feedback, radius + 1.dp.toPx(), center)
-                drawCircle(TvPlayerDesign.accent, radius, center)
+                drawCircle(timelineFocus, radius, center)
             }
         }) {
             if (hint != null && duration > 0) {

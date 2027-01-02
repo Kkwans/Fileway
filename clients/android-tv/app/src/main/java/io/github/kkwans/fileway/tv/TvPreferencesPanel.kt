@@ -117,10 +117,19 @@ internal fun TvPreferencesPanel(
                     castAvatarCircle = defaults.display.castAvatarCircle,
                     libraryColumns = defaults.display.libraryColumns,
                     homeColumns = defaults.display.homeColumns,
+                    themeMode = defaults.display.themeMode,
+                    focusAccent = defaults.display.focusAccent,
+                    posterSubtitleMode = defaults.display.posterSubtitleMode,
+                    photoColumns = defaults.display.photoColumns,
+                    fileShowInspector = defaults.display.fileShowInspector,
+                    fileGridTitleCenter = defaults.display.fileGridTitleCenter,
+                    homeMediaSource = defaults.display.homeMediaSource,
+                    libraryMediaSource = defaults.display.libraryMediaSource,
                 ))
             }
             TvSettingsSection.MOTION -> model.setDisplayPreferences(display.resetMotion())
             TvSettingsSection.PLAYBACK -> {
+                model.setDisplayPreferences(display.copy(autoPlayNext = defaults.display.autoPlayNext))
                 model.setPauseInfoMode(defaults.pauseInfoMode)
                 model.setSeekStep(defaults.seekStepSeconds)
                 model.setControlsTimeout(defaults.controlsTimeoutSeconds)
@@ -159,7 +168,7 @@ internal fun TvPreferencesPanel(
             if (compact) TvToolbarAction("返回分类", Art.drawable.fileway_ic_arrow_back, done)
             Text(section.title, Modifier.weight(1f).semantics { heading() },
                 style = tvTextStyle(21, 29, FontWeight.Medium))
-            TvRibbonAction(::reset, Modifier.preferencePill().focusProperties { down = first; up = top }, quiet = true) {
+            TvRibbonAction(::reset, Modifier.focusProperties { down = first; up = top }, quiet = true) {
                 Icon(painterResource(Art.drawable.fileway_ic_refresh), null, Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("恢复默认", style = MaterialTheme.typography.labelMedium)

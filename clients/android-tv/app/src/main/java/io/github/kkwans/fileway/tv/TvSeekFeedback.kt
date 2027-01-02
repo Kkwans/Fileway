@@ -111,7 +111,7 @@ private fun TvSeekPill(cue: TvSeekCue, duration: Long, compact: Boolean, modifie
     LaunchedEffect(motion) { enter.animateTo(1f, tween(motion.duration(115), easing = TvRibbonEasing)) }
     val surface = if (compact) TvRibbonColors.paper else Color(0xF109171B)
     val ink = if (compact) TvRibbonColors.ink else TvPlayerDesign.text
-    val accent = if (compact) Color(0xFF185B4D) else TvPlayerDesign.accent
+    val accent = if (compact) LocalTvPalette.current.accent else TvPlayerDesign.accent
     val time = tvHudTime(cue.target)
     val percent = cue.percent(duration)
     val label = if (cue.delta < 1_000) "定位" else "${cue.direction} ${cue.jump}"

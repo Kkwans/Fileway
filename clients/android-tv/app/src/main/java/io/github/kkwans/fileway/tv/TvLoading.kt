@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
@@ -121,6 +122,7 @@ private fun TvLoadingPulse(color: Color, phase: FloatState, compact: Boolean = f
 /** Clip and translate a recorded gradient only within the title, never over the poster grid. */
 @Composable
 private fun TvTitleLight(title: Rect, phase: FloatState, measuredTop: Float?) {
+    val titleAccent = LocalTvPalette.current.accent
     Spacer(Modifier.layout { measurable, constraints ->
         val sx = if (measuredTop != null) density else constraints.maxWidth / CONTENT_WIDTH
         val sy = if (measuredTop != null) density else constraints.maxHeight / CONTENT_HEIGHT
@@ -136,9 +138,8 @@ private fun TvTitleLight(title: Rect, phase: FloatState, measuredTop: Float?) {
     }.graphicsLayer {
         translationX = (2f * phase.floatValue - 1f) * size.width
     }.drawWithCache {
-        val accent = Color(0xFF7AD6BE)
-        val clear = accent.copy(alpha = 0f)
-        val light = Brush.horizontalGradient(listOf(clear, accent.copy(alpha = .29f), clear))
+        val clear = titleAccent.copy(alpha = 0f)
+        val light = Brush.horizontalGradient(listOf(clear, titleAccent.copy(alpha = .29f), clear))
         onDrawBehind { drawRect(light) }
     })
 }
@@ -187,9 +188,9 @@ internal fun TvLoadingSkeleton(layout: TvSkeleton, modifier: Modifier = Modifier
     val measuredTop = (safe.contentTop - 16.dp).value.takeIf {
         layout == TvSkeleton.HOME || layout == TvSkeleton.MEDIA_FAVORITES || layout == TvSkeleton.LIBRARY
     }
-    val home = if (layout == TvSkeleton.HOME) cinemaHomeLayout(safe, scale) else null
+    val home = if (layout == TvSkeleton.HOME) cinemaHomeLayout(safe, scale, display.homeColumns) else null
     val homePosters = home?.let { safe.height - safe.vertical - 8.dp - 22.dp * scale - it.posterWidth * 1.5f }
-    val heading = homePosters?.let { it - CinemaHomeLayout.headingGap - 27.dp * scale }
+    val heading = homePosters?.let { it - CinemaHomeLayout.headingGap - 34.dp * scale }
     val actionsTop = if (heading != null && home != null) heading - home.shelfGap - 48.dp else null
     val title = if (actionsTop != null && home != null) {
         val bottom = actionsTop - home.actionGap - (if (home.showPlot) 4.dp + 24.dp * scale else 0.dp)
@@ -263,7 +264,7 @@ internal fun TvLoadingSkeleton(layout: TvSkeleton, modifier: Modifier = Modifier
             }
             TvSkeleton.LIBRARY -> {
                 val cols = if (display.libraryColumns in 4..8) display.libraryColumns
-                else ((safe.contentWidth.value + 16f) / 136f).toInt().coerceIn(4, 7)
+                else ((safe.contentWidth.value + 16f) / 123f).toInt().coerceIn(4, 7)
                 val topOrigin = measuredTop ?: 78f
                 block(0f, topOrigin + 42f, 220f, 34f, 7f)
                 block(0f, topOrigin + 86f, 200f, 18f, 5f)
@@ -386,6 +387,19 @@ internal fun TvLoadingSkeleton(layout: TvSkeleton, modifier: Modifier = Modifier
         val fill = Brush.linearGradient(listOf(vein.copy(alpha = .18f), ghost.copy(alpha = .105f)))
         val shimmerTint = if (dark) Color(0xFFE8FBF5) else Color(0xFF174548)
         val shimmerAlpha = if (dark) .30f else .18f
+        val bandW = (size.width * 0.34f).coerceAtLeast(1f)
+        val slant = size.height * 0.32f
+        val shimmerBrush = Brush.linearGradient(
+            colors = listOf(
+                shimmerTint.copy(alpha = 0f),
+                shimmerTint.copy(alpha = shimmerAlpha * 0.45f),
+                shimmerTint.copy(alpha = shimmerAlpha),
+                shimmerTint.copy(alpha = shimmerAlpha * 0.45f),
+                shimmerTint.copy(alpha = 0f),
+            ),
+            start = Offset.Zero,
+            end = Offset(bandW, slant),
+        )
         val edge = Stroke(.75.dp.toPx())
         onDrawBehind {
             clipRect {
@@ -394,22 +408,11 @@ internal fun TvLoadingSkeleton(layout: TvSkeleton, modifier: Modifier = Modifier
                 drawPath(tiles, vein, alpha = .065f, style = edge)
                 if (!reduced) {
                     val p = tvSweepPosition(shimmerPhase.floatValue)
-                    val bandW = (size.width * 0.34f).coerceAtLeast(1f)
-                    val slant = size.height * 0.32f
                     val startX = -bandW - slant + (size.width + bandW * 2f + slant) * p
-                    val shimmerBrush = Brush.linearGradient(
-                        colors = listOf(
-                            shimmerTint.copy(alpha = 0f),
-                            shimmerTint.copy(alpha = shimmerAlpha * 0.45f),
-                            shimmerTint.copy(alpha = shimmerAlpha),
-                            shimmerTint.copy(alpha = shimmerAlpha * 0.45f),
-                            shimmerTint.copy(alpha = 0f),
-                        ),
-                        start = Offset(startX, 0f),
-                        end = Offset(startX + bandW, slant),
-                    )
                     clipPath(shimmerMask) {
-                        drawRect(shimmerBrush)
+                        translate(left = startX) {
+                            drawRect(shimmerBrush, topLeft = Offset(-startX, 0f), size = size)
+                        }
                     }
                 }
             }
@@ -486,6 +489,19 @@ internal fun TvInlinePosterGridSkeleton(
                 val fill = Brush.linearGradient(listOf(vein.copy(alpha = .18f), ghost.copy(alpha = .105f)))
                 val shimmerTint = if (dark) Color(0xFFE8FBF5) else Color(0xFF174548)
                 val shimmerAlpha = if (dark) .30f else .18f
+                val bandWidth = (size.width * 0.34f).coerceAtLeast(1f)
+                val bandSlant = size.height * 0.32f
+                val shimmerBrush = Brush.linearGradient(
+                    colors = listOf(
+                        shimmerTint.copy(alpha = 0f),
+                        shimmerTint.copy(alpha = shimmerAlpha * 0.45f),
+                        shimmerTint.copy(alpha = shimmerAlpha),
+                        shimmerTint.copy(alpha = shimmerAlpha * 0.45f),
+                        shimmerTint.copy(alpha = 0f),
+                    ),
+                    start = Offset.Zero,
+                    end = Offset(bandWidth, bandSlant),
+                )
                 val edge = Stroke(.75.dp.toPx())
                 onDrawBehind {
                     clipRect {
@@ -494,22 +510,11 @@ internal fun TvInlinePosterGridSkeleton(
                         drawPath(tiles, vein, alpha = .065f, style = edge)
                         if (!reduced) {
                             val p = tvSweepPosition(shimmerPhase.floatValue)
-                            val bandW = (size.width * 0.34f).coerceAtLeast(1f)
-                            val slant = size.height * 0.32f
-                            val startX = -bandW - slant + (size.width + bandW * 2f + slant) * p
-                            val shimmerBrush = Brush.linearGradient(
-                                colors = listOf(
-                                    shimmerTint.copy(alpha = 0f),
-                                    shimmerTint.copy(alpha = shimmerAlpha * 0.45f),
-                                    shimmerTint.copy(alpha = shimmerAlpha),
-                                    shimmerTint.copy(alpha = shimmerAlpha * 0.45f),
-                                    shimmerTint.copy(alpha = 0f),
-                                ),
-                                start = Offset(startX, 0f),
-                                end = Offset(startX + bandW, slant),
-                            )
+                            val startX = -bandWidth - bandSlant + (size.width + bandWidth * 2f + bandSlant) * p
                             clipPath(shimmerMask) {
-                                drawRect(shimmerBrush)
+                                translate(left = startX) {
+                                    drawRect(shimmerBrush, topLeft = Offset(-startX, 0f), size = size)
+                                }
                             }
                         }
                     }

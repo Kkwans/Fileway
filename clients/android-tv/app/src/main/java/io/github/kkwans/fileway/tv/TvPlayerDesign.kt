@@ -34,15 +34,20 @@ import kotlinx.coroutines.delay
 internal object TvPlayerDesign {
     val surface = Color(0xF00B171A)
     val raised = Color(0xFF26383B)
-    val selected = Color(0xFF304844)
+    val selected: Color
+        @Composable @ReadOnlyComposable get() = TvRibbonColors.palette(true, LocalTvDisplay.current.focusAccent).selected
     val text = Color(0xFFF7F9F8)
     val secondary = Color(0xFFBCC9C9)
     val muted = Color(0xFFA3B6B5)
-    val accent = Color(0xFFCBF2DF)
+    val accent: Color
+        @Composable @ReadOnlyComposable get() = TvRibbonColors.palette(true, LocalTvDisplay.current.focusAccent).accent
     val feedback = Color(0xE8071516)
     val divider = Color(0xFF33474A)
     val outline = Color(0xFF9CB4B2)
-    val focus = Color(0xFFF7F9F8)
+    val focus: Color
+        @Composable @ReadOnlyComposable get() = TvRibbonColors.palette(true, LocalTvDisplay.current.focusAccent).focus
+    val onAccent: Color
+        @Composable @ReadOnlyComposable get() = TvRibbonColors.palette(true, LocalTvDisplay.current.focusAccent).onAccent
 }
 
 @Composable internal fun playerFocusColor(focused: Boolean): Color = animateColorAsState(
@@ -113,7 +118,7 @@ internal fun tvPlayOpticalOffset(iconSize: Dp): Dp = iconSize * 0.021f
     @Suppress("UNUSED_PARAMETER") val unused = pauseIcon
     Button(onClick = resume, interactionSource = interaction,
         modifier = modifier.size(72.dp).border(if (focused) 2.dp else 1.25.dp,
-            if (focused) TvPlayerDesign.accent else Color.White.copy(alpha = .32f), CircleShape)
+            if (focused) TvPlayerDesign.focus else Color.White.copy(alpha = .32f), CircleShape)
             .tvTouch(resume, interaction = interaction)
             .semantics { contentDescription = if (pending) "正在恢复播放" else "继续播放" },
         contentPadding = PaddingValues(0.dp), shape = ButtonDefaults.shape(CircleShape),

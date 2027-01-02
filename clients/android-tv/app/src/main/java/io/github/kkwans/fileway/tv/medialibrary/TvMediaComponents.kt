@@ -190,10 +190,10 @@ internal fun MediaAction(
     }
 }
 
-internal enum class MediaArtworkStyle(val gap: Dp, val separation: Color, val ring: Color) {
-    Home(1.5.dp, Color(0xFF0A1012), Color(0xFFDDFFF1)),
-    Library(2.dp, Color(0xFF14201E), Color(0xFFD3FCE9)),
-    Detail(2.dp, Color(0xFF091113), Color(0xFFDDFFF1)),
+internal enum class MediaArtworkStyle(val gap: Dp, val separation: Color) {
+    Home(1.5.dp, Color(0xFF0A1012)),
+    Library(2.dp, Color(0xFF14201E)),
+    Detail(2.dp, Color(0xFF091113)),
 }
 
 @Composable
@@ -241,8 +241,8 @@ internal fun MediaSurface(
     } else {
         val scale = animateFloatAsState(
             targetValue = when {
-                highlighted && !pressed -> motion.focusScale.coerceAtLeast(if (motion.lite) 1f else 1.04f)
-                highlighted && pressed -> .98f
+                highlighted && !pressed -> motion.focusScale
+                highlighted && pressed && !motion.reduced -> .98f
                 else -> 1f
             },
             animationSpec = if (motion.lite) tween(motion.duration(if (pressed) 80 else 130), easing = TvRibbonEasing)
@@ -262,15 +262,16 @@ internal fun MediaSurface(
             .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
             .drawBehind {
                 if (ringAlpha > 0.01f) {
+                    val ringColor = colors.focus.copy(alpha = ringAlpha)
                     fun frame(outset: Dp, color: Color) {
                         val d = outset.toPx()
                         drawRoundRect(color, Offset(-d, -d), Size(size.width + 2 * d, size.height + 2 * d),
                             CornerRadius(MediaLayout.radius.toPx() + d))
                     }
                     if (highlighted) {
-                        frame(4.dp, artworkStyle.ring.copy(alpha = ringAlpha))
+                        frame(3.5.dp, ringColor)
                         frame(artworkStyle.gap, artworkStyle.separation.copy(alpha = ringAlpha))
-                    } else frame(1.5.dp, artworkStyle.ring.copy(alpha = ringAlpha))
+                    } else frame(1.5.dp, ringColor)
                 }
             }
     }

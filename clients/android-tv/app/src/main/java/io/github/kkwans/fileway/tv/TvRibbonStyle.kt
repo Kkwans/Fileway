@@ -88,7 +88,7 @@ internal object TvRibbonColors {
                 TvFocusAccent.JADE -> Triple(0xFF1A6B4AL, 0xFF185E42L, 0xFFCFE8DBL)
                 TvFocusAccent.WISTERIA -> Triple(0xFF4F3E8CL, 0xFF473780L, 0xFFE2DCF5L)
             }
-            light.copy(focus = Color(fHex), accent = Color(aHex), selected = Color(sHex))
+            light.copy(focus = Color(fHex), accent = Color(aHex), selected = Color(sHex), play = Color(fHex))
         }
     }
 }
@@ -221,16 +221,7 @@ internal fun TvRibbonAction(
         Row(Modifier.align(Alignment.Center).then(geometry)
             .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
             .drawBehind {
-                if (focused && active && primary && dark) {
-                    val baseRadius = if (iconLabel != null && quiet) size.height / 2 else 10.dp.toPx()
-                    fun halo(outset: Float, color: Color) {
-                        drawRoundRect(color, Offset(-outset, -outset),
-                            Size(size.width + 2 * outset, size.height + 2 * outset),
-                            CornerRadius(baseRadius + outset))
-                    }
-                    halo(3.dp.toPx(), focusColor)
-                    halo(1.5.dp.toPx(), TvRibbonColors.ink)
-                }
+                // Single crisp focus border is drawn below; avoid concentric double halo.
             }
             .clip(buttonShape)
             .background(fill, buttonShape)
@@ -257,7 +248,7 @@ internal fun TvRibbonAction(
                     drawLine(edgeColor, Offset(fillW, 0f), Offset(fillW, size.height), strokeWidth = 1.dp.toPx())
                 }
             }
-            .border(if (focused) 2.dp else if (primary && dark) 1.dp else .75.dp, edge, buttonShape)
+            .border(if (focused && active) 2.dp else if (primary && dark) 1.dp else .75.dp, edge, buttonShape)
             .then(if (iconLabel == null) Modifier.padding(horizontal = if (quiet) 12.dp else 17.dp, vertical = 6.dp) else Modifier),
             horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
         ) {

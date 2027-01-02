@@ -41,6 +41,9 @@ import androidx.tv.material3.Text
 import io.github.kkwans.fileway.tv.LocalTvInteractive
 import io.github.kkwans.fileway.design.R as Art
 
+private val DolbyVisionRegex = Regex("(?i)(?:^|[^a-z0-9])(dolby[ ._-]?vision|dovi|dv|杜比视界)(?:[^a-z0-9]|$)")
+private val HdrRegex = Regex("(?i)(?:^|[^a-z0-9])hdr(?:[^a-z0-9]|$)")
+
 /** A separate Dialog window traps focus/input, including the existing phone remote gateway.
  * Selection is local until confirmation; no source switch or playback happens during focus movement. */
 @Composable
@@ -305,10 +308,10 @@ private fun MediaSourceRow(
                             specText.contains("720", true) -> add("720P" to Color(0xFF78909C))
                         }
                         when {
-                            specText.contains("DV", true) || specText.contains("杜比视界", true) || specText.contains("Dolby Vision", true) ->
+                            DolbyVisionRegex.containsMatchIn(specText) ->
                                 add("Dolby Vision" to Color(0xFFE5B85C))
                             specText.contains("HDR10+", true) -> add("HDR10+" to Color(0xFFE5B85C))
-                            specText.contains("HDR", true) -> add("HDR" to Color(0xFFE5B85C))
+                            HdrRegex.containsMatchIn(specText) -> add("HDR" to Color(0xFFE5B85C))
                         }
                         when {
                             specText.contains("x265", true) || specText.contains("hevc", true) || specText.contains("h265", true) ->

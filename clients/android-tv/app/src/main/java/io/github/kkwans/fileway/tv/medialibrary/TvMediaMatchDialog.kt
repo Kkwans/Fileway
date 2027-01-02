@@ -335,7 +335,7 @@ internal fun TvMediaMatchDialog(
                                 Row(
                                     Modifier.fillMaxWidth()
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(if (focused) Color(0x2A60C6B2) else Color(0x14FFFFFF))
+                                        .background(if (focused) colors.selected else Color(0x14FFFFFF))
                                         .border(
                                             if (focused) 2.dp else .75.dp,
                                             if (focused) colors.focus else Color.White.copy(alpha = .12f),

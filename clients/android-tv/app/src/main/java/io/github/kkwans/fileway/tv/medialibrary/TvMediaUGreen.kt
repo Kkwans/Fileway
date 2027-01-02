@@ -452,11 +452,18 @@ internal fun TvMediaUGreenScreen(
 
     LaunchedEffect(repository, homeMode) {
         loading = true
+        var readOnlySession = false
         when (val result = repository.ugreenConnection()) {
             is MediaReadResult.Success -> connection = result.value
-            is MediaReadResult.Failure -> error = "无法读取绿联连接配置。"
+            is MediaReadResult.Failure -> {
+                if (result.error.status == 403) {
+                    readOnlySession = true
+                } else {
+                    error = "无法读取绿联连接配置。"
+                }
+            }
         }
-        if (connection?.configured == true) loadLibraries() else {
+        if (connection?.configured == true || readOnlySession) loadLibraries() else {
             loading = false
             if (homeMode) onHomeReady?.invoke()
         }

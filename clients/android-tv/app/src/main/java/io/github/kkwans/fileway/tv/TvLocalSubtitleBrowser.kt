@@ -184,7 +184,7 @@ internal fun TvSubtitleBrowserGrid(
             val baseCols = if (maxWidth >= 780.dp * scale) 3 else 2
             if (tiles.isEmpty()) baseCols else {
                 val style = tvTextStyle(13.5f, 18f, FontWeight.Medium)
-                val widths = tiles.map { tile ->
+                val widths = tiles.take(24).map { tile ->
                     with(density) {
                         textMeasurer.measure(androidx.compose.ui.text.AnnotatedString(tile.title), style, softWrap = false, maxLines = 1).size.width.toDp()
                     }
@@ -362,7 +362,7 @@ private fun SubtitleGridTile(tile: TvSubtitleTile, modifier: Modifier) {
                 else -> Color(0x3D101F23)
             },
             contentColor = TvPlayerDesign.text,
-            focusedContainerColor = Color(0xFF1A3633),
+            focusedContainerColor = TvPlayerDesign.selected,
             focusedContentColor = TvPlayerDesign.text,
             disabledContainerColor = Color(0x20101F23),
             disabledContentColor = TvPlayerDesign.muted,
@@ -578,7 +578,7 @@ private fun TvLocalMenuOptionCard(
         colors = ClickableSurfaceDefaults.colors(
             containerColor = if (hovered) Color(0x52172B2E) else Color(0x45101F23),
             contentColor = TvPlayerDesign.text,
-            focusedContainerColor = Color(0xFF1A3633),
+            focusedContainerColor = TvPlayerDesign.selected,
             focusedContentColor = TvPlayerDesign.text,
             disabledContainerColor = Color(0x22101F23),
             disabledContentColor = TvPlayerDesign.muted,

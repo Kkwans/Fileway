@@ -559,7 +559,7 @@ internal fun TvPhotoScreen(
                     val cardBg = if (dark) {
                         if (isFocused) Color(0xFF213640) else Color(0xFF14232A)
                     } else {
-                        if (isFocused) Color(0xFFEAF3F1) else Color.White
+                        if (isFocused) LocalTvPalette.current.selected else Color.White
                     }
                     val cardBorder = if (isFocused) palette.focus else {
                         if (dark) Color.White.copy(alpha = .10f) else Color(0xFF38515D).copy(alpha = .14f)

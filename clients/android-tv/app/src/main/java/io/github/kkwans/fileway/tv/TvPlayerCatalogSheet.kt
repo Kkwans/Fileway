@@ -282,6 +282,17 @@ private fun CatalogStatus(
 internal enum class TvSpecTone { RESOLUTION_4K, RESOLUTION_HD, HDR_DV, HDR_WARM, SDR, ORIGIN, CODEC, ACTIVE }
 internal data class TvSpecBadge(val label: String, val tone: TvSpecTone)
 
+private val Spec4kRegex = Regex("(?i)(?:^|[^0-9])(2160p|4k|uhd)(?:[^0-9a-z]|$)")
+private val Spec2kRegex = Regex("(?i)(?:^|[^0-9])(1440p|2k)(?:[^0-9a-z]|$)")
+private val Spec1080Regex = Regex("(?i)(?:^|[^0-9])1080[pi](?:[^0-9a-z]|$)")
+private val Spec720Regex = Regex("(?i)(?:^|[^0-9])720p(?:[^0-9a-z]|$)")
+private val SpecDvRegex = Regex("(?i)(?:^|[^a-z0-9])(dolby[ ._-]?vision|dovi|dv)(?:[^a-z0-9]|$)")
+private val SpecHlgRegex = Regex("(?i)(?:^|[^a-z0-9])hlg(?:[^a-z0-9]|$)")
+private val SpecHdrRegex = Regex("(?i)(?:^|[^a-z0-9])hdr(?:[^a-z0-9]|$)")
+private val SpecHevcRegex = Regex("(?i)(hevc|h\\.?265|x265)")
+private val SpecAvcRegex = Regex("(?i)(avc|h\\.?264|x264)")
+private val SpecAv1Regex = Regex("(?i)(?:^|[^a-z0-9])av1(?:[^a-z0-9]|$)")
+
 internal fun tvSourceSpecBadges(
     source: MediaCatalogVariant,
     isCurrent: Boolean,
@@ -322,10 +333,10 @@ internal fun tvSourceSpecBadges(
             player.width >= 1200 || player.height >= 700 -> "720P"
             else -> "${player.width}×${player.height}"
         }
-        Regex("(?i)(?:^|[^0-9])(2160p|4k|uhd)(?:[^0-9a-z]|$)").containsMatchIn(lower) -> "4K"
-        Regex("(?i)(?:^|[^0-9])(1440p|2k)(?:[^0-9a-z]|$)").containsMatchIn(lower) -> "2K"
-        Regex("(?i)(?:^|[^0-9])1080[pi](?:[^0-9a-z]|$)").containsMatchIn(lower) -> "1080P"
-        Regex("(?i)(?:^|[^0-9])720p(?:[^0-9a-z]|$)").containsMatchIn(lower) -> "720P"
+        Spec4kRegex.containsMatchIn(lower) -> "4K"
+        Spec2kRegex.containsMatchIn(lower) -> "2K"
+        Spec1080Regex.containsMatchIn(lower) -> "1080P"
+        Spec720Regex.containsMatchIn(lower) -> "720P"
         else -> null
     }
     if (resLabel != null) {
@@ -340,11 +351,11 @@ internal fun tvSourceSpecBadges(
         playerDr == "pq" || playerDr.contains("hdr10") -> add("HDR10", TvSpecTone.HDR_WARM)
         playerDr == "hlg" -> add("HLG", TvSpecTone.HDR_WARM)
         playerDr == "sdr" -> add("SDR", TvSpecTone.SDR)
-        Regex("(?i)(?:^|[^a-z0-9])(dolby[ ._-]?vision|dovi|dv)(?:[^a-z0-9]|$)").containsMatchIn(lower) -> add("Dolby Vision", TvSpecTone.HDR_DV)
+        SpecDvRegex.containsMatchIn(lower) -> add("Dolby Vision", TvSpecTone.HDR_DV)
         lower.contains("hdr10+") -> add("HDR10+", TvSpecTone.HDR_WARM)
         lower.contains("hdr10") -> add("HDR10", TvSpecTone.HDR_WARM)
-        Regex("(?i)(?:^|[^a-z0-9])hlg(?:[^a-z0-9]|$)").containsMatchIn(lower) -> add("HLG", TvSpecTone.HDR_WARM)
-        Regex("(?i)(?:^|[^a-z0-9])hdr(?:[^a-z0-9]|$)").containsMatchIn(lower) -> add("HDR", TvSpecTone.HDR_WARM)
+        SpecHlgRegex.containsMatchIn(lower) -> add("HLG", TvSpecTone.HDR_WARM)
+        SpecHdrRegex.containsMatchIn(lower) -> add("HDR", TvSpecTone.HDR_WARM)
         isCurrent -> add("SDR", TvSpecTone.SDR)
     }
 
@@ -355,9 +366,9 @@ internal fun tvSourceSpecBadges(
         pCodec.contains("hevc") || pCodec.contains("h265") || pCodec.contains("h.265") -> codecBadges += "HEVC"
         pCodec.contains("avc") || pCodec.contains("h264") || pCodec.contains("h.264") -> codecBadges += "H.264"
         pCodec.contains("av01") || pCodec.contains("av1") -> codecBadges += "AV1"
-        Regex("(?i)(hevc|h\\.?265|x265)").containsMatchIn(lower) -> codecBadges += "HEVC"
-        Regex("(?i)(avc|h\\.?264|x264)").containsMatchIn(lower) -> codecBadges += "H.264"
-        Regex("(?i)(?:^|[^a-z0-9])av1(?:[^a-z0-9]|$)").containsMatchIn(lower) -> codecBadges += "AV1"
+        SpecHevcRegex.containsMatchIn(lower) -> codecBadges += "HEVC"
+        SpecAvcRegex.containsMatchIn(lower) -> codecBadges += "H.264"
+        SpecAv1Regex.containsMatchIn(lower) -> codecBadges += "AV1"
     }
     when {
         lower.contains("10bit") || lower.contains("10-bit") -> codecBadges += "10-bit"
@@ -377,9 +388,9 @@ private fun TvSpecBadgePill(badge: TvSpecBadge) {
         TvSpecTone.HDR_DV -> Triple(Color(0x33A78BFA), Color(0x78A78BFA), Color(0xFFD6C8FF))
         TvSpecTone.HDR_WARM -> Triple(Color(0x33FB923C), Color(0x78FB923C), Color(0xFFFED0A8))
         TvSpecTone.SDR -> Triple(Color(0x22FFFFFF), Color(0x38FFFFFF), Color(0xFFD1DCDB))
-        TvSpecTone.ORIGIN -> Triple(Color(0x22164E4A), Color(0x5575D6BD), Color(0xFFA9E9D8))
+        TvSpecTone.ORIGIN -> Triple(Color(0x26FFFFFF), Color(0x45FFFFFF), TvPlayerDesign.text.copy(alpha = .92f))
         TvSpecTone.CODEC -> Triple(Color(0x1EFFFFFF), Color(0x2EFFFFFF), Color(0xFFD3DFDE))
-        TvSpecTone.ACTIVE -> Triple(Color(0x3875E8C7), Color(0x9975E8C7), TvPlayerDesign.accent)
+        TvSpecTone.ACTIVE -> Triple(TvPlayerDesign.accent.copy(alpha = .22f), TvPlayerDesign.accent.copy(alpha = .60f), TvPlayerDesign.accent)
     }
     val shape = RoundedCornerShape(6.dp)
     Box(
@@ -449,9 +460,9 @@ private fun TvSourceSpecCard(
         colors = ClickableSurfaceDefaults.colors(
             containerColor = bg,
             contentColor = TvPlayerDesign.text,
-            focusedContainerColor = Color(0xFF1A3633),
+            focusedContainerColor = TvPlayerDesign.selected,
             focusedContentColor = TvPlayerDesign.text,
-            pressedContainerColor = Color(0xFF234743),
+            pressedContainerColor = TvPlayerDesign.raised,
             pressedContentColor = TvPlayerDesign.text,
             disabledContainerColor = Color(0x360C1618),
             disabledContentColor = TvPlayerDesign.muted,
@@ -743,7 +754,7 @@ private fun EpisodeStrip(
                 val target = focus?.target(episode.ref.itemId, enterStrip && enabled && index == preferred) ?: Modifier
                 var focused by remember { mutableStateOf(false) }
                 Column(Modifier.width(width), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    MediaSurface({ if (current) onBack() else catalog.selectEpisode(episode) },
+                    MediaSurface({ if (current) onBack() else { if (!compact) onBack(); catalog.selectEpisode(episode) } },
                         target.fillMaxWidth().then(if (numbers) Modifier.heightIn(min = 62.dp) else Modifier.aspectRatio(16f / 9f))
                             .onFocusChanged {
                                 focused = it.isFocused

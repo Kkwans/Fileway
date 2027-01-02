@@ -225,12 +225,15 @@ private const val PanelBackKey = "header/back"
 private const val PanelCloseKey = "header/close"
 // Static neutral translucency: readable against bright footage without a live blur.
 internal val PanelSurface = Color(0xFC10191C)
-internal val PanelFocus = Color(0xFFC4EDDE)
-internal val PanelInk = Color(0xFF101D20)
+internal val PanelFocus: Color
+    @Composable @ReadOnlyComposable get() = TvPlayerDesign.focus
+internal val PanelInk: Color
+    @Composable @ReadOnlyComposable get() = TvPlayerDesign.onAccent
 internal val PanelShape = RoundedCornerShape(20.dp)
-internal val PanelOutline = TvPlayerDesign.focus
+internal val PanelOutline: Color
+    @Composable @ReadOnlyComposable get() = TvPlayerDesign.focus
 private val PanelTabShape = RoundedCornerShape(12.dp)
-private val PanelWash = Brush.linearGradient(listOf(Color(0x164D897C), Color.Transparent))
+private val PanelWash = Brush.linearGradient(listOf(Color(0x14FFFFFF), Color.Transparent))
 private val PanelScrim = Brush.verticalGradient(0f to Color.Transparent, .35f to Color.Black.copy(alpha = .22f),
     1f to Color.Black.copy(alpha = .62f))
 
@@ -982,6 +985,8 @@ internal object FullRowVisibility : BringIntoViewSpec {
     val trackInset = if (expandTrack) 12.dp else 10.dp
     val trackShape = TvShape
     @Composable fun Track(trackWidth: Modifier) {
+        val trackBg = if (focused) PanelInk.copy(alpha = .25f) else Color.White.copy(alpha = .22f)
+        val trackFg = if (focused) PanelInk else TvPlayerDesign.accent
         Canvas(
             modifier.then(trackWidth).height(trackHeight)
                 .onFocusChanged {
@@ -1068,8 +1073,8 @@ internal object FullRowVisibility : BringIntoViewSpec {
                 .focusable().padding(horizontal = trackInset),
         ) {
             drawMediaProgressTrack((shown - range.start) / span,
-                if (focused) PanelInk.copy(alpha = .25f) else Color.White.copy(alpha = .22f),
-                if (focused) PanelInk else TvPlayerDesign.accent,
+                trackBg,
+                trackFg,
                 thickness = if (focused) 4.dp else 3.dp, thumbRadius = if (focused || dragging) 6.dp else 4.dp)
         }
     }

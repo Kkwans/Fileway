@@ -223,7 +223,7 @@ internal fun TvPersonalScreen(
                                 Text(tail, style = tvTextStyle(14, 20))
                             } else {
                                 val cardBg = when {
-                                    !dark -> if (itemFocused) Color(0xFFEAF3F1) else Color.White
+                                    !dark -> if (itemFocused) LocalTvPalette.current.selected else Color.White
                                     itemFocused -> Color(0xFF213640)
                                     else -> Color(0xFF14232A)
                                 }

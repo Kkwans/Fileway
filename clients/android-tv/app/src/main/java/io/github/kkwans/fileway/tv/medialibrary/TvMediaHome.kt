@@ -655,12 +655,12 @@ private fun CinemaHome(
                                     }
                                     .clip(CircleShape)
                                     .background(when {
-                                        tabFocused -> PanelFocus
+                                        tabFocused -> colors.focus
                                         isCurrent -> colors.accent.copy(alpha = .20f)
                                         else -> androidx.compose.ui.graphics.Color.Transparent
                                     })
                                     .then(when {
-                                        tabFocused -> Modifier.border(1.5.dp, PanelFocus, CircleShape)
+                                        tabFocused -> Modifier.border(1.5.dp, colors.focus, CircleShape)
                                         isCurrent -> Modifier.border(.75.dp, colors.accent.copy(alpha = .55f), CircleShape)
                                         else -> Modifier
                                     })
@@ -679,7 +679,7 @@ private fun CinemaHome(
                                     style = tvTextStyle(if (isCurrent || tabFocused) 13.5f else 13f, 17f,
                                         if (isCurrent || tabFocused) FontWeight.Medium else FontWeight.Normal),
                                     color = when {
-                                        tabFocused -> PanelInk
+                                        tabFocused -> colors.onAccent
                                         isCurrent -> colors.accent
                                         else -> colors.secondary.copy(alpha = .78f)
                                     },
@@ -721,8 +721,9 @@ private fun CinemaHome(
                 }
             }
             Spacer(Modifier.height(CinemaHomeLayout.headingGap))
-            Row(horizontalArrangement = Arrangement.spacedBy(CinemaHomeLayout.posterGap)) {
-                for (i in first until minOf(first + columns, count)) key(band.origin, band.keyAt(i)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(CinemaHomeLayout.posterGap)) {
+                val visibleCount = minOf(columns, count - first).coerceAtLeast(0)
+                for (i in first until first + visibleCount) key(band.origin, band.keyAt(i)) {
                     val entry = band.resume.getOrNull(i)
                     val work = shelf.items[i]
                     val target = TvMediaFocusTarget(band.keyAt(i), band.origin)
@@ -731,9 +732,10 @@ private fun CinemaHome(
                         mountedCards[target] = requester
                         onDispose { if (mountedCards[target] === requester) mountedCards.remove(target) }
                     }
+                    Box(Modifier.weight(1f)) {
                     CinemaTile(work, imageLoader, cardWidth, entry, library = false, picked = i == index, home = true,
                         onHold = { hold(target) },
-                        modifier = Modifier.focusRequester(requester)
+                        modifier = Modifier.fillMaxWidth().focusRequester(requester)
                             .onFocusChanged {
                                 if (it.isFocused && (input.pending == null || input.pending == target)) {
                                     focusZone = CinemaHomeZone.CARD
@@ -748,6 +750,10 @@ private fun CinemaHome(
                         input.cancel()
                         activate(target)
                     }
+                    }
+                }
+                if (visibleCount < columns) {
+                    repeat(columns - visibleCount) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }

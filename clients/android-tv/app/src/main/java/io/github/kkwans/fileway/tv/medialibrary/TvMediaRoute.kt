@@ -85,9 +85,11 @@ import java.util.Locale
     val display = LocalTvDisplay.current
     var ugreenAvailable by remember(repository) { mutableStateOf(false) }
     var ugreenChecked by remember(repository) { mutableStateOf(false) }
-    LaunchedEffect(repository) {
-        ugreenAvailable = repository.ugreenLibraries() is MediaReadResult.Success
-        ugreenChecked = true
+    LaunchedEffect(repository, display.homeMediaSource, display.libraryMediaSource, destination) {
+        if (!ugreenAvailable || !ugreenChecked) {
+            ugreenAvailable = repository.ugreenLibraries() is MediaReadResult.Success
+            ugreenChecked = true
+        }
     }
     var librarySource by remember(display.libraryMediaSource, ugreenAvailable) {
         mutableStateOf(

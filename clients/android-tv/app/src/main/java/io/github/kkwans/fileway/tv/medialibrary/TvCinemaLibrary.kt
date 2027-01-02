@@ -1,9 +1,11 @@
 package io.github.kkwans.fileway.tv.medialibrary
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -20,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.*
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.platform.LocalDensity
@@ -797,14 +800,27 @@ internal fun CinemaLibrary(
     }
     if (sorting && onSort != null) {
         fun close() { sorting = false }
+        val overlaySpec = LocalTvDisplay.current.resolvedOverlaySpec()
         Dialog(onDismissRequest = ::close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            io.github.kkwans.fileway.tv.TvApplyDialogBlur(overlaySpec.blurDp)
             TvRemoteDialogKeys(::close)
             val first = remember { FocusRequester() }
             LaunchedEffect(Unit) { withFrameNanos { }; runCatching { first.requestFocus() } }
-            Box(Modifier.fillMaxSize().padding(horizontal = layout.horizontal, vertical = layout.vertical),
-                contentAlignment = Alignment.CenterEnd) {
-                Column(Modifier.width(269.dp).background(colors.surface, RoundedCornerShape(19.dp)).padding(22.dp)
-                    .verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Box(
+                Modifier.fillMaxSize()
+                    .background(Color(0xFF03090C).copy(alpha = overlaySpec.scrimAlpha))
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = ::close)
+                    .padding(horizontal = layout.horizontal, vertical = layout.vertical),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                Column(
+                    Modifier.width(269.dp)
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                        .tvOverlayGlassSurface(colors.surface, RoundedCornerShape(19.dp), overlaySpec)
+                        .padding(22.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     Text("排序方式", Modifier.padding(bottom = 10.dp), style = MediaType.pageTitle, color = colors.text)
                     val checked = sort.indexOfFirst { it.id == selectedSort }.coerceAtLeast(0)
                     sort.forEachIndexed { i, option ->

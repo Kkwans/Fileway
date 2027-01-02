@@ -58,6 +58,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -229,7 +230,8 @@ fun TvMediaDetail(
             TvLoadingSkeleton(TvSkeleton.DETAIL, Modifier.fillMaxSize())
             return@Box
         }
-        if (scrollState.firstVisibleItemIndex == 0) {
+        val showBackdrop by remember(scrollState) { derivedStateOf { scrollState.firstVisibleItemIndex == 0 } }
+        if (showBackdrop) {
             val framePreview: (@Composable BoxScope.() -> Unit)? = if (item.backdrop == null && item.poster == null && fallbackBackdrop != null) {
                 {
                     androidx.compose.foundation.Image(
@@ -465,8 +467,8 @@ fun TvMediaDetail(
                                     fileInfo.specTags.forEach { tag ->
                                         Box(
                                             Modifier.clip(RoundedCornerShape(6.dp))
-                                                .background(Color(0x2860C6B2))
-                                                .border(.75.dp, Color(0x5560C6B2), RoundedCornerShape(6.dp))
+                                                .background(colors.accent.copy(alpha = .16f))
+                                                .border(.75.dp, colors.accent.copy(alpha = .35f), RoundedCornerShape(6.dp))
                                                 .padding(horizontal = 8.dp, vertical = 3.dp),
                                         ) {
                                             Text(tag, style = tvTextStyle(12, 16, FontWeight.Medium), color = colors.accent)
@@ -778,13 +780,14 @@ private fun TvCreditCard(person: TvMediaPerson, imageLoader: ImageLoader, circle
     val interaction = remember { MutableInteractionSource() }
     val cardFocused by interaction.collectIsFocusedAsState()
     val scale = androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (cardFocused && !motion.lite) 1.06f else 1f,
+        targetValue = if (cardFocused && !motion.lite) motion.focusScale else 1f,
         animationSpec = if (motion.lite) androidx.compose.animation.core.tween(motion.duration(90))
         else androidx.compose.animation.core.spring(dampingRatio = .74f, stiffness = 460f),
         label = "credit-avatar-scale",
     )
     Column(
         modifier
+            .zIndex(if (cardFocused) 1f else 0f)
             .focusProperties { canFocus = true }
             .clickable(interactionSource = interaction, indication = null) {
                 focus?.onOpen?.invoke(person.id, "person")
@@ -923,14 +926,15 @@ private fun DetailTechTags(tags: List<String>, onClick: () -> Unit) {
 @Composable
 private fun DetailPortrait(person: TvMediaPerson, imageLoader: ImageLoader, onPerson: ((String) -> Unit)?,
     width: Dp, circleAvatar: Boolean, onFocused: () -> Unit) {
+    val colors = LocalMediaColors.current
     val focus = LocalTvMediaFocusBinding.current
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     val hovered by source.collectIsHoveredAsState()
     val interactive = LocalTvInteractive.current && onPerson != null
     val ring = when {
-        interactive && focused -> Color(0xFFDDFFF1)
-        interactive && hovered -> TvRibbonColors.secondary.copy(alpha = .6f)
+        interactive && focused -> colors.focus
+        interactive && hovered -> colors.secondary.copy(alpha = .6f)
         else -> Color.Transparent
     }
     val innerShape = if (circleAvatar) CircleShape else RoundedCornerShape(10.dp)

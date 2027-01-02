@@ -83,7 +83,7 @@ internal fun TvEpisodeCover(
         }
         if (badge != null) Text(badge,
             Modifier.padding(7.dp).background(Color(0xE00A1719), EpisodeBadgeShape).padding(horizontal = 7.dp, vertical = 2.dp),
-            style = MediaType.badge, color = if (episode.canPlay) TvRibbonColors.accent else TvRibbonColors.text,
+            style = MediaType.badge, color = if (episode.canPlay) LocalMediaColors.current.accent else TvRibbonColors.text,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

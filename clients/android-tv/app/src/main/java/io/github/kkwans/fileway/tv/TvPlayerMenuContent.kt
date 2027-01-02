@@ -256,9 +256,9 @@ private val PlayerCardBorder = Color.White.copy(alpha = .09f)
                 colors = ClickableSurfaceDefaults.colors(
                     containerColor = if (hovered) Color(0x66172B2E) else Color(0x52101F23),
                     contentColor = TvPlayerDesign.text,
-                    focusedContainerColor = Color(0xFF1A3633),
+                    focusedContainerColor = TvPlayerDesign.selected,
                     focusedContentColor = TvPlayerDesign.text,
-                    pressedContainerColor = Color(0xFF234743),
+                    pressedContainerColor = TvPlayerDesign.raised,
                     pressedContentColor = TvPlayerDesign.text,
                 ),
             ) {
@@ -1314,7 +1314,7 @@ private fun TvSpeedEditor(
         scale = ButtonDefaults.scale(focusedScale = 1f), border = ButtonDefaults.border(focusedBorder = Border.None),
         colors = ButtonDefaults.colors(
             containerColor = when { hovered -> TvPlayerDesign.raised; row.selected -> TvPlayerDesign.selected; else -> Color(0x38121E22) },
-            focusedContainerColor = TvPlayerDesign.raised, pressedContainerColor = Color(0xFF28413D),
+            focusedContainerColor = TvPlayerDesign.raised, pressedContainerColor = TvPlayerDesign.raised,
             contentColor = TvPlayerDesign.text, focusedContentColor = TvPlayerDesign.text)) {
         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1522,7 +1522,7 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
         val split = maxWidth >= 700.dp * scale
-        val needsScroll = !split || maxHeight < 186.dp * scale
+        val needsScroll = !split || maxHeight < 180.dp * scale
         val cardShape = RoundedCornerShape(14.dp)
 
         @Composable fun SegmentedRow(row: SettingRow, isFirstRow: Boolean, isLastRow: Boolean,
@@ -1532,7 +1532,7 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
                 Text(row.label, Modifier.width(68.dp * scale),
                     style = tvTextStyle(13.5f, 18f, FontWeight.Medium), color = TvPlayerDesign.text, maxLines = 1)
                 Row(
-                    Modifier.weight(1f).heightIn(min = 38.dp)
+                    Modifier.weight(1f).height((31.dp * scale).coerceAtLeast(31.dp))
                         .clip(RoundedCornerShape(8.dp))
                         .background(Color(0x550A1316))
                         .border(.75.dp, Color.White.copy(alpha = .08f), RoundedCornerShape(8.dp))
@@ -1568,8 +1568,8 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
                     .clip(cardShape)
                     .background(Color(0x45122024))
                     .border(.75.dp, Color.White.copy(alpha = .09f), cardShape)
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalArrangement = if (needsScroll) Arrangement.spacedBy(6.dp) else Arrangement.SpaceBetween,
             ) {
                 Text("画面与播放", style = tvTextStyle(12f, 16f, FontWeight.Medium), color = TvPlayerDesign.accent.copy(alpha = .85f))
                 pictureRows.forEachIndexed { idx, row ->
@@ -1584,8 +1584,8 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
                     .clip(cardShape)
                     .background(Color(0x45122024))
                     .border(.75.dp, Color.White.copy(alpha = .09f), cardShape)
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalArrangement = if (needsScroll) Arrangement.spacedBy(6.dp) else Arrangement.SpaceBetween,
             ) {
                 Text("常驻读数", style = tvTextStyle(12f, 16f, FontWeight.Medium), color = TvPlayerDesign.accent.copy(alpha = .85f))
                 readoutRows.forEachIndexed { idx, row ->
@@ -1748,7 +1748,7 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
         scale = ButtonDefaults.scale(focusedScale = 1f), border = ButtonDefaults.border(focusedBorder = Border.None),
         colors = ButtonDefaults.colors(
             containerColor = if (hovered) TvPlayerDesign.raised else Color.Transparent,
-            focusedContainerColor = TvPlayerDesign.selected, pressedContainerColor = Color(0xFF405D57),
+            focusedContainerColor = TvPlayerDesign.selected, pressedContainerColor = TvPlayerDesign.raised,
             contentColor = TvPlayerDesign.text, focusedContentColor = TvPlayerDesign.text,
             pressedContentColor = TvPlayerDesign.text,
         ),
@@ -2132,6 +2132,7 @@ internal fun tvAudioInfo(state: TvMediaState, player: PlayerState): String? {
         }
         val maxScroll = scroll.maxValue
         if (maxScroll in 1 until Int.MAX_VALUE || focused) {
+            val thumbColor = if (focused) TvPlayerDesign.focus else TvPlayerDesign.outline
             Canvas(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(4.dp)) {
                 val trackHeight = size.height
                 val range = maxScroll.takeIf { it in 1 until Int.MAX_VALUE }?.toFloat() ?: 0f
@@ -2140,7 +2141,7 @@ internal fun tvAudioInfo(state: TvMediaState, player: PlayerState): String? {
                 val start = if (range == 0f) 0f else (trackHeight - thumb) * scroll.value / range
                 val radius = CornerRadius(2.dp.toPx())
                 drawRoundRect(TvPlayerDesign.divider, cornerRadius = radius)
-                drawRoundRect(if (focused) TvPlayerDesign.focus else TvPlayerDesign.outline,
+                drawRoundRect(thumbColor,
                     topLeft = Offset(0f, start), size = Size(size.width, thumb), cornerRadius = radius)
             }
         }

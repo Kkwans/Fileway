@@ -301,7 +301,7 @@ fun TvMediaEpisodes(
                         Text(listOfNotNull(state.seasons.firstOrNull { it.id == seasonKey }?.label,
                             preview.numberLabel, total.takeUnless { compactCount }, preview.extentLabel, preview.progressLabel())
                             .filter(String::isNotBlank).distinct().joinToString("   ·   "),
-                            style = MediaType.itemTitle, color = TvRibbonColors.accent)
+                            style = MediaType.itemTitle, color = LocalMediaColors.current.accent)
                         Text(preview.displayTitle().removePrefix(preview.numberLabel + " · "),
                             style = MediaType.workTitle, color = TvRibbonColors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         (preview.availabilityLabel?.takeIf(String::isNotBlank) ?: preview.overview)?.takeIf(String::isNotBlank)?.let {

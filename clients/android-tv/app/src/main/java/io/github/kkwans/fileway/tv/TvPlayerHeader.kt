@@ -136,6 +136,7 @@ internal fun TvPersistentBottomProgressBar(
     val coverage = remember(durationMs, positionMs, bufferedMs, cachedRanges) {
         tvTimelineCoverage(durationMs, positionMs, bufferedMs, cachedRanges)
     }
+    val accentColor = TvPlayerDesign.accent.copy(alpha = .84f)
     Canvas(modifier.fillMaxWidth().height(2.5.dp)) {
         drawRect(Color.Black.copy(alpha = .42f))
         drawRect(Color.White.copy(alpha = .14f))
@@ -152,7 +153,7 @@ internal fun TvPersistentBottomProgressBar(
         }
         if (progress > 0f) {
             drawRect(
-                color = TvPlayerDesign.accent.copy(alpha = .84f),
+                color = accentColor,
                 topLeft = Offset.Zero,
                 size = Size(size.width * progress, size.height),
             )

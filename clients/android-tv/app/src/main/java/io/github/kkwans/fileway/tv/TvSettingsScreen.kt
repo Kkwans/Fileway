@@ -371,7 +371,7 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit, initialSection: 
                             icon = if (route == TvRoute.MUSIC) Art.drawable.fileway_ic_music else Art.drawable.fileway_ic_download,
                             selected = false,
                             onClick = { model.openTab(route) },
-                            modifier = Modifier.weight(1f).preferencePill(),
+                            modifier = Modifier.weight(1f),
                             compact = true,
                         )
                     }

@@ -24,8 +24,8 @@ internal fun cinemaHomeLayout(layout: TvLayout, fontScale: Float, homeColumnsOve
     val short = available < 425.dp * scale
     val actionGap = if (short) 6.dp else 12.dp
     val shelfGap = if (short) 8.dp else 16.dp
-    // Actions, shelf heading, focus-ring clearance, poster label and inter-group spacing.
-    val space = available - 48.dp - shelfGap - 27.dp * scale - CinemaHomeLayout.headingGap -
+    // Actions, shelf heading (34dp actual tab bar), focus-ring clearance, poster label and inter-group spacing.
+    val space = available - 48.dp - shelfGap - 34.dp * scale - CinemaHomeLayout.headingGap -
         8.dp - 22.dp * scale - actionGap
     val minimumTitle = 40.dp * scale
     val maxPoster = ((space - minimumTitle) * (2f / 3f)).coerceAtLeast(32.dp)

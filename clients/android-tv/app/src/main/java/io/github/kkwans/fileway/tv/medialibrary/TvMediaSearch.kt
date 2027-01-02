@@ -167,7 +167,7 @@ internal fun TvMediaSearchScreen(query: String, searched: Boolean, mode: TvMedia
         !work -> if (layout.contentWidth >= 675.dp) 2 else 1
         else -> (layout.contentWidth / 136.dp).toInt().coerceIn(2, 6)
     }
-    val posterWidth = (layout.contentWidth - 8.dp - 13.dp * (columns - 1)) / columns
+    val posterWidth = (layout.contentWidth - 28.dp - 14.dp * (columns - 1)) / columns
     val tail = remember(grid) { MediaPageFocus() }
     val paused = restoreResult(grid, tail, target, index, ids.size, busy, more, issue, budget, onReturn)
     val showSkeleton = empty && issue == null && (busy || more && !paused && budget != null)

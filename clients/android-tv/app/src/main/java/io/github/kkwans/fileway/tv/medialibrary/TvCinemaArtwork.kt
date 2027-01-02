@@ -49,24 +49,33 @@ import kotlinx.coroutines.ensureActive
 internal data class TvCinemaPreviewDetails(val plot: String?, val titleArtwork: TvMediaArtwork?)
 internal val LocalTvSynopsis = compositionLocalOf<(suspend (String) -> TvCinemaPreviewDetails?)?> { null }
 
+private data class TvPreviewDetailsState(val ready: Boolean = false, val details: TvCinemaPreviewDetails? = null)
+
 /** The plot and optional title image share one authorized detail lookup. */
 @Composable
-private fun previewDetails(card: TvMediaCard): TvCinemaPreviewDetails? {
+private fun previewDetails(card: TvMediaCard): TvPreviewDetailsState {
     val lookup = LocalTvSynopsis.current
     val interactive = LocalTvInteractive.current
-    var value by remember(card.id, card.poster, card.backdrop) { mutableStateOf<TvCinemaPreviewDetails?>(null) }
+    var value by remember(card.id, card.poster, card.backdrop) {
+        mutableStateOf(TvPreviewDetailsState(ready = lookup == null))
+    }
     val latest by rememberUpdatedState(lookup)
     LaunchedEffect(card.id, card.poster, card.backdrop, interactive, lookup != null) {
-        if (!interactive || value != null || lookup == null) return@LaunchedEffect
+        if (!interactive || value.ready) return@LaunchedEffect
+        val fn = latest
+        if (fn == null) {
+            value = TvPreviewDetailsState(ready = true, details = null)
+            return@LaunchedEffect
+        }
         delay(380)
         try {
-            val details = latest?.invoke(card.id)
+            val details = fn(card.id)
             ensureActive()
-            value = details
+            value = TvPreviewDetailsState(ready = true, details = details)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            // The title and card actions remain usable without supplementary metadata.
+            value = TvPreviewDetailsState(ready = true, details = null)
         }
     }
     return value
@@ -178,7 +187,7 @@ internal fun CinemaBackdrop(
                         modifier = Modifier.fillMaxWidth().wrapContentHeight(Alignment.Top, unbounded = true)
                             .height(layout.height).offset(y = -layout.height * if (library) .09f else .04f),
                         onSuccess = {
-                            if (!library) previous = CinemaImage(artwork, it.result.image.asPainter(context))
+                            if (!motion.lite) previous = CinemaImage(artwork, it.result.image.asPainter(context))
                         },
                         onError = { previous = null; failed = true })
                 }
@@ -240,12 +249,15 @@ internal fun CinemaSummary(
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
-    val details = if (library && compact) null else previewDetails(card)
+    val previewState = if (library && compact) TvPreviewDetailsState(ready = true) else previewDetails(card)
+    val details = previewState.details
     val plot = card.overview?.takeIf { it.isNotBlank() } ?: details?.plot
+    // Never flash originalTitle (English name) in the synopsis slot while the Chinese plot loads.
     val supporting = plot?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim()
-        ?: card.originalTitle?.takeUnless { it.equals(card.title, ignoreCase = true) }
-        ?: if (library) null else listOfNotNull(card.countryLabel, card.extentLabel,
-            rating?.let { it.source.label + " " + it.valueLabel }).joinToString(" · ").ifBlank { null }
+        ?: if (!previewState.ready || library) null else listOfNotNull(
+            card.countryLabel, card.extentLabel,
+            rating?.let { it.source.label + " " + it.valueLabel },
+        ).joinToString(" · ").ifBlank { null }
     Column(Modifier.fillMaxWidth(if (library) .71f else .62f)) {
         val titleStyle = when {
             library && (compact || enlarged) -> tvTextStyle(30, 39, FontWeight.Medium)
@@ -288,13 +300,13 @@ internal fun CinemaTile(card: TvMediaCard, loader: ImageLoader, width: Dp, resum
     val colors = LocalMediaColors.current
     val wide = resume != null && !home
     var focused by remember { mutableStateOf(false) }
-    val fittedMeta = rememberFittedPosterSubtitle(card, width, MediaType.secondary)
+    val fittedMeta = if (resume == null && library) rememberFittedPosterSubtitle(card, width, MediaType.secondary) else ""
     val status = when {
         resume?.removing == true -> "正在移出…"
         resume != null -> listOfNotNull(resume.episodeLabel, resume.remainingLabel, card.availabilityLabel).joinToString(" · ")
         else -> fittedMeta
     }
-    Column(Modifier.width(width).alpha(if (library || picked || focused) 1f else .8f)) {
+    Column((if (home) Modifier.fillMaxWidth() else Modifier.width(width)).alpha(if (library || picked || focused) 1f else .8f)) {
         MediaSurface(onClick, modifier.fillMaxWidth().aspectRatio(if (wide) 16f / 9f else 2f / 3f)
             .onFocusChanged { focused = it.isFocused }.semantics {
                 contentDescription = "${card.title} $status"
