@@ -3,6 +3,7 @@ package io.github.kkwans.fileway.tv
 import android.text.format.Formatter
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -117,15 +118,18 @@ internal fun TvDownloadsScreen(model: TvModel, onMediaDownloads: (() -> Unit)? =
             ) {
                 Icon(painterResource(Art.drawable.fileway_ic_download), null, Modifier.size(36.dp),
                     tint = LocalTvSurfaces.current.secondaryText)
-                Text(
-                    when {
-                        allItems.isEmpty() && state.busy -> "正在建立下载任务…"
-                        allItems.isEmpty() -> "还没有下载任务"
-                        filter == TvDownloadFilter.ACTIVE -> "当前没有进行中的任务"
-                        else -> "暂无已完成的下载文件"
-                    },
-                    style = MaterialTheme.typography.titleMedium,
-                )
+                if (allItems.isEmpty() && state.busy) {
+                    TvLoadingLabel("正在建立下载任务")
+                } else {
+                    Text(
+                        when {
+                            allItems.isEmpty() -> "还没有下载任务"
+                            filter == TvDownloadFilter.ACTIVE -> "当前没有进行中的任务"
+                            else -> "暂无已完成的下载文件"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (allItems.isNotEmpty() && filter != TvDownloadFilter.ALL) {
                         TvButton("查看全部", { filter = TvDownloadFilter.ALL })
@@ -138,7 +142,7 @@ internal fun TvDownloadsScreen(model: TvModel, onMediaDownloads: (() -> Unit)? =
             }
         } else {
             LazyColumn(
-                Modifier.weight(1f),
+                Modifier.weight(1f).focusGroup(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(bottom = 12.dp),
             ) {

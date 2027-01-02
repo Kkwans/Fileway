@@ -1139,6 +1139,6 @@ private fun TvUGreenConnectionForm(
             MediaAction("保存并测试", { onSave(host.trim(), port.toInt(), username.trim(), password, insecure) }, enabled = !busy && valid, primary = true)
             MediaAction("取消", onCancel, enabled = !busy)
         }
-        if (busy) MediaStatus("正在连接绿联")
+        if (busy) io.github.kkwans.fileway.tv.TvLoadingLabel("正在连接绿联", inline = true)
     }
 }

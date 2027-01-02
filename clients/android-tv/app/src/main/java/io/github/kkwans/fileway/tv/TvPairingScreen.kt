@@ -81,8 +81,6 @@ private data class TvPairingImage(val invitationId: String? = null, val bitmap: 
         Box(Modifier.fillMaxSize().tvRibbonBackdrop(LocalTvRibbonDark.current)
             .padding(layout.horizontal, layout.vertical), contentAlignment = Alignment.Center) {
             Box(Modifier.align(Alignment.TopStart).height(43.dp), contentAlignment = Alignment.CenterStart) { TvUtilityBrand() }
-            TvToolbarAction("返回", Art.drawable.fileway_ic_arrow_back, model.remote::dismissPairing,
-                Modifier.align(Alignment.TopEnd))
             Row(Modifier.padding(top = 48.dp).widthIn(max=800.dp).fillMaxWidth(),
                 horizontalArrangement=Arrangement.spacedBy(44.dp),verticalAlignment=Alignment.CenterVertically) {
                 val bitmap = image.bitmap.takeIf { !host.pairingBusy && host.pairingError == null && invitation != null && image.invitationId == invitation.id }
@@ -99,7 +97,7 @@ private data class TvPairingImage(val invitationId: String? = null, val bitmap: 
                 }
                 Box(Modifier.weight(.85f).aspectRatio(1f).sizeIn(maxWidth = 320.dp, maxHeight = 320.dp).background(if(bitmap!=null)Color.White else MaterialTheme.colorScheme.surface,TvShape),contentAlignment=Alignment.Center) {
                     if(bitmap!=null)Image(bitmap.asImageBitmap(),"手机配对二维码",Modifier.fillMaxSize())
-                    else if(host.pairingBusy)Text("正在准备连接…",style=MaterialTheme.typography.bodyLarge)
+                    else if (host.pairingBusy) TvLoadingLabel("正在准备连接")
                     else Icon(painterResource(Art.drawable.fileway_ic_phone),null,Modifier.size(56.dp),tint=LocalTvSurfaces.current.secondaryText)
                 }
             }

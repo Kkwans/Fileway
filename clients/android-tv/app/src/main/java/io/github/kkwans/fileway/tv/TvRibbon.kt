@@ -205,7 +205,7 @@ private fun RibbonItem(
                     color = palette.text, modifier = Modifier.offset(y = 29.5.dp)
                         .wrapContentWidth(if (destination == TvDestination.SETTINGS) Alignment.End
                             else Alignment.CenterHorizontally, unbounded = true)
-                        .background(palette.surface, CircleShape).padding(horizontal = 8.dp, vertical = 1.dp))
+                        .background(palette.surface, CircleShape).padding(horizontal = 8.dp, vertical = 2.5.dp))
             }
         }
     }

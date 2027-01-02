@@ -671,7 +671,6 @@ private fun CinemaHome(
                                             focusTab(targetBand)
                                         }
                                     }
-                                    .focusable(enabled = enabled)
                                     .padding(horizontal = 14.dp),
                                 contentAlignment = Alignment.Center,
                             ) {

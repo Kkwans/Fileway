@@ -48,16 +48,14 @@ internal fun TvMediaPopup(
     val close = remember { FocusRequester() }
     val dismiss by rememberUpdatedState(onDismiss)
     val overlaySpec = LocalTvDisplay.current.resolvedOverlaySpec()
-    Dialog(onDismissRequest = { if (interactive) dismiss() }, properties = DialogProperties(
+    Dialog(onDismissRequest = { dismiss() }, properties = DialogProperties(
         usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
         TvApplyDialogBlur(overlaySpec.blurDp)
-        if (interactive) TvRemoteDialogKeys(onDismiss)
-        LaunchedEffect(interactive) {
-            if (interactive) {
-                withFrameNanos { }
-                if (initialFocus == null || !runCatching { initialFocus.requestFocus() }.getOrDefault(false)) {
-                    close.requestFocus()
-                }
+        TvRemoteDialogKeys(dismiss)
+        LaunchedEffect(Unit) {
+            withFrameNanos { }
+            if (initialFocus == null || !runCatching { initialFocus.requestFocus() }.getOrDefault(false)) {
+                runCatching { close.requestFocus() }
             }
         }
         val appearance = remember { Animatable(if (motion.lite) 1f else 0f) }
@@ -69,8 +67,8 @@ internal fun TvMediaPopup(
         val colors = LocalMediaColors.current
         val tintBrush = if (LocalTvRibbonDark.current && !motion.lite && overlaySpec.alpha >= 0.94f) PopupTint else null
         Box(Modifier.fillMaxSize().background(Color(0xFF03090C).copy(alpha = overlaySpec.scrimAlpha)), contentAlignment = Alignment.Center) {
-            Box(Modifier.matchParentSize().pointerInput(interactive) {
-                if (interactive) detectTapGestures { dismiss() }
+            Box(Modifier.matchParentSize().pointerInput(Unit) {
+                detectTapGestures { dismiss() }
             })
             Column(Modifier.padding(horizontal = safe.horizontal, vertical = safe.vertical)
                 .widthIn(max = width).fillMaxWidth().heightIn(max = 452.dp)

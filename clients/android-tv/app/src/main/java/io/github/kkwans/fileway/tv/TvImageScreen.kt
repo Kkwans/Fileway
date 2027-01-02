@@ -254,8 +254,16 @@ private fun TvModel.imageSlide(epoch: Long): ImageSlide? {
                 }
             })
         if (delayedBusy((state.busy || !state.imageReady || (currentSlide != null && !decoded)) && state.error == null)) {
-            Text("正在读取图片…", Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = .8f), TvShape)
-                .padding(horizontal = 18.dp, vertical = 10.dp), color = Color.White)
+            Row(
+                Modifier.align(Alignment.Center)
+                    .background(Color.Black.copy(alpha = .78f), TvShape)
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                TvWaitArc(Modifier.size(18.dp), tint = Color.White)
+                Text("正在读取图片…", color = Color.White, style = tvTextStyle(14.5f, 20f))
+            }
         }
         state.error?.let { error ->
             Column(Modifier.align(Alignment.Center).padding(horizontal = layout.playerHorizontal)
@@ -324,7 +332,15 @@ private fun TvModel.imageSlide(epoch: Long): ImageSlide? {
 
     }
     }
-    if(imageInfo)TvPanel("图片信息",{imageInfo=false}){LazyColumn(verticalArrangement=Arrangement.spacedBy(12.dp)){item{Text(file.name,style=MaterialTheme.typography.titleMedium)};item{Text(file.path,style=MaterialTheme.typography.bodyMedium)};item{Text(tvSize(file.size),style=MaterialTheme.typography.bodySmall)}}}
+    if (imageInfo) TvPanel("图片信息", { imageInfo = false }) {
+        TvReadableInfo {
+            Text(file.name, style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(10.dp))
+            Text(file.path, style = MaterialTheme.typography.bodyMedium, color = LocalTvSurfaces.current.secondaryText)
+            Spacer(Modifier.height(8.dp))
+            Text(tvSize(file.size), style = MaterialTheme.typography.bodySmall, color = LocalTvSurfaces.current.secondaryText)
+        }
+    }
 }
 
 /** Keep the existing compact image toolbar and its focused-label slot. */

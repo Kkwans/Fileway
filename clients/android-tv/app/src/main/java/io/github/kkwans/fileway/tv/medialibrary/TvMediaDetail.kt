@@ -175,6 +175,13 @@ fun TvMediaDetail(
     val cold = state.loading && !item.canPlay && state.people.isEmpty() && !hasEpisodes &&
         item.backdrop == null && item.poster == null && item.metadataLabel.isBlank() && state.error == null
     var info by rememberSaveable(state.scopeKey, item.id) { mutableStateOf("") }
+    val interactive = LocalTvInteractive.current
+    LaunchedEffect(interactive) {
+        if (!interactive) {
+            info = ""
+            jumpOpen = false
+        }
+    }
     val ratings = remember(item.ratings) { item.ratings.filter { it.valueLabel.isNotBlank() } }
     val badges = remember(state.technical) { state.technical?.let(MediaTechnicalFormatter::badges).orEmpty() }
     val techTags = remember(badges) { tvDetailTechTags(badges) }
@@ -483,7 +490,7 @@ fun TvMediaDetail(
                 val overviewHovered by overviewInteraction.collectIsHoveredAsState()
                 val overviewShape = RoundedCornerShape(10.dp)
                 Column(Modifier.padding(top = 12.dp)) {
-                    MediaSectionTitle("剧情简介", "完整简介", { info = "剧情简介" })
+                    MediaSectionTitle("剧情简介", "完整简介", { if (interactive) info = "剧情简介" })
                     Box(
                         Modifier.fillMaxWidth()
                             .padding(horizontal = (safe.horizontal - 12.dp).coerceAtLeast(0.dp), vertical = 2.dp)
@@ -509,12 +516,12 @@ fun TvMediaDetail(
                             }
                             .hoverable(overviewInteraction)
                             .clickable(
+                                enabled = interactive,
                                 interactionSource = overviewInteraction,
                                 indication = null,
                                 role = androidx.compose.ui.semantics.Role.Button,
                                 onClick = { info = "剧情简介" },
                             )
-                            .focusable(interactionSource = overviewInteraction)
                             .semantics { contentDescription = "展开剧情简介，$overview" },
                     ) {
                         Text(
@@ -595,7 +602,7 @@ fun TvMediaDetail(
             }
         }
     }
-    if (info.isNotEmpty()) {
+    if (info.isNotEmpty() && interactive) {
         val entries = when (info) {
             "评分" -> ratings.map { listOfNotNull(it.source.label, it.detailValueLabel, it.countLabel).joinToString(" · ") }
             "技术信息" -> listOf(badges.joinToString(" · ")) + lines
@@ -604,7 +611,7 @@ fun TvMediaDetail(
         }
         TvMediaTextPopup(info, entries) { info = "" }
     }
-    if (jumpOpen && onJumpEpisode != null) TvEpisodeJumpDialog(
+    if (jumpOpen && onJumpEpisode != null && interactive) TvEpisodeJumpDialog(
         state.jump, onCancelJump, { jumpOpen = false }, onJumpEpisode,
     )
 }
@@ -700,6 +707,7 @@ fun TvMediaCredits(
         LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = if (circleAvatar) 144.dp else 150.dp),
             state = gridState,
+            modifier = Modifier.focusGroup(),
             contentPadding = PaddingValues(
                 start = MediaLayout.pageInset,
                 end = MediaLayout.pageInset,

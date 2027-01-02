@@ -505,7 +505,7 @@ internal fun <T : Enum<T>> PreferenceChoices(
             Text(title, Modifier.width(labelWidth), style = tvTextStyle(16, 24), maxLines = 1)
         }
         Row(
-            Modifier.weight(1f).height(36.dp)
+            Modifier.weight(1f).heightIn(min = 40.dp)
                 .clip(trackShape)
                 .background(if (dark) Color(0x550A1316) else colors.canvas.copy(alpha = .55f))
                 .border(.75.dp, LocalTvSurfaces.current.outline.copy(alpha = .45f), trackShape)
@@ -563,7 +563,7 @@ internal fun <T : Enum<T>> PreferenceChoices(
                     ),
                 ) {
                     Row(
-                        Modifier.fillMaxSize(),
+                        Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {

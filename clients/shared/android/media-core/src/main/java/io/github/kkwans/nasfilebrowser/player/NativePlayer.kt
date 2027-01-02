@@ -1601,7 +1601,7 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
                                     copyExternalSubtitle({ bytes, offset, length ->
                                         source.read(bytes, offset, length).also { count -> if (count > 0) {
                                             digest.update(bytes, offset, count); received += count
-                                            if (received - reported >= 1024 * 1024) {
+                                            if (received - reported >= 256 * 1024) {
                                                 reported = received
                                                 subtitleProgressMutable.value = SubtitleReadProgress(received, total?.takeIf { received <= it })
                                             }
@@ -1642,9 +1642,24 @@ class NativePlayer(context: Context, private val resources: MediaResourcePolicy 
                     try {
                         val size = source.open(DataSpec(Uri.parse(url)))
                         if (size > EXTERNAL_TEXT_BYTES_LIMIT) throw ExternalSubtitleLimitException(EXTERNAL_TEXT_BYTES_LIMIT)
+                        val total = size.takeIf { it >= 0 } ?: sizeHint?.takeIf { it in 1L..EXTERNAL_TEXT_BYTES_LIMIT }
+                        subtitleProgressMutable.value = SubtitleReadProgress(total = total)
+                        var received = 0L
+                        var reported = 0L
                         val output = ByteArrayOutputStream()
                         val ioContext = currentCoroutineContext()
-                        copyExternalSubtitle(source::read, output, EXTERNAL_TEXT_BYTES_LIMIT) { ioContext.ensureActive() }
+                        copyExternalSubtitle({ bytes, offset, length ->
+                            source.read(bytes, offset, length).also { count ->
+                                if (count > 0) {
+                                    received += count
+                                    if (received - reported >= 64 * 1024 || (total != null && received >= total)) {
+                                        reported = received
+                                        subtitleProgressMutable.value = SubtitleReadProgress(received, total?.takeIf { received <= it })
+                                    }
+                                }
+                            }
+                        }, output, EXTERNAL_TEXT_BYTES_LIMIT) { ioContext.ensureActive() }
+                        subtitleProgressMutable.value = SubtitleReadProgress(received, received, "正在解析字幕")
                         output.toByteArray().let { it to java.security.MessageDigest.getInstance("SHA-256").digest(it) }
                     } finally { source.close() }
                 }

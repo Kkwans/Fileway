@@ -417,23 +417,35 @@ private val PlayerCardBorder = Color.White.copy(alpha = .09f)
         TvPlayerPage.LOCAL_SUBTITLE -> TvLocalSubtitleBrowser(model.media, focus, onBack, onBrowserBack)
         else -> {
             if (page == TvPlayerPage.SUBTITLE && subtitleLoading && operationErrors.isEmpty()) {
-                TvSubtitleStatus(state.subtitleLoadDetail, model.media.player.subtitleReadProgress.takeIf { player.subtitleLoading },
-                    Modifier.padding(bottom = 8.dp), compact = true)
-            }
-            if (page == TvPlayerPage.AUDIO) {
-                if (state.busy) TvPlayerNote("正在读取音轨…")
-                if (rows.isEmpty() && !state.busy) TvPlayerNote("没有可用音轨")
+                TvSubtitleStatus(
+                    state.subtitleLoadDetail,
+                    model.media.player.subtitleReadProgress.takeIf { player.subtitleLoading },
+                    Modifier.padding(bottom = 10.dp),
+                    style = TvSubtitleStatusStyle.BANNER,
+                )
             }
             if (page == TvPlayerPage.FONT) {
                 LaunchedEffect(Unit) { SubtitleFontCatalog.request() }
-                if (fonts.loading) TvPlayerNote("正在读取系统字体…")
+                if (fonts.loading && delayedBusy(true)) TvLoadingLabel("正在读取系统字体", Modifier.padding(bottom = 6.dp), inline = true)
                 if (fonts.failed) TvPlayerNote("系统字体读取失败，仍可使用默认字体", error = true)
             }
             if (page == TvPlayerPage.HDR && !state.sdrAvailable) TvPlayerNote("当前片源未提供 SDR 兼容播放")
             if (page == TvPlayerPage.AUDIO || page == TvPlayerPage.SUBTITLE) {
                 val audio = page == TvPlayerPage.AUDIO
                 val tracks = rows.filterIsInstance<TvPlayerRow.Choice>()
-                if (quick) {
+                if (audio && tracks.isEmpty()) {
+                    Box(
+                        Modifier.weight(1f).fillMaxWidth().clip(PlayerCardShape).background(PlayerCardBg)
+                            .border(.75.dp, PlayerCardBorder, PlayerCardShape).padding(16.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (state.busy) {
+                            if (delayedBusy(true)) TvLoadingLabel("正在读取音轨")
+                        } else {
+                            Text("没有可用音轨", style = tvTextStyle(15, 21), color = TvPlayerDesign.secondary)
+                        }
+                    }
+                } else if (quick) {
                     val more = TvPlayerRow.Choice("full", if (audio) "音轨设置" else "字幕设置",
                         selectable = false, destination = true, action = { onNavigate(page) })
                     val settingsFocus = remember { FocusRequester() }
@@ -792,19 +804,19 @@ private fun TvSpeedEditor(
                 )
                 if (isNormal) {
                     Box(
-                        Modifier.height(28.dp)
+                        Modifier.heightIn(min = 32.dp)
                             .clip(CircleShape)
                             .background(Color.White.copy(alpha = .07f))
                             .border(.75.dp, Color.White.copy(alpha = .09f), CircleShape)
-                            .padding(horizontal = 12.dp),
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("标准原速", style = tvTextStyle(12, 16, FontWeight.Medium), color = TvPlayerDesign.muted, maxLines = 1)
+                        Text("标准原速", style = tvTextStyle(12.5f, 16f, FontWeight.Medium), color = TvPlayerDesign.muted, maxLines = 1)
                     }
                 } else {
                     TvSpeedActionChip("恢复 1.0×", { applyRate(1f) },
                         focus.target("speed-reset", preferred == "speed-reset",
-                            Modifier.height(28.dp).focusRequester(resetBtn).focusProperties {
+                            Modifier.heightIn(min = 32.dp).focusRequester(resetBtn).focusProperties {
                                 up = focus.header
                                 right = presets.firstOrNull()?.key?.let(presetFocus::getValue) ?: slider
                             }))
@@ -1059,7 +1071,7 @@ private fun TvSpeedEditor(
     val trackShape = RoundedCornerShape(9.dp)
     val thumbShape = RoundedCornerShape(7.dp)
     Row(
-        modifier.fillMaxWidth().height(30.dp),
+        modifier.fillMaxWidth().heightIn(min = 38.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -1071,7 +1083,7 @@ private fun TvSpeedEditor(
             modifier = focus.target(
                 toggleKey,
                 focus.initialKey == toggleKey,
-                Modifier.height(30.dp)
+                Modifier.heightIn(min = 34.dp)
                     .focusRequester(toggleRequester)
                     .focusProperties { up = focus.header },
             )
@@ -1095,25 +1107,24 @@ private fun TvSpeedEditor(
                 pressedContentColor = TvPlayerDesign.text,
             ),
         ) {
-            Row(Modifier.fillMaxHeight().padding(2.dp), verticalAlignment = Alignment.CenterVertically,
+            Row(Modifier.padding(2.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 listOf(false to firstLabel, true to secondLabel).forEach { (isSecond, text) ->
                     val active = secondActive == isSecond
                     Box(
-                        Modifier.fillMaxHeight()
-                            .clip(thumbShape)
+                        Modifier.clip(thumbShape)
                             .background(when {
                                 active && focused -> PanelFocus
                                 active -> TvPlayerDesign.selected
                                 else -> Color.Transparent
                             })
                             .then(if (active && !focused) Modifier.border(.75.dp, TvPlayerDesign.accent.copy(alpha = .5f), thumbShape) else Modifier)
-                            .padding(horizontal = 11.dp),
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text,
-                            style = tvTextStyle(12.5f, 16f, if (active) FontWeight.Medium else FontWeight.Normal),
+                            style = tvTextStyle(13f, 17f, if (active) FontWeight.Medium else FontWeight.Normal),
                             color = when {
                                 active && focused -> PanelInk
                                 active -> TvPlayerDesign.accent
@@ -1291,7 +1302,7 @@ private fun TvSpeedEditor(
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(10.dp)
     Button(onClick = row.action, enabled = row.enabled, interactionSource = interaction,
-        modifier = modifier.height(50.dp).onFocusChanged { focused = it.isFocused }
+        modifier = modifier.heightIn(min = 54.dp).onFocusChanged { focused = it.isFocused }
             .border(if (focused) 2.dp else .75.dp,
                 when { focused -> PanelFocus; row.selected -> TvPlayerDesign.accent.copy(alpha = .45f); else -> Color.White.copy(alpha = .08f) }, shape)
             .hoverable(interaction, enabled = row.enabled)
@@ -1504,8 +1515,9 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
     )
     val allRows = pictureRows + readoutRows
     val preferred = focus.initialKey?.takeIf { key ->
-        key.startsWith("header/") || allRows.any { row -> row.options.any { it.key == key } }
-    } ?: pictureRows.first().options.firstOrNull { it.selected }?.key ?: pictureRows.first().options.first().key
+        key.startsWith("header/") || allRows.any { row -> row.options.any { it.enabled && it.key == key } }
+    } ?: allRows.asSequence().flatMap { it.options.asSequence() }.firstOrNull { it.enabled && it.selected }?.key
+        ?: allRows.asSequence().flatMap { it.options.asSequence() }.firstOrNull { it.enabled }?.key
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
@@ -1520,11 +1532,11 @@ internal fun tvSettingsColumns(count: Int, width: Dp, fontScale: Float): Int {
                 Text(row.label, Modifier.width(68.dp * scale),
                     style = tvTextStyle(13.5f, 18f, FontWeight.Medium), color = TvPlayerDesign.text, maxLines = 1)
                 Row(
-                    Modifier.weight(1f).height(34.dp)
+                    Modifier.weight(1f).heightIn(min = 38.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(Color(0x550A1316))
                         .border(.75.dp, Color.White.copy(alpha = .08f), RoundedCornerShape(8.dp))
-                        .padding(2.dp),
+                        .padding(3.dp),
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -2242,15 +2254,8 @@ internal fun tvAudioInfo(state: TvMediaState, player: PlayerState): String? {
         onDispose { onBrowserBack(null) }
     }
     val selected = model.media.player.importedSubtitleIdentity(player.selectedSubtitle)?.sourceKey
+    val canGoUp = history.isNotEmpty() || location.wire != "/"
     val tiles = buildList {
-        if (error != null) {
-            add(TvSubtitleTile("retry", "重试", icon = Art.drawable.fileway_ic_refresh) {
-                focus.retarget("retry")
-                generation++
-                entries = emptyList()
-                refresh++
-            })
-        }
         entries.forEach { file ->
             add(TvSubtitleTile(
                 key = file.mediaKey,
@@ -2267,24 +2272,41 @@ internal fun tvAudioInfo(state: TvMediaState, player: PlayerState): String? {
             })
         }
     }
-    if (subtitleLoading) TvSubtitleStatus(state.subtitleLoadDetail,
-        model.media.player.subtitleReadProgress.takeIf { player.subtitleLoading }, Modifier.padding(bottom = 6.dp), compact = true)
-    key(location.wire) {
-        TvSubtitleBrowserGrid(
-            title = "服务器字幕",
-            pathLabel = location.path,
-            countLabel = if (!busy && error == null) "${entries.size} 项" else null,
-            tiles = tiles,
-            focus = focus,
-            onBack = {
-                onBrowserBack(null)
-                onBack()
-            },
-            statusText = if (delayedBusy(busy)) "正在读取…" else null,
-            errorText = error,
-            emptyText = "此目录没有字幕或子文件夹",
-            modifier = Modifier.weight(1f),
-        )
+    Box(Modifier.weight(1f).fillMaxWidth()) {
+        key(location.wire) {
+            TvSubtitleBrowserGrid(
+                title = "服务器字幕",
+                pathLabel = location.path,
+                countLabel = if (!busy && error == null) "${entries.size} 项" else null,
+                tiles = tiles,
+                focus = focus,
+                onBack = {
+                    if (canGoUp) stepUp()
+                    else {
+                        onBrowserBack(null)
+                        onBack()
+                    }
+                },
+                backLabel = if (canGoUp) "上一级" else "返回",
+                loading = busy,
+                statusText = if (busy) "正在读取目录…" else null,
+                errorText = error,
+                onRetry = if (error != null) ({
+                    focus.retarget("retry")
+                    generation++
+                    entries = emptyList()
+                    refresh++
+                }) else null,
+                emptyText = "此目录没有字幕或子文件夹",
+            )
+        }
+        if (subtitleLoading) {
+            TvSubtitleStatus(
+                detail = state.subtitleLoadDetail,
+                source = model.media.player.subtitleReadProgress.takeIf { player.subtitleLoading },
+                style = TvSubtitleStatusStyle.OVERLAY,
+            )
+        }
     }
 }
 

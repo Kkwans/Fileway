@@ -148,7 +148,7 @@ internal fun TvMediaRatingTag(rating: TvMediaRating, compact: Boolean = false) {
         Box(
             Modifier.clip(innerShape)
                 .background(style.chipBg)
-                .padding(horizontal = 5.dp, vertical = 1.dp),
+                .padding(horizontal = 6.dp, vertical = 2.5.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(

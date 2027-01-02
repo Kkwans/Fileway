@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.*
 import io.github.kkwans.fileway.design.R as Art
@@ -141,35 +142,64 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit, initialSection: 
     }
 
     LaunchedEffect(cache.limitBytes) { cacheInput = (cache.limitBytes / TvVideoCache.MIB).toString() }
-    if (logoutConfirm) Dialog(onDismissRequest = { logoutConfirm = false }) {
-        TvRemoteDialogKeys { logoutConfirm = false }
-        Surface(shape = TvShape) {
-            Column(Modifier.widthIn(max = 440.dp).padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("确认退出登录？", style = MaterialTheme.typography.titleLarge)
-                Text("退出后需要重新连接服务器并登录。已下载的本地文件不会丢失。",
-                    style = MaterialTheme.typography.bodyMedium, color = LocalTvSurfaces.current.secondaryText)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TvButton("取消", { logoutConfirm = false })
-                    TvButton("退出登录", {
-                        logoutConfirm = false
-                        model.disconnect()
-                    })
+    if (logoutConfirm) {
+        val overlaySpec = LocalTvDisplay.current.resolvedOverlaySpec()
+        val cancelFocus = remember { FocusRequester() }
+        Dialog(onDismissRequest = { logoutConfirm = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            TvApplyDialogBlur(overlaySpec.blurDp)
+            TvRemoteDialogKeys { logoutConfirm = false }
+            LaunchedEffect(Unit) {
+                withFrameNanos {}
+                runCatching { cancelFocus.requestFocus() }
+            }
+            Box(Modifier.fillMaxSize().background(Color(0xFF03090C).copy(alpha = overlaySpec.scrimAlpha)), contentAlignment = Alignment.Center) {
+                Column(
+                    Modifier.widthIn(max = 440.dp).fillMaxWidth(0.88f)
+                        .tvOverlayGlassSurface(MaterialTheme.colorScheme.surface, RoundedCornerShape(18.dp), overlaySpec)
+                        .padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Text("确认退出登录？", style = MaterialTheme.typography.titleLarge)
+                    Text("退出后需要重新连接服务器并登录。已下载的本地文件不会丢失。",
+                        style = MaterialTheme.typography.bodyMedium, color = LocalTvSurfaces.current.secondaryText)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
+                        TvButton("取消", { logoutConfirm = false }, Modifier.focusRequester(cancelFocus))
+                        TvButton("退出登录", {
+                            logoutConfirm = false
+                            model.disconnect()
+                        })
+                    }
                 }
             }
         }
     }
-    if (clearConfirm) Dialog(onDismissRequest = { clearConfirm = false }) {
-        TvRemoteDialogKeys { clearConfirm = false }
-        Surface(shape = TvShape) {
-            Column(Modifier.widthIn(max = 440.dp).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("清理视频缓存？", style = MaterialTheme.typography.titleLarge)
-                Text("已使用 " + tvSize(cache.usedBytes) + "。当前播放继续，后台预缓冲暂停。")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TvButton("取消", { clearConfirm = false })
-                    TvButton("清理", {
-                        clearConfirm = false
-                        cacheOperation { model.media.cache.clear() }
-                    })
+    if (clearConfirm) {
+        val overlaySpec = LocalTvDisplay.current.resolvedOverlaySpec()
+        val cancelFocus = remember { FocusRequester() }
+        Dialog(onDismissRequest = { clearConfirm = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            TvApplyDialogBlur(overlaySpec.blurDp)
+            TvRemoteDialogKeys { clearConfirm = false }
+            LaunchedEffect(Unit) {
+                withFrameNanos {}
+                runCatching { cancelFocus.requestFocus() }
+            }
+            Box(Modifier.fillMaxSize().background(Color(0xFF03090C).copy(alpha = overlaySpec.scrimAlpha)), contentAlignment = Alignment.Center) {
+                Column(
+                    Modifier.widthIn(max = 440.dp).fillMaxWidth(0.88f)
+                        .tvOverlayGlassSurface(MaterialTheme.colorScheme.surface, RoundedCornerShape(18.dp), overlaySpec)
+                        .padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Text("清理视频缓存？", style = MaterialTheme.typography.titleLarge)
+                    Text("已使用 " + tvSize(cache.usedBytes) + "。当前播放继续，后台预缓冲暂停。",
+                        style = MaterialTheme.typography.bodyMedium, color = LocalTvSurfaces.current.secondaryText)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
+                        TvButton("取消", { clearConfirm = false }, Modifier.focusRequester(cancelFocus))
+                        TvButton("清理", {
+                            clearConfirm = false
+                            cacheOperation { model.media.cache.clear() }
+                        })
+                    }
                 }
             }
         }
@@ -671,7 +701,7 @@ private fun TvSettingsSidebarItem(
         onClick = onClick,
         enabled = active,
         interactionSource = interaction,
-        modifier = modifier.height(if (compact) 31.dp else 33.dp)
+        modifier = modifier.heightIn(min = if (compact) 36.dp else 38.dp)
             .tvTouch(onClick, active, interaction)
             .hoverable(interaction, enabled = active)
             .semantics {
@@ -693,7 +723,7 @@ private fun TvSettingsSidebarItem(
         Row(
             Modifier.fillMaxSize()
                 .border(if (focused) 2.dp else .75.dp, edge, shape)
-                .padding(horizontal = if (compact) 8.dp else 10.dp),
+                .padding(horizontal = if (compact) 8.dp else 10.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = if (compact) Arrangement.Center else Arrangement.Start,
         ) {

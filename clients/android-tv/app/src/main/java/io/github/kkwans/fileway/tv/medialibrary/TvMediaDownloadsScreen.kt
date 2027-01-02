@@ -213,22 +213,32 @@ internal fun TvMediaDownloadsScreen(
     }
 
     deleteCandidate?.let { item ->
+        val overlaySpec = io.github.kkwans.fileway.tv.LocalTvDisplay.current.resolvedOverlaySpec()
+        val cancelFocus = remember { FocusRequester() }
         Dialog(onDismissRequest = { deleteCandidate = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            io.github.kkwans.fileway.tv.TvApplyDialogBlur(overlaySpec.blurDp)
             TvRemoteDialogKeys { deleteCandidate = null }
-            Column(
-                Modifier.widthIn(max = 460.dp).clip(RoundedCornerShape(18.dp))
-                    .background(colors.surface).padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Text("删除下载", style = MediaType.pageTitle, color = colors.text)
-                Text("将删除「${item.name}」的本机文件和下载记录，服务器原文件保留。",
-                    style = MediaType.body, color = colors.secondary)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    MediaAction("取消", { deleteCandidate = null })
-                    MediaAction("确认删除", {
-                        downloads.remove(item, deleteFile = true)
-                        deleteCandidate = null
-                    }, primary = true, enabled = !state.busy)
+            LaunchedEffect(item) {
+                withFrameNanos {}
+                runCatching { cancelFocus.requestFocus() }
+            }
+            Box(Modifier.fillMaxSize().background(Color(0xFF03090C).copy(alpha = overlaySpec.scrimAlpha)), contentAlignment = Alignment.Center) {
+                Column(
+                    Modifier.widthIn(max = 460.dp).fillMaxWidth(0.88f)
+                        .tvOverlayGlassSurface(colors.surface, RoundedCornerShape(18.dp), overlaySpec)
+                        .padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Text("删除下载", style = MediaType.pageTitle, color = colors.text)
+                    Text("将删除「${item.name}」的本机文件和下载记录，服务器原文件保留。",
+                        style = MediaType.body, color = colors.secondary)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
+                        MediaAction("取消", { deleteCandidate = null }, Modifier.focusRequester(cancelFocus))
+                        MediaAction("确认删除", {
+                            downloads.remove(item, deleteFile = true)
+                            deleteCandidate = null
+                        }, primary = true, enabled = !state.busy)
+                    }
                 }
             }
         }

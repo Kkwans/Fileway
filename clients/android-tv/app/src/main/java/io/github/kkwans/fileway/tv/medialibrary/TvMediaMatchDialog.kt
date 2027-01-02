@@ -18,6 +18,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -181,6 +183,7 @@ internal fun TvMediaMatchDialog(
     }
 
     val overlaySpec = io.github.kkwans.fileway.tv.LocalTvDisplay.current.resolvedOverlaySpec()
+    val closeFocus = remember { FocusRequester() }
     Dialog(
         onDismissRequest = { if (!applying) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -188,6 +191,10 @@ internal fun TvMediaMatchDialog(
         io.github.kkwans.fileway.tv.TvApplyDialogBlur(overlaySpec.blurDp)
         if (!applying) io.github.kkwans.fileway.tv.TvRemoteDialogKeys(onDismiss)
         BackHandler(enabled = !applying) { onDismiss() }
+        LaunchedEffect(Unit) {
+            withFrameNanos {}
+            runCatching { closeFocus.requestFocus() }
+        }
         Box(
             Modifier.fillMaxSize()
                 .background(Color(0xFF050B0E).copy(alpha = overlaySpec.scrimAlpha))
@@ -220,7 +227,7 @@ internal fun TvMediaMatchDialog(
                             )
                         }
                     }
-                    MediaQuietAction("关闭", onDismiss, enabled = !applying)
+                    MediaQuietAction("关闭", onDismiss, Modifier.focusRequester(closeFocus), enabled = !applying)
                 }
 
                 // Type switcher + search bar (two-phase TvField: focus never pops IME automatically)
@@ -312,8 +319,9 @@ internal fun TvMediaMatchDialog(
                 when {
                     loadingId || (searching && candidates.isEmpty()) -> {
                         Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
-                            Text(if (loadingId) "正在读取识别信息…" else "正在检索候选影视资料…",
-                                style = tvTextStyle(15, 22), color = colors.secondary)
+                            io.github.kkwans.fileway.tv.TvLoadingLabel(
+                                if (loadingId) "正在读取识别信息" else "正在检索候选影视资料",
+                            )
                         }
                     }
                     candidates.isNotEmpty() -> {

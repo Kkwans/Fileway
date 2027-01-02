@@ -405,7 +405,6 @@ internal fun TvSearchInput(
                     } else false
                 }
                 .clickable(enabled = interactive) { editing = true }
-                .focusable(enabled = interactive)
                 .semantics { contentDescription = prompt }
                 .background(surfaces.chrome, CircleShape)
                 .border(if (wrapperFocused) 2.dp else .75.dp, if (wrapperFocused) colors.focus else surfaces.outline, CircleShape)

@@ -138,7 +138,7 @@ import io.github.kkwans.nasfilebrowser.data.*
                         }
                         if(results.servers.isNotEmpty()) item { Text("局域网",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurface.copy(alpha=.6f)) }
                         items(results.servers,key={"lan/"+it.address}){server->TvServerRow(server.name,server.address){choose(server.name,server.address)}}
-                        if(results.searching) item { Text("正在搜索…",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurface.copy(alpha=.6f)) }
+                        if (results.searching) item { TvLoadingLabel("正在搜索局域网", inline = true) }
                         else if(results.servers.isEmpty()) item { Text(results.error?:"未找到服务器",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurface.copy(alpha=.65f)) }
                         if(!permitted)item { TvButton("允许访问局域网",{permission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)}) }
                         item { Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {

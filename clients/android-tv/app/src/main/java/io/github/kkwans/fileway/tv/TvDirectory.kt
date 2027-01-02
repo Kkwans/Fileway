@@ -123,7 +123,7 @@ internal fun TvDirectoryHeader(
             } else emptyList()
         }
     }
-    Row(Modifier.fillMaxWidth().padding(bottom = 14.dp).height(41.dp).tvRemoteKeys {
+    Row(Modifier.fillMaxWidth().padding(bottom = 14.dp).heightIn(min = 44.dp).tvRemoteKeys {
         when (it.nativeKeyEvent.keyCode) {
             KeyEvent.KEYCODE_DPAD_UP -> destination != FocusRequester.Default && destination.requestFocus()
             KeyEvent.KEYCODE_DPAD_DOWN -> { onDown(); true }
@@ -206,7 +206,7 @@ private fun TvBreadcrumbSegment(
     val hovered by interaction.collectIsHoveredAsState()
     val chipShape = RoundedCornerShape(7.dp)
     Box(
-        modifier.height(29.dp)
+        modifier.heightIn(min = 34.dp)
             .clip(chipShape)
             .background(
                 when {
@@ -225,7 +225,7 @@ private fun TvBreadcrumbSegment(
             .focusProperties { canFocus = active }
             .semantics { contentDescription = if (isLast) "当前位置 $label" else "跳转到 $label" }
             .clickable(interactionSource = interaction, indication = null, enabled = active, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 8.dp),
+            .padding(horizontal = 8.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(

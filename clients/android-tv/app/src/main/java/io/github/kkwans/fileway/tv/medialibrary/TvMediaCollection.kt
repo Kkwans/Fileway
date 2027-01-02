@@ -143,6 +143,7 @@ internal fun TvMediaCollectionDiscovery(
             LazyVerticalGrid(
                 GridCells.Fixed(3),
                 state = grid,
+                modifier = Modifier.focusGroup(),
                 contentPadding = PaddingValues(
                     start = layout.horizontal,
                     end = layout.horizontal,

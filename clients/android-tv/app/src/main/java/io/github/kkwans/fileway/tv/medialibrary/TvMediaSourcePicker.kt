@@ -281,7 +281,7 @@ private fun MediaSourceRow(
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (current) Box(Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(5.dp))
                             .background(colors.accent.copy(alpha = .18f))
-                            .padding(horizontal = 6.dp, vertical = 1.dp)) {
+                            .padding(horizontal = 7.dp, vertical = 2.5.dp)) {
                             Text("当前", style = tvTextStyle(11f, 14f, androidx.compose.ui.text.font.FontWeight.Medium),
                                 color = colors.accent)
                         }
@@ -324,7 +324,7 @@ private fun MediaSourceRow(
                             Box(Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(5.dp))
                                 .background(tint.copy(alpha = .18f))
                                 .border(.75.dp, tint.copy(alpha = .5f), androidx.compose.foundation.shape.RoundedCornerShape(5.dp))
-                                .padding(horizontal = 6.dp, vertical = 1.dp)) {
+                                .padding(horizontal = 7.dp, vertical = 2.5.dp)) {
                                 Text(label, style = tvTextStyle(11f, 14f, androidx.compose.ui.text.font.FontWeight.SemiBold),
                                     color = tint, maxLines = 1)
                             }

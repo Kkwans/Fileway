@@ -261,7 +261,6 @@ data class TvActiveInput(
                         } else false
                     }
                     .clickable(enabled = interactive) { editing = true }
-                    .focusable(enabled = interactive)
                     .background(MaterialTheme.colorScheme.surface, shape)
                     .border(if (wrapperFocused) 2.dp else 1.dp, borderColor, shape)
                     .padding(horizontal = 12.dp, vertical = 12.dp),
@@ -294,8 +293,14 @@ data class TvActiveInput(
     Dialog(onDismissRequest = onBack, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
         TvApplyDialogBlur(overlaySpec.blurDp)
         TvRemoteDialogKeys(onBack)
-        val body=remember { FocusRequester() }
-        LaunchedEffect(title) { androidx.compose.runtime.withFrameNanos {};body.requestFocus() }
+        val body = remember { FocusRequester() }
+        val closeFocus = remember { FocusRequester() }
+        LaunchedEffect(title) {
+            androidx.compose.runtime.withFrameNanos {}
+            if (!runCatching { body.requestFocus() }.getOrDefault(false)) {
+                runCatching { closeFocus.requestFocus() }
+            }
+        }
         BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xFF03090C).copy(alpha = overlaySpec.scrimAlpha))) {
             Column(Modifier.align(Alignment.CenterEnd).width((maxWidth * .46f).coerceIn(320.dp, 460.dp)).fillMaxHeight()
                 .tvOverlayGlassSurface(MaterialTheme.colorScheme.surface, RoundedCornerShape(topStart = 19.dp, bottomStart = 19.dp), overlaySpec)
@@ -303,7 +308,7 @@ data class TvActiveInput(
                     bottom = LocalTvLayout.current.vertical), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                    TvToolbarAction("关闭",Art.drawable.fileway_ic_close,onDismiss)
+                    TvToolbarAction("关闭", Art.drawable.fileway_ic_close, onDismiss, Modifier.focusRequester(closeFocus))
                 }
                 Column(Modifier.weight(1f).fillMaxWidth().focusRequester(body).focusGroup(),verticalArrangement=Arrangement.spacedBy(12.dp),content=content)
             }
@@ -319,12 +324,6 @@ data class TvActiveInput(
         val previousKey=gateway?.key;val previousBack=gateway?.back
         val window=(view.parent as? DialogWindowProvider)?.window
         val previousCallback=window?.callback
-        val guardedCallback = if (confirmGuard != null && previousCallback != null) object : Window.Callback by previousCallback {
-            override fun dispatchKeyEvent(event: KeyEvent): Boolean =
-                confirmGuard.intercept(event) || previousCallback.dispatchKeyEvent(event)
-        } else null
-        if (window != null && guardedCallback != null) window.callback = guardedCallback
-        val receiver:(Int)->Unit={code->val time=SystemClock.uptimeMillis();view.rootView.dispatchKeyEvent(KeyEvent(time,time,KeyEvent.ACTION_DOWN,code,0));view.rootView.dispatchKeyEvent(KeyEvent(time,time,KeyEvent.ACTION_UP,code,0));Unit}
         val goBack:()->Unit={
             val active = gateway?.activeInput
             val imm = view.context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
@@ -341,7 +340,20 @@ data class TvActiveInput(
                 }
                 else -> latestBack()
             }
-        };gateway?.key=receiver;gateway?.back=goBack
+        }
+        val guardedCallback = if (window != null && previousCallback != null) object : Window.Callback by previousCallback {
+            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                if (confirmGuard?.intercept(event) == true) return true
+                if (event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
+                    if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) goBack()
+                    return true
+                }
+                return previousCallback.dispatchKeyEvent(event)
+            }
+        } else null
+        if (window != null && guardedCallback != null) window.callback = guardedCallback
+        val receiver:(Int)->Unit={code->val time=SystemClock.uptimeMillis();view.rootView.dispatchKeyEvent(KeyEvent(time,time,KeyEvent.ACTION_DOWN,code,0));view.rootView.dispatchKeyEvent(KeyEvent(time,time,KeyEvent.ACTION_UP,code,0));Unit}
+        gateway?.key=receiver;gateway?.back=goBack
         onDispose{
             if (window != null && guardedCallback != null && window.callback === guardedCallback) window.callback = previousCallback
             if(gateway?.key===receiver)gateway.key=previousKey;if(gateway?.back===goBack)gateway.back=previousBack

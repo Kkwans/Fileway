@@ -3,6 +3,7 @@ package io.github.kkwans.fileway.tv
 import android.view.KeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -532,7 +533,7 @@ internal fun TvPhotoScreen(
             }
             LazyVerticalGrid(
                 GridCells.Fixed(columns),
-                Modifier.fillMaxSize(),
+                Modifier.fillMaxSize().focusGroup(),
                 state = grid,
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -720,7 +721,17 @@ private fun TvPhotoSourcePanel(
         loadingDir = false
     }
 
-    TvPanel("相册来源", onClose) {
+    TvPanel(
+        "相册来源",
+        onClose,
+        onBack = {
+            if (pathStack.isNotEmpty() || currentPath != "/") {
+                val prev = pathStack.removeLastOrNull()
+                currentPath = prev?.first ?: "/"
+                currentWirePath = prev?.second ?: "/"
+            } else onClose()
+        },
+    ) {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (photoSources.customRoots.isNotEmpty()) {
                 item {
@@ -816,12 +827,9 @@ private fun TvPhotoSourcePanel(
             }
             if (loadingDir) {
                 item {
-                    Text(
-                        "正在读取目录…",
-                        Modifier.padding(12.dp),
-                        style = tvTextStyle(14, 20),
-                        color = LocalTvSurfaces.current.secondaryText,
-                    )
+                    Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.Center) {
+                        if (delayedBusy(true)) TvLoadingLabel("正在读取目录")
+                    }
                 }
             } else {
                 items(subfolders, key = { "sub-${it.mediaKey}" }) { folder ->

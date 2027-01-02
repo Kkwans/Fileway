@@ -323,7 +323,7 @@ internal fun TvPersonalLibrary(
         LazyVerticalGrid(GridCells.Fixed(columns), state = grid, verticalArrangement = Arrangement.spacedBy(TvFavoriteGrid.rowGap),
             horizontalArrangement = Arrangement.spacedBy(gap),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = TvFavoriteGrid.inset.coerceAtLeast(12.dp)),
-            modifier = Modifier.weight(1f).fillMaxWidth()) {
+            modifier = Modifier.weight(1f).fillMaxWidth().focusGroup()) {
             itemsIndexed(records, key = { i, _ -> identifiers[i] }, contentType = { _, _ -> kind }) { i, item ->
                 val id = identifiers[i]
                 val history = if (favorites) null else resume[i]

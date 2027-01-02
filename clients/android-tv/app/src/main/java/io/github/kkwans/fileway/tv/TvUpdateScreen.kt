@@ -222,7 +222,7 @@ internal fun TvUpdatePane(
                     }
                     if (manifest.notes.isNotBlank()) {
                         Box(Modifier.fillMaxWidth().height(.75.dp).background(LocalTvSurfaces.current.outline.copy(alpha = .35f)))
-                        Column(Modifier.weight(1f, fill = false).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
                                 "更新日志",
                                 style = tvTextStyle(12.5f, 17f, FontWeight.Medium),
@@ -232,7 +232,7 @@ internal fun TvUpdatePane(
                             val notesBg = if (LocalTvRibbonDark.current) Color(0x450A1316) else LocalTvSurfaces.current.raised.copy(alpha = .5f)
                             Box(
                                 Modifier.fillMaxWidth()
-                                    .heightIn(min = 180.dp, max = 560.dp)
+                                    .heightIn(min = 120.dp, max = 380.dp)
                                     .clip(notesShape)
                                     .background(notesBg)
                                     .border(.75.dp, LocalTvSurfaces.current.outline.copy(alpha = .4f), notesShape)
@@ -272,17 +272,22 @@ private fun TvUpdateDirectoryDialog(
 ) {
     val focus = remember { FocusRequester() }
     val interactive = LocalTvInteractive.current
-    LaunchedEffect(interactive) {
-        if (interactive) {
-            withFrameNanos {}
-            focus.requestFocus()
-        }
-    }
+    val overlaySpec = LocalTvDisplay.current.resolvedOverlaySpec()
     Dialog(onDismissRequest = { if (interactive) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
+        TvApplyDialogBlur(overlaySpec.blurDp)
         if (interactive) TvRemoteDialogKeys(onDismiss)
+        LaunchedEffect(interactive) {
+            if (interactive) {
+                withFrameNanos {}
+                runCatching { focus.requestFocus() }
+            }
+        }
+        Box(Modifier.fillMaxSize().background(Color(0xFF03090C).copy(alpha = overlaySpec.scrimAlpha)), contentAlignment = Alignment.Center) {
         Column(
-            Modifier.widthIn(max = 720.dp).background(MaterialTheme.colorScheme.surface, TvShape).padding(24.dp),
+            Modifier.widthIn(max = 720.dp).fillMaxWidth(0.9f)
+                .tvOverlayGlassSurface(MaterialTheme.colorScheme.surface, TvShape, overlaySpec)
+                .padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text("安装包目录", style = MaterialTheme.typography.titleLarge)
@@ -297,6 +302,7 @@ private fun TvUpdateDirectoryDialog(
                 TvButton("取消", onDismiss, enabled = enabled)
                 TvButton("应用目录", onApply, enabled = enabled)
             }
+        }
         }
     }
 }
@@ -316,7 +322,7 @@ private fun TvUpdateVersion(
             if (!badge.isNullOrBlank()) {
                 Box(Modifier.clip(RoundedCornerShape(5.dp))
                     .background(MaterialTheme.colorScheme.primary.copy(alpha = .16f))
-                    .padding(horizontal = 6.dp, vertical = 1.dp)) {
+                    .padding(horizontal = 7.dp, vertical = 2.5.dp)) {
                     Text(badge, style = tvTextStyle(11, 14, FontWeight.Medium),
                         color = MaterialTheme.colorScheme.primary, maxLines = 1)
                 }
@@ -417,8 +423,17 @@ private fun TvUpdateStatus(state: TvUpdateState) {
     if (title != null || message != null) {
         Column(Modifier.fillMaxWidth().preferencePanel().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val hasDeterminateBar = (state.phase == TvUpdatePhase.PREPARING || state.phase == TvUpdatePhase.DOWNLOADING) && state.total != null
             title?.let {
-                Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyLarge)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (state.busy && !hasDeterminateBar) {
+                        TvWaitArc(Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                    }
+                    Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyLarge)
+                }
             }
             if (state.phase == TvUpdatePhase.PREPARING || state.phase == TvUpdatePhase.DOWNLOADING) {
                 val total = state.total

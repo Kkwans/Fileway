@@ -289,7 +289,7 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
                             onBack = { backFromPage() }, onLocation = { locationOpen = true },
                             onDown = { restoreRequest++ },
                             onAncestor = model::browseAncestor) {
-                            TvRibbonAction({ sortOpen = true }, Modifier.height(41.dp).focusRequester(sortFocus)) {
+                            TvRibbonAction({ sortOpen = true }, Modifier.heightIn(min = 44.dp).focusRequester(sortFocus)) {
                                 Icon(painterResource(Art.drawable.fileway_ic_sort), null, Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(order.label, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
@@ -956,10 +956,12 @@ private fun TvFiles(
             }
         }
         if (showBusy) {
-            Text(if (state.search) "正在搜索…" else "正在刷新…",
+            TvLoadingLabel(
+                if (state.search) "正在搜索" else "正在刷新",
                 Modifier.align(Alignment.BottomEnd).clip(TvShape).background(MaterialTheme.colorScheme.surface)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                style = MaterialTheme.typography.bodySmall, color = LocalTvSurfaces.current.secondaryText)
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                inline = true,
+            )
         }
     }
 }
@@ -1441,7 +1443,7 @@ private fun TvLocationPanel(path: String, onClose: () -> Unit) {
 }
 
 @Composable
-private fun TvReadableInfo(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+internal fun TvReadableInfo(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val scroll = rememberScrollState()
     val scope = rememberCoroutineScope()
     val step = with(LocalDensity.current) { 96.dp.roundToPx() }

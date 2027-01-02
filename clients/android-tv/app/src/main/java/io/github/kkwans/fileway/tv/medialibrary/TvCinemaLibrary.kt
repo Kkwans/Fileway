@@ -623,16 +623,17 @@ internal fun CinemaLibrary(
                     navigation()
                 }
                 if (totalCount != null && totalCount >= 0 && layout.contentWidth > 790.dp) {
-                    Text("$totalCount 部", style = MediaType.secondary, color = colors.secondary)
-                    Spacer(Modifier.padding(start = 10.dp).width(1.dp).height(16.dp).background(colors.secondary.copy(alpha = .3f)))
+                    Text("$totalCount 部", style = MediaType.secondary.copy(fontFeatureSettings = "tnum"), color = colors.secondary)
                 }
                 if (rightActions != null) {
+                    if (totalCount != null && totalCount >= 0 && layout.contentWidth > 790.dp) {
+                        Spacer(Modifier.padding(horizontal = 6.dp).width(1.dp).height(16.dp).background(colors.secondary.copy(alpha = .3f)))
+                    }
                     rightActions()
-                    Spacer(Modifier.padding(horizontal = 4.dp).width(1.dp).height(16.dp).background(colors.secondary.copy(alpha = .3f)))
                 }
                 val cycleOrder = remember { listOf(0, 5, 6, 7, 8) }
                 if (onUGreen != null) {
-                    Spacer(Modifier.padding(horizontal = 4.dp).width(1.dp).height(16.dp).background(colors.secondary.copy(alpha = .3f)))
+                    Spacer(Modifier.padding(horizontal = 6.dp).width(1.dp).height(16.dp).background(colors.secondary.copy(alpha = .3f)))
                     TvRibbonAction(
                         onUGreen,
                         Modifier.focusRequester(ugreenButton).focusProperties {
@@ -784,12 +785,22 @@ internal fun CinemaLibrary(
             }
         }
     }
+    var wasSorting by remember { mutableStateOf(false) }
+    LaunchedEffect(sorting) {
+        if (sorting) {
+            wasSorting = true
+        } else if (wasSorting) {
+            wasSorting = false
+            withFrameNanos { }
+            runCatching { sortButton.requestFocus() }
+        }
+    }
     if (sorting && onSort != null) {
-        fun close() { sorting = false; sortButton.requestFocus() }
+        fun close() { sorting = false }
         Dialog(onDismissRequest = ::close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             TvRemoteDialogKeys(::close)
             val first = remember { FocusRequester() }
-            LaunchedEffect(Unit) { withFrameNanos { }; first.requestFocus() }
+            LaunchedEffect(Unit) { withFrameNanos { }; runCatching { first.requestFocus() } }
             Box(Modifier.fillMaxSize().padding(horizontal = layout.horizontal, vertical = layout.vertical),
                 contentAlignment = Alignment.CenterEnd) {
                 Column(Modifier.width(269.dp).background(colors.surface, RoundedCornerShape(19.dp)).padding(22.dp)
