@@ -225,6 +225,42 @@ class NasSession private constructor(val profile: ServerProfile, val id: String,
         val query = java.net.URLEncoder.encode(path, "UTF-8")
         return JSONObject(response("GET", "/api/media/sprite?path=$query", accepted = setOf(200, 202)))
     }
+    suspend fun catalogSpriteMetadata(
+        libraryId: String,
+        itemId: String,
+        editionId: String? = null,
+        variantId: String? = null,
+        bindingId: String? = null,
+    ): JSONObject {
+        val query = buildCatalogSpriteQuery(libraryId, itemId, editionId, variantId, bindingId)
+        return JSONObject(response("GET", "/api/media/sprite?$query", accepted = setOf(200, 202)))
+    }
+    suspend fun catalogSpriteImage(
+        libraryId: String,
+        itemId: String,
+        editionId: String? = null,
+        variantId: String? = null,
+        bindingId: String? = null,
+    ): PreviewLease {
+        val query = buildCatalogSpriteQuery(libraryId, itemId, editionId, variantId, bindingId)
+        return assetLease("/api/media/sprite.jpg?$query")
+    }
+    private fun buildCatalogSpriteQuery(
+        libraryId: String,
+        itemId: String,
+        editionId: String?,
+        variantId: String?,
+        bindingId: String?,
+    ): String {
+        fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
+        val parts = mutableListOf("libraryId=${enc(libraryId)}", "itemId=${enc(itemId)}")
+        if (!editionId.isNullOrBlank() && !variantId.isNullOrBlank() && !bindingId.isNullOrBlank()) {
+            parts += "editionId=${enc(editionId)}"
+            parts += "variantId=${enc(variantId)}"
+            parts += "bindingId=${enc(bindingId)}"
+        }
+        return parts.joinToString("&")
+    }
     suspend fun assetLease(endpoint: String): PreviewLease {
         require(endpoint.startsWith("/api/") && !endpoint.startsWith("//"))
         token()

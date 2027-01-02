@@ -7,6 +7,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -21,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -38,6 +40,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.Image as CoilImage
 import coil3.compose.asPainter
@@ -68,27 +71,53 @@ internal enum class FileRisk(val label: String, val icon: Int) {
 }
 
 @Composable
-internal fun FileRiskBadge(risk: FileRisk, modifier: Modifier = Modifier) {
+internal fun FileRiskBadge(
+    risk: FileRisk,
+    modifier: Modifier = Modifier,
+    compactIconOnly: Boolean = false,
+) {
     val colors = FilewayTheme.colors
     val status = FilewayTheme.status
+    val light = colors.surface.luminance() > 0.5f
     val high = risk == FileRisk.HIGH
-    val background = if (high) colors.errorContainer else status.warningContainer
-    val foreground = if (high) colors.onErrorContainer else status.onWarningContainer
-    val style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
+    val tint = if (high) colors.error else status.warning
+    val background = tint.copy(alpha = if (light) 0.11f else 0.18f)
+    val border = tint.copy(alpha = if (light) 0.24f else 0.32f)
+    val foreground = if (high) colors.error else if (light) status.onWarningContainer else status.warning
+    val badgeShape = RoundedCornerShape(6.dp)
+    if (compactIconOnly) {
+        Box(
+            modifier
+                .size(20.dp)
+                .background(background, badgeShape)
+                .border(0.5.dp, border, badgeShape)
+                .clearAndSetSemantics { text = AnnotatedString(risk.label) },
+            contentAlignment = Alignment.Center,
+        ) {
+            FilewayIcon(risk.icon, null, Modifier.size(11.dp), tint = foreground)
+        }
+        return
+    }
+    val style = MaterialTheme.typography.labelSmall.copy(
+        fontSize = 11.sp,
+        lineHeight = 14.sp,
+        fontWeight = FontWeight.SemiBold,
+    )
     val label = rememberTextMeasurer().measure(risk.label, style = style, softWrap = false)
     BoxWithConstraints(modifier.clearAndSetSemantics { text = AnnotatedString(risk.label) }) {
         // Reserve both insets, glyph and gap. Never clip a level at a large font scale.
         val fits = with(LocalDensity.current) {
-            label.size.width + 2 * 4.dp.roundToPx() + 14.dp.roundToPx() + 2.dp.roundToPx() <= constraints.maxWidth &&
+            label.size.width + 2 * 5.dp.roundToPx() + 11.dp.roundToPx() + 3.dp.roundToPx() <= constraints.maxWidth &&
                 label.size.height + 2 * 2.dp.roundToPx() <= constraints.maxHeight
         }
         Row(
-            Modifier.background(background, RoundedCornerShape(6.dp))
-                .padding(horizontal = 4.dp, vertical = if (fits) 2.dp else 4.dp),
+            Modifier.background(background, badgeShape)
+                .border(0.5.dp, border, badgeShape)
+                .padding(horizontal = if (fits) 5.dp else 4.dp, vertical = if (fits) 2.dp else 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            FilewayIcon(risk.icon, null, Modifier.size(14.dp), tint = foreground)
+            FilewayIcon(risk.icon, null, Modifier.size(11.dp), tint = foreground)
             if (fits) Text(risk.label, style = style, color = foreground, maxLines = 1)
         }
     }
@@ -183,21 +212,7 @@ internal fun FileRiskBadge(risk: FileRisk, modifier: Modifier = Modifier) {
         }
     }
     @Composable fun artwork(modifier: Modifier) {
-        if (badge == null || !centered) preview(modifier)
-        else Box {
-            preview(modifier)
-            // Only the preview determines the grid geometry, including natural aspect ratios.
-            Box(Modifier.matchParentSize(), contentAlignment = Alignment.Center) {
-                if (file.directory) {
-                    Box(Modifier.sizeIn(maxWidth = 108.dp, maxHeight = 80.dp).fillMaxSize(), contentAlignment = Alignment.BottomEnd) {
-                        FileRiskBadge(badge)
-                    }
-                } else {
-                    // Leave the center of media thumbnails available for progress and playback.
-                    FileRiskBadge(badge, Modifier.align(Alignment.TopEnd).widthIn(max = 24.dp))
-                }
-            }
-        }
+        preview(modifier)
     }
     @Composable fun caption(modifier: Modifier) {
         Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -256,6 +271,7 @@ internal fun FileRiskBadge(risk: FileRisk, modifier: Modifier = Modifier) {
     Surface(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).then(action),
         shape = RoundedCornerShape(12.dp), color = selectionColors.containerColor,
         border = selectionColors.border) {
+        Box(Modifier.fillMaxWidth()) {
         Column {
             when (layout) {
                 FileLayout.COVER -> Column(Modifier.fillMaxWidth().padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -301,6 +317,15 @@ internal fun FileRiskBadge(risk: FileRisk, modifier: Modifier = Modifier) {
                     }
                 }
             }
+        }
+        // Concentric top-right card anchor (12dp outer - 6dp inset = 6dp badge radius). Never overlaps centered folders.
+        if (badge != null && centered) {
+            FileRiskBadge(
+                risk = badge,
+                compactIconOnly = layout == FileLayout.COMPACT || !file.directory,
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp),
+            )
+        }
         }
     }
 }

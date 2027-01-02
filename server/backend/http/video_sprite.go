@@ -19,9 +19,27 @@ import (
 	"time"
 
 	"github.com/Kkwans/nas-file-browser/backend/files"
+	"github.com/Kkwans/nas-file-browser/backend/medialibrary"
 	"github.com/Kkwans/nas-file-browser/backend/mediatools"
 	"github.com/Kkwans/nas-file-browser/backend/pathmeta"
 )
+
+type videoSpriteTarget struct {
+	KeyPath string
+	RealPath string
+	Name string
+	Size int64
+	ModTime time.Time
+	Query string
+	Close func()
+}
+
+func (t *videoSpriteTarget) close() {
+	if t != nil && t.Close != nil {
+		t.Close()
+		t.Close = nil
+	}
+}
 
 const (
 	spriteMaxTiles  = 100
@@ -77,44 +95,44 @@ func spriteSampling(duration float64) (float64, int) {
 	return duration / float64(number), number
 }
 
-func videoSpriteKey(file *files.FileInfo, meta videoSpriteResponse) string {
-	payload := fmt.Sprintf("%s|%s|%d|%d|%.4f|%d|%d|%d", spriteVersion, file.Path, file.Size,
-		file.ModTime.UnixNano(), meta.Interval, meta.Number, meta.Width, meta.Height)
+func videoSpriteKey(target videoSpriteTarget, meta videoSpriteResponse) string {
+	payload := fmt.Sprintf("%s|%s|%d|%d|%.4f|%d|%d|%d", spriteVersion, target.KeyPath, target.Size,
+		target.ModTime.UnixNano(), meta.Interval, meta.Number, meta.Width, meta.Height)
 	digest := sha256.Sum256([]byte(payload))
 	return "sprite:" + hex.EncodeToString(digest[:])
 }
 
-func (service *videoSpriteService) loadOrCreate(ctx context.Context, file *files.FileInfo) (videoSpriteResponse, []byte, error) {
+func (service *videoSpriteService) loadOrCreate(ctx context.Context, target videoSpriteTarget) (videoSpriteResponse, []byte, error) {
 	if service.cache == nil {
 		return videoSpriteResponse{}, nil, fmt.Errorf("雪碧图缓存未配置")
 	}
-	meta, err := describeVideoSprite(ctx, file)
+	meta, err := describeVideoSprite(ctx, target)
 	if err != nil {
 		return videoSpriteResponse{}, nil, err
 	}
-	return service.loadForMeta(ctx, file, meta)
+	return service.loadForMeta(ctx, target, meta)
 }
 
-func describeVideoSprite(ctx context.Context, file *files.FileInfo) (videoSpriteResponse, error) {
+func describeVideoSprite(ctx context.Context, target videoSpriteTarget) (videoSpriteResponse, error) {
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	probe, err := defaultMediaProbe(probeCtx, file.RealPath(), false)
+	probe, err := defaultMediaProbe(probeCtx, target.RealPath, false)
 	if err != nil {
 		return videoSpriteResponse{}, err
 	}
 	width, height := spriteTileGeometry(probe.Width, probe.Height)
 	interval, number := spriteSampling(probe.Duration)
 	columns := min(spriteColumns, number)
-	meta := videoSpriteResponse{Path: file.Path, Number: number, Column: columns, Width: width, Height: height, Interval: interval}
+	meta := videoSpriteResponse{Path: target.KeyPath, Number: number, Column: columns, Width: width, Height: height, Interval: interval}
 	meta.HDR = probe.VideoTransfer == "smpte2084"
 	return meta, nil
 }
 
-func (service *videoSpriteService) loadForMeta(ctx context.Context, file *files.FileInfo, meta videoSpriteResponse) (videoSpriteResponse, []byte, error) {
+func (service *videoSpriteService) loadForMeta(ctx context.Context, target videoSpriteTarget, meta videoSpriteResponse) (videoSpriteResponse, []byte, error) {
 	if service.cache == nil {
 		return meta, nil, fmt.Errorf("雪碧图缓存未配置")
 	}
-	key := videoSpriteKey(file, meta)
+	key := videoSpriteKey(target, meta)
 	if cached, ok, loadErr := loadPreviewCache(ctx, service.cache, key); loadErr == nil && ok && len(cached) > 0 {
 		return meta, cached, nil
 	}
@@ -130,7 +148,7 @@ func (service *videoSpriteService) loadForMeta(ctx context.Context, file *files.
 		case <-workCtx.Done():
 			return nil, context.Cause(workCtx)
 		}
-		generated, generateErr := generateVideoSprite(workCtx, file.RealPath(), meta)
+		generated, generateErr := generateVideoSprite(workCtx, target.RealPath, meta)
 		if generateErr != nil {
 			return nil, generateErr
 		}
@@ -245,39 +263,128 @@ func spriteFrameArgs(source string, timestamp float64, width, height int) []stri
 		"-frames:v", "1", "-threads", "1", "-q:v", "5", "-f", "image2", "-vcodec", "mjpeg", "pipe:1"}
 }
 
-func videoSpriteFile(r *http.Request, d *data) (*files.FileInfo, int, error) {
+func resolveVideoSpriteTarget(r *http.Request, d *data) (videoSpriteTarget, int, error) {
 	if !d.user.Perm.Download {
-		return nil, http.StatusForbidden, fmt.Errorf("没有读取媒体的权限")
+		return videoSpriteTarget{}, http.StatusForbidden, fmt.Errorf("没有读取媒体的权限")
 	}
-	value := r.URL.Query().Get("path")
-	if value == "" {
-		return nil, http.StatusBadRequest, fmt.Errorf("媒体路径不能为空")
+	q := r.URL.Query()
+	rawPath := q.Get("path")
+	libraryID := q.Get("libraryId")
+	itemID := q.Get("itemId")
+	if rawPath == "" && libraryID != "" && itemID != "" {
+		return resolveCatalogSpriteTarget(r, d, libraryID, itemID, q.Get("editionId"), q.Get("variantId"), q.Get("bindingId"))
 	}
-	value = pathmeta.Clean(value)
+	if rawPath == "" {
+		return videoSpriteTarget{}, http.StatusBadRequest, fmt.Errorf("媒体路径不能为空")
+	}
+	value := pathmeta.Clean(rawPath)
 	file, err := files.NewFileInfo(&files.FileOptions{Fs: d.user.Fs, Path: value, Modify: d.user.Perm.Modify,
 		Expand: true, SkipSubtitles: true, ReadHeader: d.server.TypeDetectionByHeader, Checker: d})
 	if err != nil {
-		return nil, errToStatus(err), err
+		return videoSpriteTarget{}, errToStatus(err), err
 	}
 	if file.IsDir || (file.Type != "" && file.Type != "video") {
-		return nil, http.StatusBadRequest, fmt.Errorf("仅视频文件支持雪碧图")
+		return videoSpriteTarget{}, http.StatusBadRequest, fmt.Errorf("仅视频文件支持雪碧图")
 	}
-	return file, 0, nil
+	return videoSpriteTarget{
+		KeyPath:  file.Path,
+		RealPath: file.RealPath(),
+		Name:     file.Name,
+		Size:     file.Size,
+		ModTime:  file.ModTime,
+		Query:    "path=" + url.QueryEscape(file.Path),
+	}, 0, nil
+}
+
+func resolveCatalogSpriteTarget(r *http.Request, d *data, libraryID, itemID, editionID, variantID, bindingID string) (videoSpriteTarget, int, error) {
+	ctx := r.Context()
+	if d.store == nil || d.store.MediaLibrary == nil {
+		return videoSpriteTarget{}, http.StatusServiceUnavailable, fmt.Errorf("影视库服务暂不可用")
+	}
+	library, err := currentMediaLibrary(ctx, d, d.user.ID, libraryID)
+	if err != nil {
+		status, err := mediaAccessError(err)
+		return videoSpriteTarget{}, status, err
+	}
+	var evidence *medialibrary.PlaybackAccess
+	if editionID != "" && variantID != "" && bindingID != "" {
+		evidence, err = d.store.MediaLibrary.ResolvePlayback(ctx, d.user.ID, library.ID, itemID, editionID, variantID, bindingID)
+		if err != nil {
+			status, err := mediaAccessError(err)
+			return videoSpriteTarget{}, status, err
+		}
+	} else {
+		variants, listErr := d.store.MediaLibrary.ListPlaybackVariants(ctx, d.user.ID, library.ID, itemID, "", 16)
+		if listErr != nil || variants == nil || len(variants.Items) == 0 {
+			if listErr != nil {
+				status, err := mediaAccessError(listErr)
+				return videoSpriteTarget{}, status, err
+			}
+			return videoSpriteTarget{}, http.StatusNotFound, fmt.Errorf("未找到可用片源")
+		}
+		var chosen *medialibrary.PlaybackVariant
+		for i := range variants.Items {
+			if variants.Items[i].IsDefault {
+				chosen = &variants.Items[i]
+				break
+			}
+		}
+		if chosen == nil {
+			chosen = &variants.Items[0]
+		}
+		accessPage, pageErr := d.store.MediaLibrary.ListPlaybackAccess(ctx, d.user.ID, library.ID, itemID, chosen.EditionID, chosen.VariantID, "", 4)
+		if pageErr != nil || accessPage == nil || len(accessPage.Items) == 0 {
+			if pageErr != nil {
+				status, err := mediaAccessError(pageErr)
+				return videoSpriteTarget{}, status, err
+			}
+			return videoSpriteTarget{}, http.StatusNotFound, fmt.Errorf("未找到可用片源绑定")
+		}
+		item := accessPage.Items[0]
+		evidence = &item
+	}
+	access := mediaAccessContext{viewer: d.user.ID, session: d.deviceSession, playback: evidence}
+	opened, err := access.openPlayback(ctx, d)
+	if err != nil {
+		status, err := mediaAccessError(err)
+		return videoSpriteTarget{}, status, err
+	}
+	info, _, err := opened.State()
+	if err != nil || info == nil || opened.File == nil {
+		_ = opened.Close()
+		return videoSpriteTarget{}, http.StatusNotFound, fmt.Errorf("无法读取片源文件")
+	}
+	params := url.Values{}
+	params.Set("libraryId", library.ID)
+	params.Set("itemId", itemID)
+	params.Set("editionId", evidence.EditionID)
+	params.Set("variantId", evidence.VariantID)
+	params.Set("bindingId", evidence.Binding.BindingID)
+	return videoSpriteTarget{
+		KeyPath:  "/@catalog/" + library.ID + "/" + evidence.VariantID,
+		RealPath: opened.File.Name(),
+		Name:     info.Name(),
+		Size:     info.Size(),
+		ModTime:  info.ModTime(),
+		Query:    params.Encode(),
+		Close:    func() { _ = opened.Close() },
+	}, 0, nil
 }
 
 func (service *videoSpriteService) metaHandler() handleFunc {
 	return withUser(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
-		file, status, err := videoSpriteFile(r, d)
+		target, status, err := resolveVideoSpriteTarget(r, d)
 		if err != nil {
 			return status, err
 		}
-		meta, err := describeVideoSprite(r.Context(), file)
+		defer target.close()
+		meta, err := describeVideoSprite(r.Context(), target)
 		if err != nil {
 			return http.StatusInternalServerError, err
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 600*time.Millisecond)
 		defer cancel()
-		_, _, err = service.loadForMeta(ctx, file, meta)
+		_, _, err = service.loadForMeta(ctx, target, meta)
 		if errors.Is(err, context.DeadlineExceeded) {
 			meta.State = "preparing"
 			return renderJSONStatus(w, meta, http.StatusAccepted)
@@ -288,24 +395,25 @@ func (service *videoSpriteService) metaHandler() handleFunc {
 			return renderJSON(w, r, meta)
 		}
 		meta.State = "ready"
-		meta.URL = fmt.Sprintf("%s/api/media/sprite.jpg?path=%s", d.server.BaseURL, url.QueryEscape(file.Path))
+		meta.URL = fmt.Sprintf("%s/api/media/sprite.jpg?%s", d.server.BaseURL, target.Query)
 		return renderJSON(w, r, meta)
 	})
 }
 
 func (service *videoSpriteService) imageHandler() handleFunc {
 	return withUser(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
-		file, status, err := videoSpriteFile(r, d)
+		target, status, err := resolveVideoSpriteTarget(r, d)
 		if err != nil {
 			return status, err
 		}
-		_, data, err := service.loadOrCreate(r.Context(), file)
+		defer target.close()
+		_, data, err := service.loadOrCreate(r.Context(), target)
 		if err != nil {
 			return http.StatusInternalServerError, err
 		}
 		w.Header().Set("Cache-Control", previewCacheControl)
 		w.Header().Set("Content-Type", "image/jpeg")
-		http.ServeContent(w, r, file.Name+".sprite.jpg", file.ModTime, bytes.NewReader(data))
+		http.ServeContent(w, r, target.Name+".sprite.jpg", target.ModTime, bytes.NewReader(data))
 		return 0, nil
 	})
 }

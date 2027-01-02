@@ -211,12 +211,16 @@ import java.util.Locale
         FilewayHazeContainer { StartupRestoreScreen(state = state, onCancel = model::cancel) }
         return
     }
+    val searchShownOverlay = state.searchDisplayed && search.open
     val isAuxiliaryOverlayTab = (state.tab == "account" && state.connected) ||
         (state.tab == "admin-users" && state.connected) ||
         (state.tab == "server-settings" && state.connected) ||
         state.tab == "cache-images" ||
         state.tab == "local-files" ||
-        (!state.connected && state.tab == "downloads")
+        (!state.connected && state.tab == "downloads") ||
+        state.destination.isSettingsEntry ||
+        state.destination == ClientDestination.UPDATES ||
+        searchShownOverlay
     var lastShellTab by remember(state.previewScope, state.connected) {
         mutableStateOf(if (state.connected) "files" else "connection")
     }
@@ -228,6 +232,9 @@ import java.util.Locale
         !supportsUnifiedFileSplit && documentEdit.file != null -> ClientOverlayKind.DOCUMENT_EDIT
         !supportsUnifiedFileSplit && document.file != null -> ClientOverlayKind.DOCUMENT_PREVIEW
         !supportsUnifiedFileSplit && archive.file != null -> ClientOverlayKind.ARCHIVE
+        state.destination == ClientDestination.UPDATES -> ClientOverlayKind.UPDATES
+        state.destination.isSettingsEntry -> ClientOverlayKind.SETTINGS
+        searchShownOverlay -> ClientOverlayKind.SEARCH
         state.tab == "account" && state.connected -> ClientOverlayKind.ACCOUNT
         state.tab == "admin-users" && state.connected -> ClientOverlayKind.ADMIN_USERS
         state.tab == "server-settings" && state.connected -> ClientOverlayKind.SERVER_SETTINGS
@@ -239,7 +246,7 @@ import java.util.Locale
     }
     val hasMediaOverlay = !supportsUnifiedFileSplit && state.selected != null
     val hasOverlay = hasMediaOverlay || overlayKind != ClientOverlayKind.NONE
-    val shellRootState = if (isAuxiliaryOverlayTab) state.copy(tab = lastShellTab) else state
+    val shellRootState = if (isAuxiliaryOverlayTab) state.copy(tab = lastShellTab, searchDisplayed = false) else state
     CompositionLocalProvider(
         LocalPredictiveBackEnabled provides predictiveBackEnabled,
         LocalFilewayBack provides ::requestBack,
@@ -508,6 +515,22 @@ import java.util.Locale
                                 }
                             }
                         }
+                        ClientOverlayKind.UPDATES -> FilewayHazeContainer {
+                            LibraryTheme { AppUpdatesScreen(model, onBack = ::requestBack) }
+                        }
+                        ClientOverlayKind.SETTINGS -> FilewayHazeContainer {
+                            pageState.SaveableStateProvider(state.destination.settingsPageKey(settingsVisits)) {
+                                LibraryTheme {
+                                    SettingsScreen(model, state,
+                                        initialCategory = state.destination.initialSettingsCategory, onBack = ::requestBack)
+                                }
+                            }
+                        }
+                        ClientOverlayKind.SEARCH -> FilewayHazeContainer {
+                            pageState.SaveableStateProvider(clientPageStateKey("search", search.baseWirePath)) {
+                                LibraryTheme { SearchScreen(model, state) }
+                            }
+                        }
                         ClientOverlayKind.LOCAL_DOWNLOADS -> FilewayHazeContainer {
                             LocalDownloadsScaffold(::requestBack) {
                                 CompositionLocalProvider(LocalSkipBottomNavigation provides true) { DownloadsScreen(model) }
@@ -592,6 +615,9 @@ private enum class ClientOverlayKind {
     CACHE_IMAGES,
     LOCAL_FILES,
     LOCAL_DOWNLOADS,
+    SETTINGS,
+    UPDATES,
+    SEARCH,
 }
 
 @Composable

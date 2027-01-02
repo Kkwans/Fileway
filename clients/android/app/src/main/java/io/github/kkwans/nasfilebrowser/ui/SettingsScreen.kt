@@ -42,7 +42,15 @@ import io.github.kkwans.nasfilebrowser.app.ClientState
 import io.github.kkwans.nasfilebrowser.app.ClientDestination
 import io.github.kkwans.nasfilebrowser.app.ClientMainDestination
 import io.github.kkwans.nasfilebrowser.app.destination
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewayBackHandler
+import io.github.kkwans.nasfilebrowser.ui.adaptive.FilewayPredictiveBackContainer
 import io.github.kkwans.nasfilebrowser.ui.adaptive.SplitPaneMath
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayGroupedOptionRow
 import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayRadius
@@ -87,6 +95,10 @@ import kotlinx.coroutines.launch
     val state by model.state.collectAsStateWithLifecycle()
     val active = activeOverride ?: state.destination.main ?: ClientDestination.forRoute(selected)?.main
     val navigationPulse = LocalFilewayNavigationPulse.current
+    val context = LocalContext.current
+    val mediaIconStyle by remember(context) {
+        io.github.kkwans.nasfilebrowser.data.MediaTabIconPreference.observe(context)
+    }.collectAsStateWithLifecycle()
     val labelStyle = MaterialTheme.typography.labelMedium
     val canvasColor = MaterialTheme.colorScheme.background
     CompositionLocalProvider(LocalFilewayIconFamily provides FilewayIconFamily.MATERIAL_ROUNDED, LocalRippleConfiguration provides null) {
@@ -106,7 +118,7 @@ import kotlinx.coroutines.launch
                 listOf(
                     Triple(ClientMainDestination.FILES, "文件", R.drawable.ic_nav_files_077),
                     Triple(ClientMainDestination.RECENT, "最近", R.drawable.ic_nav_history_077),
-                    Triple(ClientMainDestination.MEDIA, "影视", R.drawable.ic_video),
+                    Triple(ClientMainDestination.MEDIA, "影视", mediaIconStyle.drawableRes),
                     Triple(ClientMainDestination.LIBRARY, "资料", R.drawable.ic_library),
                     Triple(ClientMainDestination.TASKS, "任务", R.drawable.ic_tasks),
                 ).forEach { (tab, label, icon) ->
@@ -156,12 +168,7 @@ internal fun SettingsScreen(
     var selected by rememberSaveable(initialCategory) { mutableStateOf(initialCategory) }
     var restoreFocus by rememberSaveable { mutableStateOf<String?>(null) }
     var showNetworkDiagnostics by rememberSaveable { mutableStateOf(false) }
-    if (showNetworkDiagnostics) {
-        FilewayBackHandler(enabled = true) { showNetworkDiagnostics = false }
-        NetworkDiagnosticsScreen(model = model, onBack = { showNetworkDiagnostics = false })
-        return
-    }
-    BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding()) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         // The app rail and cutouts may leave much less space than the window class suggests.
         val areaWidth = maxWidth.value
         val spec = SplitPaneSpec(defaultRatio = .27f, minLeftDp = 248f,
@@ -181,49 +188,120 @@ internal fun SettingsScreen(
                 selected = null
             } else onBack()
         }
-        FilewayBackHandler(enabled = localBack && !imeVisible, onBack = goBack)
+        FilewayBackHandler(enabled = !showNetworkDiagnostics && localBack && !imeVisible, onBack = goBack)
 
         val rootTitle = if (state.connected) "设置" else "本机设置"
-        Column(Modifier.fillMaxSize()) {
-            FilewayTopAppBar(
-                title = if (dual || active == null) rootTitle else active.title,
-                leadingIcon = R.drawable.ic_arrow_back,
-                leadingDescription = if (localBack) "返回$rootTitle" else "返回来源页面",
-                onLeadingClick = goBack,
-            ) {
-                if (!dual && active == null) {
-                    FilewayTextButton(onClick = model::openUpdates, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text("检查更新", fontWeight = FontWeight.SemiBold)
-                    }
+        val directory: @Composable () -> Unit = {
+            SettingsDirectory(
+                model, state, catalog, selected = if (dual) active else null,
+                scroll = if (dual) sidebarScroll else directoryScroll,
+                restoreFocus = if (dual) null else restoreFocus,
+                onSelect = { selected = it; restoreFocus = null },
+            )
+        }
+        val content: @Composable () -> Unit = {
+            if (active != null) {
+                details.SaveableStateProvider(active.key) {
+                    SettingsDetail(model, state, active, catalog.managementInAccount, dual, initialCategory,
+                        onOpenDiagnostics = { showNetworkDiagnostics = true })
                 }
             }
-            if (state.connected) FilewaySessionNotice(model)
-            val directory: @Composable () -> Unit = {
-                SettingsDirectory(
-                    model, state, catalog, selected = if (dual) active else null,
-                    scroll = if (dual) sidebarScroll else directoryScroll,
-                    restoreFocus = if (dual) null else restoreFocus,
-                    onSelect = { selected = it; restoreFocus = null },
+        }
+        if (dual) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                FilewayTopAppBar(
+                    title = rootTitle,
+                    leadingIcon = R.drawable.ic_arrow_back,
+                    leadingDescription = "返回来源页面",
+                    onLeadingClick = goBack,
                 )
-            }
-            val content: @Composable () -> Unit = {
-                if (active != null) {
-                    details.SaveableStateProvider(active.key) {
-                        SettingsDetail(model, state, active, catalog.managementInAccount, dual, initialCategory,
-                            onOpenDiagnostics = { showNetworkDiagnostics = true })
-                    }
-                }
-            }
-            if (dual) {
+                if (state.connected) FilewaySessionNotice(model)
                 FilewaySplitWorkspace(
                     state = rememberFilewaySplitWorkspaceState("settings", spec),
                     modifier = Modifier.weight(1f),
                     listPane = directory,
                     detailPane = content,
                 )
-            } else {
-                Box(Modifier.weight(1f).widthIn(max = 680.dp).align(Alignment.CenterHorizontally)) {
-                    if (active == null) directory() else content()
+            }
+        } else {
+            // Double-layer stack so predictive back reveals the real settings directory underneath.
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                    FilewayTopAppBar(
+                        title = rootTitle,
+                        leadingIcon = R.drawable.ic_arrow_back,
+                        leadingDescription = "返回来源页面",
+                        onLeadingClick = onBack,
+                    ) {
+                        FilewayTextButton(onClick = model::openUpdates, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text("检查更新", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    if (state.connected) FilewaySessionNotice(model)
+                    Box(Modifier.weight(1f).widthIn(max = 680.dp).align(Alignment.CenterHorizontally)) {
+                        directory()
+                    }
+                }
+                AnimatedContent(
+                    targetState = active,
+                    contentKey = { it?.key },
+                    transitionSpec = {
+                        if (targetState != null && initialState == null) {
+                            (fadeIn(tween(210)) + slideInHorizontally(tween(230)) { it / 8 }) togetherWith fadeOut(tween(150))
+                        } else if (targetState == null && initialState != null) {
+                            fadeIn(tween(150)) togetherWith (fadeOut(tween(180)) + slideOutHorizontally(tween(210)) { it / 8 })
+                        } else {
+                            fadeIn(tween(180)) togetherWith fadeOut(tween(150))
+                        }
+                    },
+                    label = "settingsSubpage",
+                ) { page ->
+                    if (page != null) {
+                        FilewayPredictiveBackContainer(
+                            active = !showNetworkDiagnostics && !imeVisible && page.key == active?.key,
+                            onBack = goBack,
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding()) {
+                                FilewayTopAppBar(
+                                    title = page.title,
+                                    leadingIcon = R.drawable.ic_arrow_back,
+                                    leadingDescription = "返回$rootTitle",
+                                    onLeadingClick = goBack,
+                                )
+                                if (state.connected) FilewaySessionNotice(model)
+                                Box(Modifier.weight(1f).widthIn(max = 680.dp).align(Alignment.CenterHorizontally)) {
+                                    details.SaveableStateProvider(page.key) {
+                                        SettingsDetail(model, state, page, catalog.managementInAccount, dual = false, initialCategory,
+                                            onOpenDiagnostics = { showNetworkDiagnostics = true })
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Network diagnostics overlaid on top of settings so predictive back reveals the real settings page underneath.
+        AnimatedContent(
+            targetState = showNetworkDiagnostics,
+            transitionSpec = {
+                if (targetState) {
+                    (fadeIn(tween(210)) + slideInHorizontally(tween(230)) { it / 8 }) togetherWith fadeOut(tween(150))
+                } else {
+                    fadeIn(tween(150)) togetherWith (fadeOut(tween(180)) + slideOutHorizontally(tween(210)) { it / 8 })
+                }
+            },
+            label = "networkDiagnosticsOverlay",
+        ) { visible ->
+            if (visible) {
+                FilewayPredictiveBackContainer(
+                    active = showNetworkDiagnostics,
+                    onBack = { showNetworkDiagnostics = false },
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    NetworkDiagnosticsScreen(model = model, onBack = { showNetworkDiagnostics = false })
                 }
             }
         }
@@ -888,13 +966,25 @@ private fun DirectoryRiskSettingsGroup(context: android.content.Context) {
 
 @Composable
 private fun RiskFolderPreview(mode: RiskDisplayMode) {
-    Box(Modifier.size(44.dp).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        Modifier
+            .size(48.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(colors.surfaceContainerHighest.copy(alpha = 0.45f))
+            .clearAndSetSemantics {},
+        contentAlignment = Alignment.Center,
+    ) {
         FileTypeIcon(
-            name = "", directory = true, modifier = Modifier.size(40.dp),
-            folderTint = MaterialTheme.colorScheme.error.takeIf { mode == RiskDisplayMode.FOLDER_COLOR },
+            name = "", directory = true, modifier = Modifier.size(30.dp),
+            folderTint = colors.error.takeIf { mode == RiskDisplayMode.FOLDER_COLOR },
         )
         if (mode == RiskDisplayMode.ICON_BADGE) {
-            FileRiskBadge(FileRisk.HIGH, Modifier.align(Alignment.BottomEnd).widthIn(max = 24.dp))
+            FileRiskBadge(
+                FileRisk.HIGH,
+                compactIconOnly = true,
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 3.dp, end = 3.dp),
+            )
         }
     }
 }

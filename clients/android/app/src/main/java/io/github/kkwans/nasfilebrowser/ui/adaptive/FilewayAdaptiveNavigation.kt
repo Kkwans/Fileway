@@ -178,8 +178,8 @@ private fun RailNavPill(
             )
             .semantics { contentDescription = "${label}导航" },
         shape = shape,
-        color = if (selected) colors.primaryContainer else Color.Transparent,
-        border = if (selected) BorderStroke(0.5.dp, colors.primary.copy(alpha = if (light) 0.35f else 0.45f)) else null,
+        color = Color.Transparent,
+        border = null,
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -188,7 +188,7 @@ private fun RailNavPill(
             FilewayIcon(
                 icon,
                 null,
-                Modifier.size(21.dp),
+                Modifier.size(22.dp),
                 tint = if (selected) colors.primary else colors.onSurfaceVariant,
                 eventKey = eventKey,
             )
@@ -197,7 +197,7 @@ private fun RailNavPill(
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 ),
-                color = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                color = if (selected) colors.primary else colors.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -283,7 +283,12 @@ internal fun FilewayNavigationRail(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (state.connected) {
-                        MainNavEntries.forEach { (tab, label, icon) ->
+                        val railContext = androidx.compose.ui.platform.LocalContext.current
+                        val mediaIconStyle by remember(railContext) {
+                            io.github.kkwans.nasfilebrowser.data.MediaTabIconPreference.observe(railContext)
+                        }.collectAsStateWithLifecycle()
+                        MainNavEntries.forEach { (tab, label, defaultIcon) ->
+                            val icon = if (tab == ClientMainDestination.MEDIA) mediaIconStyle.drawableRes else defaultIcon
                             val selected = active == tab && !state.searchDisplayed && !state.destination.highlightsSettings
                             RailNavPill(
                                 label = label,
@@ -422,7 +427,12 @@ internal fun FilewayExpandedRail(
                     )
 
                     if (state.connected) {
-                        MainNavEntries.forEach { (tab, label, icon) ->
+                        val sidebarContext = androidx.compose.ui.platform.LocalContext.current
+                        val mediaIconStyle by remember(sidebarContext) {
+                            io.github.kkwans.nasfilebrowser.data.MediaTabIconPreference.observe(sidebarContext)
+                        }.collectAsStateWithLifecycle()
+                        MainNavEntries.forEach { (tab, label, defaultIcon) ->
+                            val icon = if (tab == ClientMainDestination.MEDIA) mediaIconStyle.drawableRes else defaultIcon
                             val selected = activeMain == tab && !state.searchDisplayed && !state.destination.highlightsSettings
                             SidebarItem(label, icon, selected) {
                                 if (activeMain != tab || state.searchDisplayed || state.destination.highlightsSettings) {

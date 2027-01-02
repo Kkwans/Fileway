@@ -16,6 +16,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
@@ -96,10 +97,17 @@ internal fun RemoteSeekTimeline(
     val maximum = duration.coerceAtLeast(1)
     val target = seek.drag
     val latestDragCallback by rememberUpdatedState(onDraggingChange)
-    val asset = if (snapshot.scene == "VIDEO" && !snapshot.content.has("catalog"))
+    val setPagerLocked = LocalTvPagerSwipeLock.current
+    val asset = if (snapshot.scene == "VIDEO")
         rememberRemoteSprite(phone, snapshot, enabled && target != null) else null
     key(seek, enabled) {
-        DisposableEffect(Unit) { onDispose { seek.cancel(); latestDragCallback(false) } }
+        DisposableEffect(Unit) {
+            onDispose {
+                seek.cancel()
+                latestDragCallback(false)
+                setPagerLocked(false)
+            }
+        }
         Layout(
             modifier = modifier
                 .zIndex(1f)
@@ -108,12 +116,14 @@ internal fun RemoteSeekTimeline(
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                         latestDragCallback(true)
+                        setPagerLocked(true)
                         try {
                             do {
                                 val event = awaitPointerEvent(pass = PointerEventPass.Initial)
                             } while (event.changes.any { it.pressed })
                         } finally {
                             latestDragCallback(false)
+                            setPagerLocked(false)
                         }
                     }
                 },
@@ -162,43 +172,135 @@ internal fun remoteSeekOffset(fraction: Float, direction: LayoutDirection, width
 }
 
 @Composable
-private fun RemoteSeekBubble(target: Long, start: Long, duration: Long, asset: Pair<VideoSprite, Bitmap>?) {
+internal fun RemoteSeekBubble(
+    target: Long,
+    start: Long,
+    duration: Long,
+    asset: Pair<VideoSprite, Bitmap>?,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val light = colors.surface.luminance() > 0.5f
     val deltaMs = target - start
     val deltaLabel = formatSeekDeltaChinese(deltaMs)
     val forward = deltaMs >= 0L
-    val deltaColor = when {
-        abs(deltaMs) < 1000L -> Color.White.copy(alpha = 0.72f)
-        forward -> Color(0xFF9BE7CE)
-        else -> Color(0xFFFFC98A)
+    val fraction = if (duration > 0L) (target.toDouble() / duration.toDouble()).toFloat().coerceIn(0f, 1f) else 0f
+    val percentLabel = if (duration > 0L) {
+        val tenths = (fraction * 1000f).roundToInt().coerceAtMost(if (target < duration) 999 else 1000)
+        if (tenths % 10 == 0) "${tenths / 10}%" else "${tenths / 10}.${tenths % 10}%"
+    } else ""
+
+    val surfaceBg = if (light) colors.surface.copy(alpha = 0.96f) else Color(0xEB0E151B)
+    val borderColor = if (light) colors.outlineVariant.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.14f)
+    val primaryInk = if (light) colors.onSurface else Color.White
+    val secondaryInk = if (light) colors.onSurfaceVariant else Color.White.copy(alpha = 0.62f)
+    val accentColor = when {
+        abs(deltaMs) < 1000L -> secondaryInk
+        forward -> if (light) Color(0xFF0E7A5F) else Color(0xFF9BE7CE)
+        else -> if (light) Color(0xFFB45309) else Color(0xFFFFC98A)
     }
+    val pctBg = if (light) colors.primary.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.12f)
+    val pctInk = if (light) colors.primary else Color.White.copy(alpha = 0.92f)
+    val trackBg = if (light) colors.outlineVariant.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.16f)
+    val fillTint = if (light) colors.primary else accentColor
     val shape = RoundedCornerShape(14.dp)
+
     Column(
-        Modifier.shadow(8.dp, shape)
+        modifier
+            .shadow(if (light) 10.dp else 8.dp, shape)
             .clip(shape)
-            .background(Color(0xEB0C1519))
-            .border(0.75.dp, Color.White.copy(alpha = 0.14f), shape)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .background(surfaceBg)
+            .border(0.75.dp, borderColor, shape)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        if (asset != null) SeekThumbnail(asset, target, 128.dp, Modifier.padding(bottom = 4.dp))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(tvRemoteTime(target), color = Color.White,
-                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-                fontFamily = FontFamily.Monospace, maxLines = 1)
+        if (asset != null) {
+            SeekThumbnail(
+                asset = asset,
+                positionMs = target,
+                width = 148.dp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .border(0.5.dp, borderColor, RoundedCornerShape(8.dp)),
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Text(
+                tvRemoteTime(target),
+                color = primaryInk,
+                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1,
+            )
             if (duration > 0L) {
-                Text("/", color = Color.White.copy(alpha = 0.36f), style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                Text(tvRemoteTime(duration), color = Color.White.copy(alpha = 0.60f),
-                    style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace, maxLines = 1)
+                Text("/", color = secondaryInk.copy(alpha = 0.55f), style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                Text(
+                    tvRemoteTime(duration),
+                    color = secondaryInk,
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                )
+            }
+            if (percentLabel.isNotEmpty()) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(pctBg)
+                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                ) {
+                    Text(
+                        percentLabel,
+                        color = pctInk,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        maxLines = 1,
+                    )
+                }
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             if (abs(deltaMs) >= 1000L) {
-                FilewayIcon(io.github.kkwans.nasfilebrowser.R.drawable.ic_fast, null,
-                    Modifier.size(15.dp).rotate(if (!forward) 180f else 0f), tint = deltaColor)
+                FilewayIcon(
+                    io.github.kkwans.nasfilebrowser.R.drawable.ic_fast,
+                    null,
+                    Modifier.size(14.dp).rotate(if (!forward) 180f else 0f),
+                    tint = accentColor,
+                )
             }
-            Text(deltaLabel, color = deltaColor,
-                style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium, maxLines = 1)
+            Text(
+                deltaLabel,
+                color = accentColor,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+            )
+        }
+        if (duration > 0L) {
+            Box(
+                Modifier
+                    .width(if (asset != null) 148.dp else 132.dp)
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(trackBg),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth(fraction)
+                        .fillMaxHeight()
+                        .background(fillTint),
+                )
+            }
         }
     }
 }
@@ -226,14 +328,37 @@ internal data class RemoteSpriteSource(val id: String, val size: Long, val modif
 }
 
 @Composable
-private fun rememberRemoteSprite(phone: ClientModel, snapshot: RemoteSnapshot, dragging: Boolean): Pair<VideoSprite, Bitmap>? {
+internal fun rememberRemoteSprite(phone: ClientModel, snapshot: RemoteSnapshot, dragging: Boolean): Pair<VideoSprite, Bitmap>? {
     val session = snapshot.content.optJSONObject("session") ?: return null
-    val media = snapshot.content.optJSONObject("media") ?: return null
     val state by phone.state.collectAsStateWithLifecycle()
     if (!state.connected) return null
     val account = phone.tvAuthorizationContext() ?: return null
     if (!tvWorkSessionMatches(session.opt("origin") as? String, session.opt("username") as? String,
             account.profile.address, account.api.identity.username)) return null
+    val catalog = snapshot.content.optJSONObject("catalog")
+    if (catalog != null) {
+        val libraryId = catalog.optString("libraryId").takeIf { it.isNotBlank() && it != "null" } ?: return null
+        val itemId = catalog.optString("itemId").takeIf { it.isNotBlank() && it != "null" } ?: return null
+        return key(snapshot.connectionId, snapshot.sessionEpoch, snapshot.mediaEpoch, libraryId, itemId,
+            account.owner, account.generation, state.permissions) {
+            var asset by remember { mutableStateOf<Pair<VideoSprite, Bitmap>?>(null) }
+            LaunchedEffect(dragging) {
+                if (!dragging || asset != null) return@LaunchedEffect
+                delay(180)
+                try {
+                    val result = phone.tvCatalogVideoSprite(account, libraryId, itemId)
+                    ensureActive()
+                    if (phone.tvAuthorizationContext() === account) asset = result
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Preview is optional.
+                }
+            }
+            asset
+        }
+    }
+    val media = snapshot.content.optJSONObject("media") ?: return null
     val source = RemoteSpriteSource(media.optString("id"), media.optLong("size"), media.optString("modified"))
     return key(snapshot.connectionId, snapshot.sessionEpoch, snapshot.mediaEpoch, source,
         account.owner, account.generation, state.permissions) {

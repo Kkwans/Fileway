@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Scheme D: rounded theater screen with stand and optically centered play triangle. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="1.9"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M5.75,4 L18.25,4 A3,3 0 0,1 21.25,7 L21.25,14 A3,3 0 0,1 18.25,17 L5.75,17 A3,3 0 0,1 2.75,14 L2.75,7 A3,3 0 0,1 5.75,4 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="1.9"
+        android:strokeLineCap="round"
+        android:pathData="M8.5,20.25 L15.5,20.25" />
+    <path
+        android:fillColor="#FF000000"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="1.0"
+        android:strokeLineJoin="round"
+        android:pathData="M10.6,8.3 L14.7,10.5 L10.6,12.7 Z" />
+</vector>

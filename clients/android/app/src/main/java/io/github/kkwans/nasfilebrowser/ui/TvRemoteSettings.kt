@@ -11,6 +11,8 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -25,6 +27,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -735,46 +739,39 @@ internal fun TvSettingSlider(
                 color = MaterialTheme.colorScheme.primary,
             )
         }
-        val colors = MaterialTheme.colorScheme
-        val accent = if (enabled) colors.primary else colors.outline
         val span = range.last - range.first
-        val interval = when {
-            span <= 5 -> 1
-            span <= 10 -> 2
-            else -> 10
-        }
-        Slider(
-            shown.toFloat(),
-            onValueChange = { change(it.roundToInt()) },
-            enabled = enabled,
-            modifier = Modifier.fillMaxWidth().height(48.dp).semantics {
-                contentDescription = label
-                stateDescription = display
-            },
-            valueRange = range.first.toFloat()..range.last.toFloat(),
-            steps = span - 1,
-            thumb = {
-                Spacer(Modifier.width(20.dp).height(48.dp).drawBehind {
-                    drawCircle(colors.surface, 10.dp.toPx())
-                    drawCircle(accent, 8.dp.toPx())
-                })
-            },
-            track = {
-                Spacer(Modifier.fillMaxWidth().height(48.dp).drawBehind {
-                    val stroke = 4.dp.toPx()
-                    val rtl = layoutDirection == LayoutDirection.Rtl
-                    val start = Offset(if (rtl) size.width else 0f, center.y)
-                    val end = Offset(if (rtl) 0f else size.width, center.y)
-                    val fraction = (shown - range.first).toFloat() / span
-                    drawLine(colors.outlineVariant, start, end, stroke, StrokeCap.Round)
-                    drawLine(accent, start, Offset(start.x + (end.x - start.x) * fraction, center.y), stroke, StrokeCap.Round)
-                    for (step in (range.first / interval + 1) * interval until range.last step interval) {
-                        val x = start.x + (end.x - start.x) * (step - range.first) / span
-                        drawCircle(if (step < shown) colors.onPrimary else colors.outline, 1.dp.toPx(), Offset(x, center.y))
+        val setPagerLocked = LocalTvPagerSwipeLock.current
+        DisposableEffect(Unit) { onDispose { setPagerLocked(false) } }
+        Box(
+            Modifier.fillMaxWidth()
+                .semantics {
+                    contentDescription = label
+                    stateDescription = display
+                }
+                .pointerInput(enabled) {
+                    if (!enabled) return@pointerInput
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        setPagerLocked(true)
+                        try {
+                            do {
+                                val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                            } while (event.changes.any { it.pressed })
+                        } finally {
+                            setPagerLocked(false)
+                        }
                     }
-                })
-            },
-        )
+                },
+        ) {
+            io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySlider(
+                value = shown.toFloat(),
+                onValueChange = { change(it.roundToInt()) },
+                valueRange = range.first.toFloat()..range.last.toFloat(),
+                steps = (span - 1).coerceAtLeast(0),
+                enabled = enabled,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 }
 

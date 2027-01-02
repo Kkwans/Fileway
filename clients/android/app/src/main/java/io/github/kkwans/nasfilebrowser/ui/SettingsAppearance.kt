@@ -31,6 +31,8 @@ import io.github.kkwans.nasfilebrowser.data.AppFontScalePreference
 import io.github.kkwans.nasfilebrowser.data.AppSkin
 import io.github.kkwans.nasfilebrowser.data.AppSkinPreference
 import io.github.kkwans.nasfilebrowser.data.AppTheme
+import io.github.kkwans.nasfilebrowser.data.MediaTabIconPreference
+import io.github.kkwans.nasfilebrowser.data.MediaTabIconStyle
 import io.github.kkwans.nasfilebrowser.ui.adaptive.LocalTabletLayoutConfig
 import io.github.kkwans.nasfilebrowser.ui.adaptive.TabletContentDensity
 import io.github.kkwans.nasfilebrowser.ui.adaptive.TabletLayoutPreferences
@@ -78,6 +80,64 @@ internal fun AppearanceThemeSettingsGroup(model: ClientModel) {
                 label = { it.label },
                 change = { MediaThemePreference.set(context, it) },
             )
+            HorizontalDivider(color = colors.outlineVariant)
+            MediaTabIconPicker()
+        }
+    }
+}
+
+@Composable
+private fun MediaTabIconPicker() {
+    val context = LocalContext.current
+    val current by remember(context) { MediaTabIconPreference.observe(context) }.collectAsStateWithLifecycle()
+    val colors = MaterialTheme.colorScheme
+    val light = colors.surface.luminance() > 0.5f
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("影视导航图标", style = MaterialTheme.typography.titleMedium)
+        Row(
+            Modifier.fillMaxWidth().selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            MediaTabIconStyle.entries.forEach { style ->
+                val selected = style == current
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 66.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .selectable(selected = selected, role = Role.RadioButton) {
+                            MediaTabIconPreference.set(context, style)
+                        },
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (selected) colors.primary.copy(alpha = if (light) 0.09f else 0.16f)
+                    else colors.surfaceContainerHighest.copy(alpha = if (light) 0.45f else 0.35f),
+                    border = BorderStroke(
+                        if (selected) 1.dp else 0.5.dp,
+                        if (selected) colors.primary.copy(alpha = 0.65f) else colors.outlineVariant.copy(alpha = 0.45f),
+                    ),
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(vertical = 10.dp, horizontal = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
+                    ) {
+                        FilewayIcon(
+                            style.drawableRes,
+                            null,
+                            Modifier.size(22.dp),
+                            tint = if (selected) colors.primary else colors.onSurfaceVariant,
+                        )
+                        Text(
+                            style.label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            ),
+                            color = if (selected) colors.primary else colors.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
         }
     }
 }

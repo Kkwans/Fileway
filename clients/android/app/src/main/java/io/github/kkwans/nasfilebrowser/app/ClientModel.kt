@@ -2575,10 +2575,20 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         }
     }
     suspend fun videoSprite(file: ResourceRef): Pair<VideoSprite, android.graphics.Bitmap>? {
-        val binding = playback ?: return null
-        if (binding.file.mediaKey != file.mediaKey) return null
-        fun current() = playback === binding && context == binding.context
-        return loadVideoSprite(binding.context, file, ::current)
+        val binding = playback
+        if (binding != null && binding.file.mediaKey == file.mediaKey) {
+            fun current() = playback === binding && context == binding.context
+            return loadVideoSprite(binding.context, file, ::current)
+        }
+        val selection = catalogSelection
+        val catalogBinding = catalogPlayback
+        val bound = context
+        if (selection != null && catalogBinding != null && bound != null) {
+            val v = selection.variant
+            fun current() = catalogSelection === selection && catalogPlayback === catalogBinding && context === bound
+            return loadCatalogVideoSprite(bound, v.ref.libraryId, v.ref.itemId, v.editionId, v.variantId, v.bindingId, ::current)
+        }
+        return null
     }
 
     internal suspend fun tvVideoSprite(bound: SessionContext, file: ResourceRef): Pair<VideoSprite, android.graphics.Bitmap>? {
@@ -2587,6 +2597,59 @@ class ClientModel(application: Application) : AndroidViewModel(application) {
         if (fresh.directory || fresh.size != file.size || fresh.modified != file.modified ||
             fresh.mediaKey != file.mediaKey || !handoffSessionCurrent(bound)) return null
         return loadVideoSprite(bound, fresh) { handoffSessionCurrent(bound) }
+    }
+
+    internal suspend fun tvCatalogVideoSprite(
+        bound: SessionContext,
+        libraryId: String,
+        itemId: String,
+    ): Pair<VideoSprite, android.graphics.Bitmap>? {
+        if (!handoffSessionCurrent(bound)) return null
+        return loadCatalogVideoSprite(bound, libraryId, itemId, null, null, null) { handoffSessionCurrent(bound) }
+    }
+
+    private suspend fun loadCatalogVideoSprite(
+        bound: SessionContext,
+        libraryId: String,
+        itemId: String,
+        editionId: String?,
+        variantId: String?,
+        bindingId: String?,
+        current: () -> Boolean,
+    ): Pair<VideoSprite, android.graphics.Bitmap>? {
+        val metadata = kotlinx.coroutines.withTimeoutOrNull(180_000) {
+            var ready: VideoSprite? = null
+            while (ready == null) {
+                currentCoroutineContext().ensureActive()
+                check(current()) { "播放来源已切换" }
+                val result = bound.api.catalogSpriteMetadata(libraryId, itemId, editionId, variantId, bindingId)
+                check(current()) { "播放来源已切换" }
+                when (result.optString("state")) {
+                    "ready" -> ready = VideoSprite.from(result)
+                    "preparing" -> delay(2000)
+                    else -> return@withTimeoutOrNull null
+                }
+            }
+            ready
+        }
+        val sprite = metadata ?: return null
+        currentCoroutineContext().ensureActive()
+        check(current()) { "播放来源已切换" }
+        val lease = bound.api.catalogSpriteImage(libraryId, itemId, editionId, variantId, bindingId)
+        try {
+            check(current()) { "播放来源已切换" }
+            val key = "${bound.owner}/@catalog/$libraryId/$itemId/${variantId.orEmpty()}/sprite"
+            val result = cache.thumbnailLoader.value.execute(coil3.request.ImageRequest.Builder(getApplication<Application>())
+                .data(lease.url).size(sprite.sheetWidth, sprite.sheetHeight).allowHardware(false)
+                .memoryCacheKey(key).diskCacheKey(key)
+                .diskCachePolicy(if (cache.state.value.settings.thumbnailMB == 0L) coil3.request.CachePolicy.DISABLED else coil3.request.CachePolicy.ENABLED)
+                .build())
+            currentCoroutineContext().ensureActive()
+            check(current()) { "播放来源已切换" }
+            val image = (result as? coil3.request.SuccessResult)?.image as? coil3.BitmapImage ?: return null
+            if (image.bitmap.width != sprite.sheetWidth || image.bitmap.height != sprite.sheetHeight) return null
+            return sprite to image.bitmap
+        } finally { withContext(kotlinx.coroutines.NonCancellable) { lease.release() } }
     }
 
     private suspend fun loadVideoSprite(bound: SessionContext, file: ResourceRef, current: () -> Boolean): Pair<VideoSprite, android.graphics.Bitmap>? {

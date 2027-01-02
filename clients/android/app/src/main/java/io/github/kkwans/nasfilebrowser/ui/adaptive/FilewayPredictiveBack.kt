@@ -95,14 +95,15 @@ internal fun Modifier.filewayBackMotion(
     bottom: Boolean = false,
 ): Modifier = graphicsLayer {
     val fraction = motion.progress.value.coerceIn(0f, 1f)
-    val scale = 1f - (if (panel) 0.06f else 0.08f) * fraction
+    val scale = 1f - (if (panel) 0.05f else 0.07f) * fraction
     scaleX = scale
     scaleY = scale
-    translationX = if (panel) 0f else (if (motion.edge == BackEventCompat.EDGE_RIGHT) -1 else 1) * fraction * 28.dp.toPx()
+    translationX = if (panel) 0f else (if (motion.edge == BackEventCompat.EDGE_RIGHT) -1 else 1) * fraction * 36.dp.toPx()
     translationY = if (bottom) 40.dp.toPx() * fraction else 0f
-    alpha = if (panel) 1f - 0.22f * fraction else 1f
+    alpha = if (panel) 1f - 0.18f * fraction else 1f
     clip = !panel && fraction > 0f
-    if (clip) shape = RoundedCornerShape((22f * fraction).dp)
+    if (clip) shape = RoundedCornerShape((24f * fraction).dp)
+    if (!panel && fraction > 0f) shadowElevation = (16f * fraction).dp.toPx()
 }
 
 @Composable

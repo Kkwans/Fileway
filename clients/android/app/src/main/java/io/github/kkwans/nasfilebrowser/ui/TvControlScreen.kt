@@ -79,6 +79,8 @@ import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
+internal val LocalTvPagerSwipeLock = staticCompositionLocalOf<(Boolean) -> Unit> { {} }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun TvControlScreen(phone:ClientModel,onClose:()->Unit,controlModel:TvControlModel?=null){
     val model=controlModel?:rememberTvControlModel()
@@ -117,6 +119,12 @@ import kotlinx.coroutines.launch
     }
     var devicesOpen by remember{mutableStateOf(false)}
     var seekDragging by remember(connection.device?.id, connection.snapshot?.mediaEpoch) { mutableStateOf(false) }
+    var pagerLockCount by remember(connection.device?.id) { mutableIntStateOf(0) }
+    val setPagerLocked: (Boolean) -> Unit = remember(connection.device?.id) {
+        { locked ->
+            pagerLockCount = (pagerLockCount + if (locked) 1 else -1).coerceAtLeast(0)
+        }
+    }
     var connectionNotice by remember{mutableStateOf<String?>(null)}
     var hadRemoteState by remember(connection.device?.id) { mutableStateOf(false) }
     val snapshot = connection.snapshot.takeIf { connection.phase == RemotePhase.CONNECTED }
@@ -166,9 +174,10 @@ import kotlinx.coroutines.launch
                 }else{
                     if (keepRemoteLayout || (!landscape && connection.device != null)) {
                         val pager=rememberFilewayPager(sections.indexOf(section).coerceAtLeast(0),sections.size){index->section=sections[index];selectedTab=true}
+                        CompositionLocalProvider(LocalTvPagerSwipeLock provides setPagerLocked) {
                         TvPhonePages(pager, sections, landscape, Modifier.weight(1f),
                             connected = snapshot != null,
-                            swipeTabs = !seekDragging && (snapshot?.scene != "IMAGE" || section != "播放")) { page, pageHeight ->
+                            swipeTabs = pagerLockCount == 0 && !seekDragging && (snapshot?.scene != "IMAGE" || section != "播放")) { page, pageHeight ->
                             val compactHeight = pageHeight < 360.dp
                             val currentSection=sections[page]
                             if (currentSection == "遥控") {
@@ -247,6 +256,7 @@ import kotlinx.coroutines.launch
                             }
                             snapshot.content.optString("error").takeIf{it!="null"&&it.isNotBlank()}?.let{message->item{Text(message,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodyMedium)}}
                             }
+                        }
                         }
                     }else{
                         Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.TopCenter) {

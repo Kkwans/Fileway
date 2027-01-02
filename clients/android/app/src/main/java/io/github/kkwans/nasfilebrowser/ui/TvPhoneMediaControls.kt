@@ -54,7 +54,13 @@ import kotlinx.coroutines.flow.collectLatest
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 private enum class RemoteMediaPanel(val title:String, val subtitleSource: TvSubtitleSource? = null) {
     AUDIO("音轨"), SUBTITLE("字幕"), SERVER_SUBTITLES("TV 当前服务器", TvSubtitleSource.SERVER),
@@ -146,7 +152,25 @@ private enum class RemoteMediaPanel(val title:String, val subtitleSource: TvSubt
                 Text("缩放 ${((preview?:requested?:actual)*100).toInt()}%",Modifier.weight(1f))
                 FilewayTextButton(onClick={preview=null;requested=1f;send("image.setTransform",JSONObject().put("scale",1).put("x",0).put("y",0))}){Text("适合屏幕")}
             }
-            PlayerSlider(preview?:requested?:actual,3f,"TV 图片缩放",true,{preview=it},finish={preview?.let{requested=it;send("image.setTransform",JSONObject().put("scale",it).put("x",image.optDouble("x")).put("y",image.optDouble("y")))};preview=null},minimum=1f,mediaSurface=false,description="${((preview?:requested?:actual)*100).toInt()}%")
+            val setPagerLocked = LocalTvPagerSwipeLock.current
+            Box(
+                Modifier.fillMaxWidth()
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            setPagerLocked(true)
+                            try {
+                                do {
+                                    val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                                } while (event.changes.any { it.pressed })
+                            } finally {
+                                setPagerLocked(false)
+                            }
+                        }
+                    },
+            ) {
+                PlayerSlider(preview?:requested?:actual,3f,"TV 图片缩放",true,{preview=it},finish={preview?.let{requested=it;send("image.setTransform",JSONObject().put("scale",it).put("x",image.optDouble("x")).put("y",image.optDouble("y")))};preview=null},minimum=1f,mediaSurface=false,description="${((preview?:requested?:actual)*100).toInt()}%")
+            }
             if(actual>1f) {
                 Text("移动图片",style=MaterialTheme.typography.labelLarge)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -225,14 +249,97 @@ private enum class RemoteMediaPanel(val title:String, val subtitleSource: TvSubt
                     .background(MaterialTheme.colorScheme.surface, TvRemoteStyle.shape).padding(TvRemoteStyle.gap),
                     verticalArrangement = Arrangement.spacedBy(TvRemoteStyle.gap)) {
                     val matched = matchedMedia
-                    if (snapshot.scene == "VIDEO" && matched != null) {
-                        TvMatchedMediaInfoSection(matched, phone)
-                    } else {
-                        if (hasPreview) TvRemoteArtwork(model, snapshot, mediaId, mediaName,
-                            Modifier.align(Alignment.CenterHorizontally).widthIn(max = if (snapshot.scene == "AUDIO") 224.dp else 460.dp)
-                                .fillMaxWidth().aspectRatio(if (snapshot.scene == "AUDIO") 1f else 16f / 9f).clip(RoundedCornerShape(12.dp)),
-                            contentRevision = revision, imageOnly = true)
-                        details()
+                    val posterSeekable = player.optBoolean("seekable") && knownDuration > 0L
+                    var posterDragging by remember(owner, mediaId) { mutableStateOf(false) }
+                    val setPagerLocked = LocalTvPagerSwipeLock.current
+                    val posterSprite = if (snapshot.scene == "VIDEO")
+                        rememberRemoteSprite(phone, snapshot, posterSeekable && posterDragging) else null
+                    DisposableEffect(owner, mediaId) {
+                        onDispose {
+                            if (posterDragging) {
+                                posterDragging = false
+                                onSeekDraggingChange(false)
+                                setPagerLocked(false)
+                            }
+                        }
+                    }
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .pointerInput(posterSeekable, knownDuration, position, snapshot.revision) {
+                                if (!posterSeekable) return@pointerInput
+                                val slop = viewConfiguration.touchSlop
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    var active = false
+                                    var startPos = position
+                                    var dragTarget = position
+                                    val spanMs = minOf(knownDuration, maxOf(120_000L, (knownDuration * 0.35).roundToLong()))
+                                    try {
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            if (event.changes.count { it.pressed } > 1) break
+                                            val ptr = event.changes.firstOrNull { it.id == down.id } ?: break
+                                            if (!ptr.pressed) {
+                                                if (active) {
+                                                    seek.move(startPos, dragTarget)
+                                                    seek.finish(snapshot.revision) { target ->
+                                                        send("playback.seekTo", JSONObject().put("positionMs", target))
+                                                    }
+                                                }
+                                                break
+                                            }
+                                            val dx = ptr.position.x - down.position.x
+                                            val dy = ptr.position.y - down.position.y
+                                            if (!active) {
+                                                if (maxOf(abs(dx), abs(dy)) <= slop) continue
+                                                if (abs(dx) > abs(dy) * 1.1f) {
+                                                    active = true
+                                                    startPos = seek.shown(position)
+                                                    dragTarget = startPos
+                                                    posterDragging = true
+                                                    onSeekDraggingChange(true)
+                                                    setPagerLocked(true)
+                                                } else {
+                                                    break
+                                                }
+                                            }
+                                            ptr.consume()
+                                            val frac = dx / size.width.coerceAtLeast(1).toFloat()
+                                            dragTarget = (startPos + (frac * spanMs).roundToLong()).coerceIn(0L, knownDuration)
+                                            seek.move(startPos, dragTarget)
+                                        }
+                                    } finally {
+                                        if (active) {
+                                            seek.cancel()
+                                            posterDragging = false
+                                            onSeekDraggingChange(false)
+                                            setPagerLocked(false)
+                                        }
+                                    }
+                                }
+                            },
+                    ) {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(TvRemoteStyle.gap)) {
+                            if (snapshot.scene == "VIDEO" && matched != null) {
+                                TvMatchedMediaInfoSection(matched, phone)
+                            } else {
+                                if (hasPreview) TvRemoteArtwork(model, snapshot, mediaId, mediaName,
+                                    Modifier.align(Alignment.CenterHorizontally).widthIn(max = if (snapshot.scene == "AUDIO") 224.dp else 460.dp)
+                                        .fillMaxWidth().aspectRatio(if (snapshot.scene == "AUDIO") 1f else 16f / 9f).clip(RoundedCornerShape(12.dp)),
+                                    contentRevision = revision, imageOnly = true)
+                                details()
+                            }
+                        }
+                        if (posterDragging && seek.drag != null) {
+                            RemoteSeekBubble(
+                                target = seek.drag!!,
+                                start = seek.start,
+                                duration = knownDuration,
+                                asset = posterSprite,
+                                modifier = Modifier.align(Alignment.Center),
+                            )
+                        }
                     }
                     Column(Modifier.fillMaxWidth()) {
                         timeline(Modifier.fillMaxWidth())
@@ -390,9 +497,26 @@ private fun RemoteVolumeSlider(value: Int, limit: Int, modifier: Modifier, showI
             pending = null
         }
     }
+    val setPagerLocked = LocalTvPagerSwipeLock.current
+    DisposableEffect(Unit) { onDispose { setPagerLocked(false) } }
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         if (showIcon) FilewayIcon(Art.drawable.fileway_ic_volume_up, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Box(Modifier.weight(1f)) {
+        Box(
+            Modifier.weight(1f)
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        setPagerLocked(true)
+                        try {
+                            do {
+                                val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                            } while (event.changes.any { it.pressed })
+                        } finally {
+                            setPagerLocked(false)
+                        }
+                    }
+                },
+        ) {
             if (referenceFraction != null) {
                 Box(Modifier.matchParentSize().drawBehind {
                     val thumbRadius = 5.dp.toPx()

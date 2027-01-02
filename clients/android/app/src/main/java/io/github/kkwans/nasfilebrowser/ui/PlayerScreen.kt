@@ -300,7 +300,13 @@ private tailrec fun Context.activity(): Activity? = when (this) {
     var timelineStart by remember(file) { mutableLongStateOf(0L) }
     var pictureSeek by remember(file, state.mediaGeneration) { mutableStateOf<Long?>(null) }
     var dragSession by remember(file, state.mediaGeneration) { mutableStateOf<SeekDragSession?>(null) }
-    val seekPreview = rememberSeekPreview(model, file, state.mediaGeneration, seek != null || pictureSeek != null)
+    val seekPreview = rememberSeekPreview(
+        model = model,
+        file = file,
+        generation = state.mediaGeneration,
+        dragging = seek != null || pictureSeek != null,
+        preloadReady = state.firstFrameRendered && !deviceVideo && file.downloadId.isEmpty(),
+    )
     val showControls = !pipMode && visible && sheet == null && !holding && !draggingVertical && pictureSeek == null && !touchLocked
     val controlsEnabled = !client.busy && !touchLocked
     var showRequest by remember(file) { mutableStateOf(false) }
