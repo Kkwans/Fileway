@@ -160,9 +160,9 @@ internal class TvUpdateRuntime(private val context: Context, signerPin: String =
                     result == null -> TvUpdateState(TvUpdatePhase.UNSUPPORTED,
                         message = "此服务器暂不支持电视在线更新")
                     result.offers.isNotEmpty() -> TvUpdateState(TvUpdatePhase.AVAILABLE, offers = result.offers,
-                        message = "部分更新清单未通过校验".takeIf { result.rejected })
+                        message = (if (result.verificationFailed) "部分版本校验未通过" else "部分渠道暂未拉取完整").takeIf { result.rejected })
                     result.rejected -> TvUpdateState(TvUpdatePhase.ERROR,
-                        message = "更新清单未通过校验，请稍后重新检查")
+                        message = if (result.verificationFailed) "更新包校验失败，请稍后重试" else "暂未获取到完整版本列表，请稍后重试")
                     else -> TvUpdateState(TvUpdatePhase.EMPTY, message = "当前已是最新版")
                 }
                 reconcileInstall()
@@ -176,7 +176,10 @@ internal class TvUpdateRuntime(private val context: Context, signerPin: String =
         if (!owner.server.supportsUpdates()) return null
         val device = withContext(Dispatchers.IO) { payload.device() }
         val json = owner.server.directory(device)
-        if (json.getJSONArray("offers").length() == 0) return TvUpdateDirectory(emptyList(), tvUpdateDirectoryIncomplete(json))
+        if (json.getJSONArray("offers").length() == 0) {
+            val incomplete = tvUpdateDirectoryIncomplete(json)
+            return TvUpdateDirectory(emptyList(), rejected = incomplete, incomplete = incomplete, verificationFailed = false)
+        }
         return withContext(Dispatchers.IO) { tvUpdateOffers(json, device, payload.installedSigner().publicKey, pin) }
     }
 

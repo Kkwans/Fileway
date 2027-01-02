@@ -47,7 +47,12 @@ internal data class TvUpdateManifest(
 
 internal data class TvUpdateOffer(val id: String, val manifest: TvUpdateManifest)
 internal data class TvUpdateDevice(val versionCode: Long, val api: Int, val abis: Set<String>)
-internal data class TvUpdateDirectory(val offers: List<TvUpdateOffer>, val rejected: Boolean)
+internal data class TvUpdateDirectory(
+    val offers: List<TvUpdateOffer>,
+    val rejected: Boolean,
+    val incomplete: Boolean = false,
+    val verificationFailed: Boolean = false,
+)
 internal data class TvUpdateRemoteStatus(val id: String, val ready: Boolean, val received: Long, val total: Long?)
 internal class TvUpdateError(val userMessage: String, val recheck: Boolean = false) : Exception(userMessage)
 
@@ -151,7 +156,13 @@ internal fun tvUpdateOffers(
     val distinct = verified.filter { offer ->
         verified.count { it.id == offer.id || it.manifest.channel == offer.manifest.channel } == 1
     }
-    return TvUpdateDirectory(distinct.sortedBy { it.manifest.channel }, incomplete || distinct.size != rows.length())
+    val failed = distinct.size != rows.length()
+    return TvUpdateDirectory(
+        distinct.sortedBy { it.manifest.channel },
+        incomplete || failed,
+        incomplete = incomplete,
+        verificationFailed = failed,
+    )
 }
 
 internal fun tvUpdateRemoteStatus(json: JSONObject, manifest: TvUpdateManifest, expectedId: String? = null): TvUpdateRemoteStatus {

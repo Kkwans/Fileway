@@ -24,7 +24,7 @@ enum class TvFocusAccent(
     MOON("moon", "月白", 0xFFF2F6F8, 0xFFB8CDD4, 0xFF2B3A40),
     MIST("mist", "雾蓝", 0xFFCDE6FF, 0xFF78B4DC, 0xFF223B4D),
     JADE("jade", "松翠", 0xFFC8F3DC, 0xFF68C59B, 0xFF214236),
-    WISTERIA("wisteria", "暮紫", 0xFFE5DCFF, 0xFFA692EA, 0xFF292544),
+    WISTERIA("wisteria", "雾紫", 0xFFF1ECFF, 0xFFCBBFFF, 0xFF282B3E),
 }
 
 enum class TvMediaSource(internal val key: String, val label: String) {

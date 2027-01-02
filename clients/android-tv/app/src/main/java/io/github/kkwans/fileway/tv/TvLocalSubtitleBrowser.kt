@@ -231,7 +231,22 @@ internal fun TvSubtitleBrowserGrid(
                 loading && tiles.isEmpty() -> {
                     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                         if (delayedBusy(true)) {
-                            TvLoadingLabel(statusText ?: "正在读取目录…", inline = false)
+                            Row(
+                                Modifier.clip(RoundedCornerShape(14.dp))
+                                    .background(Color(0xD8112227))
+                                    .border(.75.dp, TvPlayerDesign.accent.copy(alpha = .32f), RoundedCornerShape(14.dp))
+                                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                TvWaitArc(Modifier.size(20.dp))
+                                Text(
+                                    statusText ?: "正在读取目录…",
+                                    style = tvTextStyle(14.5f, 20f, FontWeight.Medium),
+                                    color = TvPlayerDesign.text,
+                                    maxLines = 1,
+                                )
+                            }
                         }
                     }
                 }
