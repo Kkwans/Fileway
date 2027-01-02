@@ -631,11 +631,18 @@ import java.util.Locale
                 } else if (itemId == null || !route.supported) {
                     if (collectionPage != null && route.supported) {
                         val cursor = route.collectionWorksCursor
-                        val works = route.collectionWorks
-                        val countLabel = when {
-                            works.isEmpty() -> null
-                            cursor == null -> "共 ${works.size} 部"
-                            else -> "已加载 ${works.size} 部"
+                        val works = remember(route.collectionWorks) {
+                            route.collectionWorks.sortedWith(
+                                compareBy<MediaCatalogCard>({ it.year ?: Long.MAX_VALUE }, { it.title }),
+                            )
+                        }
+                        val countLabel = remember(works, cursor) {
+                            if (works.isEmpty()) null
+                            else {
+                                val years = works.mapNotNull { it.year?.takeIf { y -> y > 0 } }.distinct().sorted()
+                                val span = if (years.size >= 2) "${years.first()} – ${years.last()} · " else ""
+                                if (cursor == null) "${span}共 ${works.size} 部" else "${span}已加载 ${works.size} 部"
+                            }
                         }
                         TvMediaWorksPage(
                             header = { TvMediaCollectionWorksHeader(route.collectionName, countLabel, ::back) },
@@ -660,6 +667,7 @@ import java.util.Locale
                                 if (navigation.current === entry && cursor === route.collectionWorksCursor &&
                                     route.collectionWorksError == null) route.loadCollectionWorks(false)
                             },
+                            useAmbientBackdrop = true,
                         )
                     } else if (personPage != null && route.supported) {
                         val profile = route.personProfile

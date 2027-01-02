@@ -2,6 +2,7 @@ package io.github.kkwans.fileway.tv
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.ContentValues
@@ -42,6 +43,7 @@ import java.io.IOException
 import java.io.File
 import java.io.OutputStream
 import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 internal enum class TvUpdatePhase {
     DISCONNECTED, IDLE, CHECKING, UNSUPPORTED, AVAILABLE, EMPTY, PREPARING, DOWNLOADING,
@@ -355,14 +357,57 @@ internal class TvUpdateRuntime(private val context: Context, signerPin: String =
                 val apk = storage.withLock { payload.verify(owner.owner, offer) }
                 if (!current(owner)) return@launch
                 val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", apk)
-                val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                fun buildInstallIntent(action: String): Intent = Intent(action)
+                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                    .apply {
+                        clipData = ClipData.newRawUri("Fileway-TV-Update", uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        if (action == Intent.ACTION_INSTALL_PACKAGE) {
+                            putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+                        }
+                    }
+                fun grantInstallUri(intent: Intent) {
+                    val targets = context.packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+                    targets.forEach { info ->
+                        runCatching {
+                            context.grantUriPermission(
+                                info.activityInfo.packageName,
+                                uri,
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                            )
+                        }
+                    }
+                }
+                @Suppress("DEPRECATION")
+                val preferred = if (Build.VERSION.SDK_INT == Build.VERSION_CODES.P) {
+                    buildInstallIntent(Intent.ACTION_INSTALL_PACKAGE).takeIf {
+                        it.resolveActivity(context.packageManager) != null
+                    } ?: buildInstallIntent(Intent.ACTION_VIEW)
+                } else {
+                    buildInstallIntent(Intent.ACTION_VIEW)
+                }
+                val fallback = buildInstallIntent(Intent.ACTION_VIEW)
                 try {
-                    activity.startActivity(intent)
+                    grantInstallUri(preferred)
+                    activity.startActivity(preferred)
                 } catch (_: ActivityNotFoundException) {
-                    openInstallPermissionSettings(activity)
+                    try {
+                        grantInstallUri(fallback)
+                        activity.startActivity(fallback)
+                    } catch (_: ActivityNotFoundException) {
+                        openInstallPermissionSettings(activity, offer)
+                    } catch (_: SecurityException) {
+                        openInstallPermissionSettings(activity, offer)
+                    }
                 } catch (_: SecurityException) {
-                    openInstallPermissionSettings(activity)
+                    try {
+                        grantInstallUri(fallback)
+                        activity.startActivity(fallback)
+                    } catch (_: ActivityNotFoundException) {
+                        openInstallPermissionSettings(activity, offer)
+                    } catch (_: SecurityException) {
+                        openInstallPermissionSettings(activity, offer)
+                    }
                 }
             } catch (failure: Exception) {
                 report(owner, failure, keepReady = true)
@@ -370,14 +415,15 @@ internal class TvUpdateRuntime(private val context: Context, signerPin: String =
         }
     }
 
-    private fun openInstallPermissionSettings(activity: Activity) {
+    private fun openInstallPermissionSettings(activity: Activity, offer: TvUpdateOffer? = null) {
+        val savedHint = offer?.let { "；或从文件管理器打开 ${state.value.directory}/${downloadName(it)}" }.orEmpty()
         try {
             activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")))
-            mutable.update { it.copy(message = "系统未打开安装页面，请允许栖卷安装应用后返回重试") }
+            mutable.update { it.copy(message = "系统未打开安装页面，请允许栖卷安装应用后返回重试$savedHint") }
         } catch (_: ActivityNotFoundException) {
-            mutable.update { it.copy(message = "此设备没有可用的系统安装页面，请在系统设置中查找“安装未知应用”") }
+            mutable.update { it.copy(message = "此设备没有可用的系统安装页面，请在系统设置中查找“安装未知应用”$savedHint") }
         } catch (_: SecurityException) {
-            mutable.update { it.copy(message = "系统限制发起安装，请在系统设置中允许栖卷安装应用") }
+            mutable.update { it.copy(message = "系统限制发起安装，请在系统设置中允许栖卷安装应用$savedHint") }
         }
     }
 
@@ -422,7 +468,7 @@ internal class TvUpdateRuntime(private val context: Context, signerPin: String =
             staging.outputStream().use { copyApk(apk, it) }
             currentCoroutineContext().ensureActive()
             val target = File(targetDirectory, name)
-            Files.move(staging.toPath(), target.toPath())
+            Files.move(staging.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
             MediaScannerConnection.scanFile(context, arrayOf(target.absolutePath), arrayOf("application/vnd.android.package-archive"), null)
         } finally {
             if (staging.exists()) staging.delete()

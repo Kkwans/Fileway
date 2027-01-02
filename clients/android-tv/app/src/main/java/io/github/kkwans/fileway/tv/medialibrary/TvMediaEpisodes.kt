@@ -274,7 +274,7 @@ fun TvMediaEpisodes(
         findAnchor || episodes.isEmpty() || (grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) >=
             (episodes.size - columns).coerceAtLeast(0)
     }
-    Box(modifier.fillMaxSize().background(TvRibbonColors.background)) {
+    Box(modifier.fillMaxSize().background(LocalMediaColors.current.canvas)) {
         if (cold) TvLoadingSkeleton(TvSkeleton.EPISODES, Modifier.matchParentSize())
         else EpisodeBackdrop(state, preview?.still, imageLoader, Modifier.matchParentSize())
         Column(Modifier.fillMaxSize().padding(start = safe.horizontal, end = safe.horizontal,
@@ -331,7 +331,8 @@ fun TvMediaEpisodes(
                     if (state.seasonsError != null) Text(state.seasonsError, Modifier.padding(horizontal = 5.dp),
                         style = MediaType.secondary, color = TvRibbonColors.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     LazyVerticalGrid(GridCells.Fixed(columns), state = grid,
-                        modifier = Modifier.fillMaxWidth().weight(1f).focusGroup(), contentPadding = PaddingValues(5.dp),
+                        modifier = Modifier.fillMaxWidth().weight(1f).focusGroup(),
+                        contentPadding = PaddingValues(start = 5.dp, end = 5.dp, top = 5.dp, bottom = safe.vertical + 32.dp),
                         horizontalArrangement = Arrangement.spacedBy(11.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (skeleton) items(if (numbers) 16 else 4, key = { "placeholder/$it" },
                             contentType = { "episode-placeholder" }) { index ->

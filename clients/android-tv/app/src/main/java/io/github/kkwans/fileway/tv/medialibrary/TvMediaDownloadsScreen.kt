@@ -111,7 +111,7 @@ internal fun TvMediaDownloadsScreen(
             LazyColumn(
                 Modifier.weight(1f).fillMaxWidth().focusGroup(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(bottom = 16.dp),
+                contentPadding = PaddingValues(bottom = LocalTvLayout.current.vertical + 36.dp),
             ) {
                 items(openedEntries, key = { it.id }) { entry ->
                     val fraction = if (entry.expectedSize > 0) (entry.downloaded.toDouble() / entry.expectedSize).toFloat().coerceIn(0f, 1f) else null

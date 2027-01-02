@@ -1,6 +1,9 @@
 package io.github.kkwans.fileway.tv.medialibrary
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -14,9 +17,11 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
@@ -25,6 +30,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import coil3.ImageLoader
+import coil3.request.SuccessResult
+import coil3.request.allowHardware
+import coil3.toBitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import io.github.kkwans.fileway.design.R as Art
 import io.github.kkwans.fileway.tv.*
 
@@ -83,16 +93,24 @@ internal fun TvMediaCollectionShelf(collections: List<TvMediaCollectionResult>, 
 @Composable
 internal fun TvMediaCollectionWorksHeader(name: String, countLabel: String? = null, onBack: () -> Unit) {
     val colors = LocalMediaColors.current
+    val surfaces = LocalTvSurfaces.current
     Row(
-        Modifier.fillMaxWidth().padding(start = MediaLayout.pageInset, end = MediaLayout.pageInset, top = LocalTvLayout.current.vertical),
+        Modifier.fillMaxWidth().padding(
+            start = MediaLayout.pageInset,
+            end = MediaLayout.pageInset,
+            top = LocalTvLayout.current.vertical,
+            bottom = 10.dp,
+        ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text(name, Modifier.weight(1f), style = MediaType.pageTitle, color = colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
         countLabel?.takeIf(String::isNotBlank)?.let { label ->
+            val pillShape = RoundedCornerShape(999.dp)
             Box(
-                Modifier.clip(RoundedCornerShape(999.dp))
-                    .background(Color(0x66162429))
+                Modifier.clip(pillShape)
+                    .background(surfaces.chrome.copy(alpha = 0.78f))
+                    .border(0.75.dp, Color.White.copy(alpha = 0.14f), pillShape)
                     .padding(horizontal = 14.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -100,6 +118,114 @@ internal fun TvMediaCollectionWorksHeader(name: String, countLabel: String? = nu
             }
         }
     }
+}
+
+internal fun extractAmbientColorFromBitmap(bitmap: android.graphics.Bitmap): Color? {
+    val w = bitmap.width
+    val h = bitmap.height
+    if (w <= 0 || h <= 0) return null
+    val hsv = FloatArray(3)
+    var rSum = 0.0
+    var gSum = 0.0
+    var bSum = 0.0
+    var weightSum = 0.0
+    val stepX = maxOf(1, w / 24)
+    val stepY = maxOf(1, h / 32)
+    for (y in 0 until h step stepY) {
+        for (x in 0 until w step stepX) {
+            val pixel = bitmap.getPixel(x, y)
+            if (android.graphics.Color.alpha(pixel) < 180) continue
+            val r = android.graphics.Color.red(pixel)
+            val g = android.graphics.Color.green(pixel)
+            val b = android.graphics.Color.blue(pixel)
+            android.graphics.Color.RGBToHSV(r, g, b, hsv)
+            val sat = hsv[1]
+            val value = hsv[2]
+            if (value < 0.14f || value > 0.94f) continue
+            val weight = (0.18 + sat * 1.65) * (1.0 - kotlin.math.abs(value - 0.54))
+            if (weight <= 0.01) continue
+            rSum += r * weight
+            gSum += g * weight
+            bSum += b * weight
+            weightSum += weight
+        }
+    }
+    if (weightSum <= 0.0) return null
+    val avgR = (rSum / weightSum).toInt().coerceIn(0, 255)
+    val avgG = (gSum / weightSum).toInt().coerceIn(0, 255)
+    val avgB = (bSum / weightSum).toInt().coerceIn(0, 255)
+    android.graphics.Color.RGBToHSV(avgR, avgG, avgB, hsv)
+    hsv[1] = hsv[1].coerceIn(0.30f, 0.58f)
+    hsv[2] = hsv[2].coerceIn(0.28f, 0.40f)
+    return Color(android.graphics.Color.HSVToColor(hsv))
+}
+
+@Composable
+internal fun rememberPosterAmbientColor(
+    artwork: TvMediaArtwork?,
+    imageLoader: ImageLoader,
+    fallback: Color,
+): Color {
+    val motion = LocalTvMotion.current
+    var target by remember { mutableStateOf(fallback) }
+    LaunchedEffect(artwork?.request, imageLoader) {
+        if (artwork == null) {
+            target = fallback
+            return@LaunchedEffect
+        }
+        val req = artwork.request.newBuilder()
+            .size(36, 54)
+            .allowHardware(false)
+            .build()
+        val extracted = runCatching {
+            val result = imageLoader.execute(req)
+            if (result is SuccessResult) {
+                val bmp = result.image.toBitmap()
+                withContext(Dispatchers.Default) { extractAmbientColorFromBitmap(bmp) }
+            } else null
+        }.getOrNull()
+        target = extracted ?: fallback
+    }
+    val animated by animateColorAsState(
+        targetValue = target,
+        animationSpec = tween(motion.duration(420), easing = TvRibbonEasing),
+        label = "collection-ambient-color",
+    )
+    return animated
+}
+
+@Composable
+internal fun TvAmbientColorBackdrop(ambientColor: Color, modifier: Modifier = Modifier) {
+    val canvas = LocalMediaColors.current.canvas
+    Box(
+        modifier.fillMaxSize().drawBehind {
+            drawRect(canvas)
+            val w = size.width.coerceAtLeast(1f)
+            val h = size.height.coerceAtLeast(1f)
+            drawRect(
+                Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0f to ambientColor.copy(alpha = 0.62f),
+                        0.46f to ambientColor.copy(alpha = 0.24f),
+                        1f to Color.Transparent,
+                    ),
+                    center = Offset(w * 0.24f, h * 0.14f),
+                    radius = w * 0.92f,
+                ),
+            )
+            drawRect(
+                Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0f to ambientColor.copy(alpha = 0.34f),
+                        0.55f to ambientColor.copy(alpha = 0.10f),
+                        1f to Color.Transparent,
+                    ),
+                    center = Offset(w * 0.86f, h * 0.88f),
+                    radius = w * 0.78f,
+                ),
+            )
+        },
+    )
 }
 
 @Composable

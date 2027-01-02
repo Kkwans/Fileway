@@ -227,7 +227,7 @@ internal fun TvUpdatePane(
                                 color = LocalTvSurfaces.current.secondaryText,
                             )
                             val notesShape = RoundedCornerShape(10.dp)
-                            val notesBg = if (LocalTvRibbonDark.current) Color(0x450A1316) else LocalTvSurfaces.current.raised.copy(alpha = .5f)
+                            val notesBg = if (LocalTvRibbonDark.current) LocalTvPalette.current.canvas.copy(alpha = 0.68f) else LocalTvSurfaces.current.raised.copy(alpha = .5f)
                             Box(
                                 Modifier.fillMaxWidth()
                                     .heightIn(min = 120.dp, max = 380.dp)

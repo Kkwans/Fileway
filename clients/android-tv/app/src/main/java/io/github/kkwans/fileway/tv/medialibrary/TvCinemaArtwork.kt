@@ -177,7 +177,8 @@ internal fun CinemaBackdrop(
     if (previous != null && (artwork == null || previous?.artwork !in authorized)) {
         SideEffect { previous = null }
     }
-    val background = remember { Brush.linearGradient(listOf(Color(0xFF081114), Color(0xFF244247))) }
+    val colors = LocalMediaColors.current
+    val background = remember(colors.canvas, colors.surface) { Brush.linearGradient(listOf(colors.canvas, colors.surface)) }
     Box(Modifier.fillMaxSize().background(background)) {
         if (artwork != null && request != null && !failed) {
             Box(Modifier.fillMaxWidth().fillMaxHeight(if (library) .82f else .96f).clipToBounds()) {

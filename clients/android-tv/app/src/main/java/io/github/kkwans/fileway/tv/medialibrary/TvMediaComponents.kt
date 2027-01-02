@@ -409,12 +409,13 @@ internal fun rememberFittedPosterSubtitle(
 
 @Composable
 internal fun MediaPoster(item: TvMediaCard, imageLoader: ImageLoader, onClick: () -> Unit, modifier: Modifier = Modifier,
-    width: Dp = 132.dp) {
+    width: Dp = 132.dp, onFocused: (() -> Unit)? = null) {
     val colors = LocalMediaColors.current
     val focus = LocalTvMediaFocusBinding.current
     val subtitle = rememberFittedPosterSubtitle(item, width, MediaType.secondary)
     Column(modifier.width(width), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         MediaSurface({ focus?.onOpen?.invoke(item.id, "poster"); onClick() }, Modifier.fillMaxWidth().aspectRatio(2f / 3f)
+            .onFocusChanged { if (it.isFocused) onFocused?.invoke() }
             .tvMediaReturnFocus(item.id, "poster")
             .semantics { contentDescription = item.title }, artworkStyle = MediaArtworkStyle.Library) {
             MediaArtwork(item.poster, imageLoader, Modifier.fillMaxSize(), fallbackTitle = item.title)

@@ -511,6 +511,7 @@ private fun ResultTail(
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun TvMediaWorksPage(
     header: @Composable () -> Unit,
@@ -525,12 +526,23 @@ internal fun TvMediaWorksPage(
     onMore: () -> Unit,
     budget: LibraryPageBudget? = null,
     onReturn: () -> Unit = {},
+    useAmbientBackdrop: Boolean = false,
 ) {
     val colors = LocalMediaColors.current
-    val backdropPreview = remember(cards) { cards.firstOrNull { it.backdrop != null || it.poster != null } }
+    var focusedCardId by remember(cards) { mutableStateOf<String?>(null) }
+    val activeCard = remember(cards, focusedCardId) {
+        cards.firstOrNull { it.id == focusedCardId } ?: cards.firstOrNull { it.poster != null || it.backdrop != null }
+    }
     Box(Modifier.fillMaxSize().background(colors.canvas)) {
-        if (backdropPreview != null) {
-            CinemaBackdrop(cinemaPreview(backdropPreview, cards, 75), imageLoader, true)
+        if (useAmbientBackdrop) {
+            val ambient = rememberPosterAmbientColor(
+                activeCard?.poster ?: activeCard?.backdrop,
+                imageLoader,
+                colors.surface,
+            )
+            TvAmbientColorBackdrop(ambient)
+        } else if (activeCard != null) {
+            CinemaBackdrop(cinemaPreview(activeCard, cards, 75), imageLoader, true)
         }
         Column(Modifier.fillMaxSize()) {
             header()
@@ -555,12 +567,14 @@ internal fun TvMediaWorksPage(
                 onRetry = onRetry,
                 onMore = onMore,
                 moreLabel = "加载更多作品",
+                onFocusedCard = { focusedCardId = it },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             )
         }
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun TvMediaWorksGrid(
     cards: List<TvMediaCard>,
@@ -575,6 +589,7 @@ private fun TvMediaWorksGrid(
     onReturn: () -> Unit,
     modifier: Modifier = Modifier,
     moreLabel: String = "加载更多",
+    onFocusedCard: ((String) -> Unit)? = null,
 ) {
     val gridState = rememberLazyGridState()
     val layout = LocalTvLayout.current
@@ -595,12 +610,13 @@ private fun TvMediaWorksGrid(
         }
     }
     Box(modifier, contentAlignment = Alignment.Center) {
+        CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides io.github.kkwans.fileway.tv.FullRowVisibility) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(columns),
             state = gridState,
             modifier = Modifier.fillMaxSize().testTag("media-works-results"),
             contentPadding = PaddingValues(start = MediaLayout.pageInset, end = MediaLayout.pageInset,
-                top = MediaLayout.focusGutter, bottom = layout.vertical + MediaLayout.focusGutter),
+                top = MediaLayout.focusGutter, bottom = layout.vertical + 44.dp),
             horizontalArrangement = Arrangement.spacedBy(MediaLayout.itemGap),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
@@ -608,7 +624,14 @@ private fun TvMediaWorksGrid(
                 items(columns * 2, key = { "skeleton-$it" }, contentType = { "skeleton" }) { MediaWorksSkeletonCard() }
             }
             items(cards, key = { it.id }, contentType = { "work" }) { card ->
-                MediaPoster(card, imageLoader, { onItem(card.id) }, mounted.anchor(card.id), width = width)
+                MediaPoster(
+                    card,
+                    imageLoader,
+                    { onItem(card.id) },
+                    mounted.anchor(card.id),
+                    width = width,
+                    onFocused = { onFocusedCard?.invoke(card.id) },
+                )
             }
             if (!skeleton && (loading || error != null || hasMore)) {
                 item(key = "tail", contentType = "tail", span = { GridItemSpan(maxLineSpan) }) {
@@ -617,6 +640,7 @@ private fun TvMediaWorksGrid(
                     }
                 }
             }
+        }
         }
         if (skeleton) MediaSkeletonStatus()
     }

@@ -86,6 +86,7 @@ import io.github.kkwans.fileway.tv.LocalTvInteractive
 internal val LocalDetailActions = staticCompositionLocalOf<MutableMap<TvMediaFocusTarget, FocusRequester>?> { null }
 
 /** Callbacks express actual granted actions. A missing callback never produces an inert entry. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun TvMediaDetail(
     state: TvMediaDetailState,
@@ -225,7 +226,7 @@ fun TvMediaDetail(
             if (rememberedActions[TvMediaFocusTarget(item.id, lastAction)]?.requestFocus() != true) hero.requestFocus()
         }
     }
-    Box(modifier.fillMaxSize().background(TvRibbonColors.background)) {
+    Box(modifier.fillMaxSize().background(colors.canvas)) {
         if (cold) {
             TvLoadingSkeleton(TvSkeleton.DETAIL, Modifier.fillMaxSize())
             return@Box
@@ -244,8 +245,9 @@ fun TvMediaDetail(
             } else null
             DetailBackdrop(item, imageLoader, Modifier.matchParentSize().offset { androidx.compose.ui.unit.IntOffset(0, -scrollState.firstVisibleItemScrollOffset) }, preview = framePreview)
         }
+        CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides io.github.kkwans.fileway.tv.FullRowVisibility) {
         LazyColumn(state = scrollState, modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = (safe.vertical * 0.3f).coerceIn(8.dp, 16.dp))) {
+            contentPadding = PaddingValues(bottom = safe.vertical + 44.dp)) {
             item(key = "hero:${item.id}", contentType = "hero") {
                 Column(Modifier.fillMaxWidth()
                     .onFocusChanged { heroFocused = it.hasFocus }
@@ -395,8 +397,22 @@ fun TvMediaDetail(
                         MediaStatus("这一季尚未收录剧集。", compact = true)
                     val width = mediaCardWidth(safe.width, 171.dp, 4)
                     val titleHeight = with(LocalDensity.current) { tvTextStyle(16, 23).lineHeight.toDp() }
-                    LazyRow(state = episodeListState, modifier = Modifier.focusGroup(), contentPadding = MediaLayout.rowPadding,
-                        horizontalArrangement = Arrangement.spacedBy(MediaLayout.itemGap)) {
+                    val episodeRow = remember { BringIntoViewRequester() }
+                    var focusedEpisode by remember { mutableStateOf<String?>(null) }
+                    LaunchedEffect(focusedEpisode) {
+                        if (focusedEpisode != null) {
+                            withFrameNanos { }
+                            episodeRow.bringIntoView()
+                        }
+                    }
+                    LazyRow(
+                        state = episodeListState,
+                        modifier = Modifier.bringIntoViewRequester(episodeRow)
+                            .onFocusChanged { if (!it.hasFocus) focusedEpisode = null }
+                            .focusGroup(),
+                        contentPadding = MediaLayout.rowPadding,
+                        horizontalArrangement = Arrangement.spacedBy(MediaLayout.itemGap),
+                    ) {
                         if (loading) items(4, key = { "placeholder/$it" }, contentType = { "episode-placeholder" }) { index ->
                             Column(Modifier.width(width), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(colors.raised, MediaLayout.shape),
@@ -417,7 +433,10 @@ fun TvMediaDetail(
                             Column(Modifier.width(width), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 MediaSurface({ focus?.onOpen?.invoke(episode.id, "episode"); onEpisode?.invoke(episode.id) },
                                     episodeFocus.anchor(episode.id).fillMaxWidth().aspectRatio(16f / 9f).tvMediaReturnFocus(episode.id, "episode")
-                                        .onFocusChanged { focused = it.isFocused }.semantics { contentDescription = description },
+                                        .onFocusChanged {
+                                            focused = it.isFocused
+                                            if (it.isFocused) focusedEpisode = episode.id
+                                        }.semantics { contentDescription = description },
                                     enabled = onEpisode != null && episode.canPlay,
                                     artworkStyle = MediaArtworkStyle.Detail, usePosterFrame = true) {
                                     TvEpisodeCover(episode, imageLoader, Modifier.fillMaxSize(), badge = status,
@@ -504,18 +523,11 @@ fun TvMediaDetail(
                                     else -> Color.Transparent
                                 },
                             )
-                            .drawBehind {
-                                if (overviewFocused) {
-                                    val barW = 3.dp.toPx()
-                                    val insetV = 8.dp.toPx()
-                                    drawRoundRect(
-                                        color = colors.accent,
-                                        topLeft = Offset(0f, insetV),
-                                        size = Size(barW, (size.height - insetV * 2).coerceAtLeast(barW)),
-                                        cornerRadius = CornerRadius(barW / 2f),
-                                    )
-                                }
-                            }
+                            .border(
+                                if (overviewFocused) 1.5.dp else 0.dp,
+                                if (overviewFocused) colors.focus else Color.Transparent,
+                                overviewShape,
+                            )
                             .hoverable(overviewInteraction)
                             .clickable(
                                 enabled = interactive,
@@ -572,7 +584,19 @@ fun TvMediaDetail(
                 }
             }
             if (collections.isNotEmpty()) item("links", contentType = "links") {
-                Column(Modifier.padding(top = 20.dp)) {
+                val linksRow = remember { BringIntoViewRequester() }
+                var focusedLink by remember { mutableStateOf<String?>(null) }
+                LaunchedEffect(focusedLink) {
+                    if (focusedLink != null) {
+                        withFrameNanos { }
+                        linksRow.bringIntoView()
+                    }
+                }
+                Column(
+                    Modifier.bringIntoViewRequester(linksRow)
+                        .onFocusChanged { if (!it.hasFocus) focusedLink = null }
+                        .padding(top = 20.dp, bottom = 12.dp),
+                ) {
                     MediaSectionTitle("所属系列")
                     val width = mediaCardWidth(safe.width, 171.dp, 4)
                     LazyRow(state = links, modifier = Modifier.focusGroup(), contentPadding = MediaLayout.rowPadding,
@@ -582,7 +606,9 @@ fun TvMediaDetail(
                                 MediaSurface({
                                     focus?.onOpen?.invoke(card.id, "detail-collection")
                                     onCollection?.invoke(card.id)
-                                }, Modifier.fillMaxWidth().aspectRatio(16f / 9f).tvMediaReturnFocus(card.id, "detail-collection"),
+                                }, Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                                    .onFocusChanged { if (it.isFocused) focusedLink = card.id }
+                                    .tvMediaReturnFocus(card.id, "detail-collection"),
                                     artworkStyle = MediaArtworkStyle.Detail) {
                                     MediaArtwork(card.backdrop ?: card.poster, imageLoader, Modifier.fillMaxSize())
                                     Box(Modifier.matchParentSize().background(Brush.verticalGradient(.3f to Color.Transparent, 1f to Color(0xE6071012))))
@@ -602,6 +628,7 @@ fun TvMediaDetail(
                     state.collections.forEach { Text(it, style = MediaType.body, color = colors.secondary) }
                 }
             }
+        }
         }
     }
     if (info.isNotEmpty() && interactive) {
@@ -849,15 +876,16 @@ internal fun DetailBackButton(label: String, onBack: () -> Unit, modifier: Modif
 @Composable
 internal fun DetailBackdrop(item: TvMediaCard, imageLoader: ImageLoader, modifier: Modifier,
     preview: (@Composable BoxScope.() -> Unit)? = null) {
+    val colors = LocalMediaColors.current
     Box(modifier) {
         if (preview != null) preview()
         else if (item.backdrop == null) MediaHeroCanvas(item, imageLoader, Modifier.matchParentSize())
         else MediaArtwork(item.backdrop, imageLoader, Modifier.matchParentSize().offset(y = (-22).dp), decorative = true)
-        val side = remember { Brush.horizontalGradient(
-            0f to Color(0xA6040A0D), .22f to Color(0x66050D10), .44f to Color.Transparent) }
-        val floor = remember { Brush.verticalGradient(
-            0f to Color(0x28050B0E), .14f to Color.Transparent,
-            .48f to Color.Transparent, .70f to Color(0xB4071013), .92f to TvRibbonColors.background) }
+        val side = remember(colors.canvas) { Brush.horizontalGradient(
+            0f to colors.canvas.copy(alpha = .78f), .22f to colors.canvas.copy(alpha = .44f), .44f to Color.Transparent) }
+        val floor = remember(colors.canvas) { Brush.verticalGradient(
+            0f to colors.canvas.copy(alpha = .18f), .14f to Color.Transparent,
+            .48f to Color.Transparent, .70f to colors.canvas.copy(alpha = .74f), .92f to colors.canvas) }
         Box(Modifier.matchParentSize().background(side).background(floor))
     }
 }
