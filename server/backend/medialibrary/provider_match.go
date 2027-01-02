@@ -287,7 +287,22 @@ document_json=excluded.document_json,fetched_at=excluded.fetched_at,revision=exc
 		if err = publishCatalogChange(ctx, tx, actor, request.LibraryID, "catalog.item.metadata.changed", catalogChange{ItemID: request.ItemID, Revision: revision + 1}); err != nil {
 			return nil, err
 		}
-		return &ProviderMatchResult{request.LibraryID, request.ItemID, request.Kind, strconv.FormatInt(request.ExternalID, 10), revision + 1}, nil
+		resultItemID := request.ItemID
+		resultRevision := revision + 1
+		if request.Kind == "movie" && request.refreshJob == nil {
+			canonicalID, mergedCount, mergeErr := mergeDuplicateMoviesForExternalIDTx(ctx, tx, actor, request.LibraryID, request.ExternalID)
+			if mergeErr != nil {
+				return nil, mergeErr
+			}
+			if mergedCount > 0 && canonicalID != "" {
+				resultItemID = canonicalID
+				if err := tx.QueryRowContext(ctx, `SELECT revision FROM library_item WHERE library_id=? AND id=?`,
+					request.LibraryID, canonicalID).Scan(&resultRevision); err != nil {
+					return nil, err
+				}
+			}
+		}
+		return &ProviderMatchResult{request.LibraryID, resultItemID, request.Kind, strconv.FormatInt(request.ExternalID, 10), resultRevision}, nil
 	})
 }
 

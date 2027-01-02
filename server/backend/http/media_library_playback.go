@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"sort"
 	"strconv"
 
 	"github.com/Kkwans/nas-file-browser/backend/medialibrary"
@@ -44,21 +45,25 @@ type mediaVariantResponse struct {
 }
 
 func variantResponse(item *medialibrary.PlaybackAccess, variant medialibrary.PlaybackVariant, info os.FileInfo) mediaVariantResponse {
+	sourceLabel, _ := medialibrary.VariantSourceLabel(item.Locator)
+	resolution, _ := medialibrary.VariantResolution(item.Locator)
 	return mediaVariantResponse{ItemID: item.ItemID, EditionID: item.EditionID, VariantID: item.VariantID, BindingID: item.BindingID,
-		SourceFileID: item.SourceFileID, EditionName: variant.EditionName, IsDefault: variant.IsDefault, SourceLabel: "本地来源",
+		SourceFileID: item.SourceFileID, EditionName: variant.EditionName, IsDefault: variant.IsDefault, SourceLabel: sourceLabel,
 		DisplayName: mediaDisplayName(item.Locator), ContentType: mediaContentType(item.Locator), Size: info.Size(),
 		FileRevision: item.FileRevision, IdentityEpoch: item.IdentityEpoch, MappingRevision: variant.MappingRevision,
-		WeakIdentity: item.IdentityKind != string(mediascan.IdentityNative),
-		SourceKind:   "server", Availability: "available"}
+		WeakIdentity: item.IdentityKind != string(mediascan.IdentityNative), Resolution: resolution,
+		SourceKind: "server", Availability: "available"}
 }
 
 func unavailableVariantResponse(item *medialibrary.PlaybackAccess, variant medialibrary.PlaybackVariant, availability, reason, recovery string) mediaVariantResponse {
+	sourceLabel, _ := medialibrary.VariantSourceLabel(item.Locator)
+	resolution, _ := medialibrary.VariantResolution(item.Locator)
 	return mediaVariantResponse{ItemID: item.ItemID, EditionID: item.EditionID, VariantID: item.VariantID, BindingID: item.BindingID,
-		SourceFileID: item.SourceFileID, EditionName: variant.EditionName, IsDefault: variant.IsDefault, SourceLabel: "本地来源",
+		SourceFileID: item.SourceFileID, EditionName: variant.EditionName, IsDefault: variant.IsDefault, SourceLabel: sourceLabel,
 		DisplayName: mediaDisplayName(item.Locator), ContentType: mediaContentType(item.Locator),
 		FileRevision: item.FileRevision, IdentityEpoch: item.IdentityEpoch, MappingRevision: variant.MappingRevision,
-		WeakIdentity: item.IdentityKind != string(mediascan.IdentityNative),
-		SourceKind:   "server", Availability: availability, ReasonCode: reason, RecoveryAction: recovery}
+		WeakIdentity: item.IdentityKind != string(mediascan.IdentityNative), Resolution: resolution,
+		SourceKind: "server", Availability: availability, ReasonCode: reason, RecoveryAction: recovery}
 }
 
 type playbackBindingInspection struct {
@@ -182,6 +187,50 @@ var mediaVariantsHandler = mediaLibraryRead(func(w http.ResponseWriter, r *http.
 		}
 		if r.Context().Err() != nil {
 			return mediaAccessError(r.Context().Err())
+		}
+	}
+	if r.URL.Query().Get("cursor") == "" && page.NextCursor == "" && len(results) > 1 {
+		rankResolution := func(label *string) int {
+			if label == nil {
+				return 0
+			}
+			switch *label {
+			case "4K":
+				return 2160
+			case "1080P":
+				return 1080
+			case "720P":
+				return 720
+			case "480P":
+				return 480
+			default:
+				return 0
+			}
+		}
+		sort.SliceStable(results, func(i, j int) bool {
+			a, b := results[i], results[j]
+			aAvail, bAvail := a.Availability == "available", b.Availability == "available"
+			if aAvail != bAvail {
+				return aAvail
+			}
+			aLocal, bLocal := a.SourceLabel == "本地来源", b.SourceLabel == "本地来源"
+			if aLocal != bLocal {
+				return aLocal
+			}
+			aRank, bRank := rankResolution(a.Resolution), rankResolution(b.Resolution)
+			if aRank != bRank {
+				return aRank > bRank
+			}
+			if a.Size != b.Size {
+				return a.Size > b.Size
+			}
+			if a.IsDefault != b.IsDefault {
+				return a.IsDefault
+			}
+			return a.VariantID < b.VariantID
+		})
+		for i := range results {
+			results[i].IsDefault = i == 0 && results[i].Availability == "available"
 		}
 	}
 	return renderJSON(w, r, struct {
