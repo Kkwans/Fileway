@@ -78,6 +78,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.*
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import coil3.size.Scale
+import coil3.size.Size as CoilSize
 import io.github.kkwans.fileway.design.R as Art
 import io.github.kkwans.nasfilebrowser.app.*
 import io.github.kkwans.nasfilebrowser.data.*
@@ -106,6 +108,7 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
     val optionsFocus = remember { FocusRequester() }
     val previewDetails = remember { FocusRequester() }
     var restoringPreview by remember(model.anchorKey()) { mutableStateOf(false) }
+    var inspectorHasFocus by remember(model.anchorKey()) { mutableStateOf(false) }
     val sortFocus = remember { FocusRequester() }
     var sortOpen by remember { mutableStateOf(false) }
     val order = state.directoryOrder
@@ -247,7 +250,7 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
         }
     }
 
-    BackHandler(enabled = active && !panelOpen) {
+    BackHandler(enabled = active && !panelOpen && !inspectorHasFocus) {
         if (!backFromPage()) onExit()
     }
 
@@ -360,6 +363,7 @@ fun TvBrowseScreen(model: TvModel, onExit: () -> Unit, active: Boolean = true, o
                                     previewDetails = previewDetails,
                                     previewOwnsFocus = restoringPreview,
                                     rememberPreview = { restoringPreview = true },
+                                    onInspectorFocusChange = { inspectorHasFocus = it },
                                     locationFocus = locationFocus)
                             }
                         }
@@ -793,6 +797,7 @@ private fun TvFiles(
     previewDetails: FocusRequester,
     previewOwnsFocus: Boolean,
     rememberPreview: () -> Unit,
+    onInspectorFocusChange: (Boolean) -> Unit,
     locationFocus: FocusRequester,
 ) {
     val interactive = LocalTvInteractive.current
@@ -877,6 +882,8 @@ private fun TvFiles(
             restorePending = false
         } else restorePending = true
     }
+    val favorites by model.favorites.state.collectAsStateWithLifecycle()
+    val photoSources by model.photoSources.collectAsStateWithLifecycle()
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val split = maxWidth >= 600.dp && maxHeight >= 206.dp && LocalTvDisplay.current.fileShowInspector
         val previewWidth = maxWidth * .34f
@@ -933,7 +940,15 @@ private fun TvFiles(
                                     }
                                 }
                                 val open = { openFile(file, grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset) }
-                                val details = { showDetails(file, grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset) }
+                                val details: () -> Unit = {
+                                    if (split) {
+                                        recordAnchor(file, grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset)
+                                        selection.value = TvDirectorySelection(file.mediaKey, index)
+                                        runCatching { preview.requestFocus() }
+                                    } else {
+                                        showDetails(file, grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset)
+                                    }
+                                }
                                 if (state.grid) {
                                     TvFileCard(model, file, open, action, (tileWidth * .625f).coerceAtMost(164.dp), enabled,
                                         onDetails = details, detailHoldMillis = state.detailsHoldMillis,
@@ -949,10 +964,25 @@ private fun TvFiles(
                 }
             }
             if (split) TvDirectoryPreviewSlot(files, current) { item ->
-                TvDirectoryPreview(model, item, Modifier.width(previewWidth), preview, enabled, previewDetails,
+                val isFav = model.favorites.favorite(item) != null
+                val isAlbum = photoSources.markedAlbums.any { it.wirePath == item.wirePath || it.path == item.path }
+                TvDirectoryPreview(
+                    model = model,
+                    file = item,
+                    modifier = Modifier.width(previewWidth),
+                    preview = preview,
+                    enabled = enabled,
+                    details = previewDetails,
+                    favorite = isFav,
+                    favoriteEnabled = !favorites.changing,
+                    markedAlbum = isAlbum,
                     onOpen = { openFile(item, grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset) },
+                    onToggleFavorite = { model.toggleFavorite(item) },
+                    onToggleMarkedAlbum = { model.toggleMarkedAlbum(item) },
                     onDetails = { rememberPreview(); showDetails(item, grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset) },
-                    onLeft = ::restoreItem)
+                    onLeft = ::restoreItem,
+                    onFocusStateChange = onInspectorFocusChange,
+                )
             }
         }
         if (showBusy) {
@@ -1047,11 +1077,12 @@ private fun TvFileCard(
     val accentColor = if (dark) Color(display.focusAccent.accentColorHex) else colors.primary
     val centered = display.fileGridTitleCenter
     val dateLabel = remember(file.modified) { file.modified.takeIf { it.isNotBlank() }?.let { tvDate(it).take(10) } }
+    val palette = LocalTvPalette.current
     val cardBg = when {
-        !dark -> if (focused) LocalTvPalette.current.selected else Color.White
-        focused -> Color(0xFF213640)
-        selected -> Color(0xFF1A2D36)
-        else -> Color(0xFF14232A)
+        !dark -> if (focused) palette.selected else Color.White
+        focused -> palette.selected.copy(alpha = 0.94f)
+        selected -> palette.surface.copy(alpha = 0.90f)
+        else -> palette.surface.copy(alpha = 0.68f)
     }
     val cardBorder = when {
         focused -> focusColor
@@ -1359,6 +1390,8 @@ fun TvThumbnail(
     model: TvModel, file: ResourceRef, modifier: Modifier = Modifier, sourceIdentity: String = file.modified,
     shape: Shape = TvShape, large: Boolean = false, contentScale: ContentScale = ContentScale.Fit,
     showExtensionBadge: Boolean = true,
+    preserveAspectRatio: Boolean = false,
+    onIntrinsicAspectRatio: ((Float) -> Unit)? = null,
 ) {
     val owner = model.context
     val kind = file.mediaKind()
@@ -1421,15 +1454,29 @@ fun TvThumbnail(
                 }
             }
             if (resource != null && !failed) {
-                val request = remember(resource, context) {
+                val request = remember(resource, context, preserveAspectRatio) {
                     ImageRequest.Builder(context).data(resource.url)
-                        .memoryCacheKey("${owner?.owner}/${file.mediaKey}/$sourceIdentity/$large/$useBigImage")
-                        .size(if (large) 1024 else 512, if (large) 640 else if (kind == MediaKind.AUDIO) 512 else 288)
+                        .memoryCacheKey("${owner?.owner}/${file.mediaKey}/$sourceIdentity/$large/$useBigImage/$preserveAspectRatio")
+                        .apply {
+                            if (preserveAspectRatio) {
+                                size(CoilSize.ORIGINAL).scale(Scale.FIT)
+                            } else {
+                                size(if (large) 1024 else 512, if (large) 640 else if (kind == MediaKind.AUDIO) 512 else 288)
+                            }
+                        }
                         .build()
                 }
                 AsyncImage(model = request, imageLoader = model.imageLoader, contentDescription = null,
                     contentScale = contentScale, modifier = Modifier.fillMaxSize(),
-                    onSuccess = { if (lease === resource) ready = true },
+                    onSuccess = { state ->
+                        if (lease === resource) {
+                            ready = true
+                            val img = state.result.image
+                            if (img.width > 0 && img.height > 0) {
+                                onIntrinsicAspectRatio?.invoke(img.width.toFloat() / img.height.toFloat())
+                            }
+                        }
+                    },
                     onError = {
                         if (lease === resource) {
                             ready = false

@@ -1175,8 +1175,8 @@ import java.util.Locale
                 }
                 val source = route.sourceRef
                 if (source != null && interactive) {
-                    val editions = route.variants.groupBy { it.editionId }.map { (id, values) ->
-                        TvMediaEdition(id, values.first().editionName.ifBlank { "原始版本" }, sources = values.map { value ->
+                    val editions = route.variants.groupBy { it.editionName.trim().ifBlank { "原始版本" } }.map { (title, values) ->
+                        TvMediaEdition("group:$title", title, sources = values.map { value ->
                             TvMediaSource(id = tvVariantKey(value), locationLabel = value.sourceLabel,
                                 qualityLabel = value.resolution,
                                 detailLabel = value.size.takeIf { it > 0 }?.let(::tvSize), fileName = value.displayName, kind = tvSourceKind(value.sourceKind), available = value.available,
@@ -1186,8 +1186,8 @@ import java.util.Locale
                     }
                     val sourceTitle = route.episodes.firstOrNull { it.ref == source }?.card?.title
                         ?: route.detail?.card?.title ?: route.detail?.detail?.item?.title ?: "版本与片源"
-                    fun confirmSource(editionId: String, sourceId: String) {
-                        route.variants.firstOrNull { it.editionId == editionId && tvVariantKey(it) == sourceId }
+                    fun confirmSource(@Suppress("UNUSED_PARAMETER") editionId: String, sourceId: String) {
+                        route.variants.firstOrNull { tvVariantKey(it) == sourceId }
                             ?.takeIf { it.available }?.let {
                                 if (sourceJourney.confirm(sourceId)) {
                                     route.closeSources(); beginPlayback(it, startFromBeginning, null)
@@ -1211,8 +1211,8 @@ import java.util.Locale
                             ?: route.detail?.card?.backdrop ?: byRef[tvMediaKey(source)]?.backdrop),
                         onConfirm = ::confirmSource,
                         onRecover = route::recoverSource,
-                        onDownload = { editionId, sourceId ->
-                            route.variants.firstOrNull { it.editionId == editionId && tvVariantKey(it) == sourceId }
+                        onDownload = { _, sourceId ->
+                            route.variants.firstOrNull { tvVariantKey(it) == sourceId }
                                 ?.takeIf { it.available }?.let { downloadVariant(it, source) }
                         },
                         onRetry = if (route.sourcesError != null) ({ route.loadSources(true) }) else null,

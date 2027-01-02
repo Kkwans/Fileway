@@ -557,9 +557,9 @@ internal fun TvPhotoScreen(
                         model.rememberAnchor(id, grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset)
                     }
                     val cardBg = if (dark) {
-                        if (isFocused) Color(0xFF213640) else Color(0xFF14232A)
+                        if (isFocused) palette.selected.copy(alpha = 0.94f) else palette.surface.copy(alpha = 0.68f)
                     } else {
-                        if (isFocused) LocalTvPalette.current.selected else Color.White
+                        if (isFocused) palette.selected else Color.White
                     }
                     val cardBorder = if (isFocused) palette.focus else {
                         if (dark) Color.White.copy(alpha = .10f) else Color(0xFF38515D).copy(alpha = .14f)
@@ -624,7 +624,7 @@ internal fun TvPhotoScreen(
                             Box(
                                 Modifier.fillMaxSize()
                                     .clip(TvShape)
-                                    .background(if (dark) Color(0xFF132026) else Color.White)
+                                    .background(if (dark) palette.surface.copy(alpha = 0.72f) else Color.White)
                                     .border(width = if (isFocused) 2.5.dp else .75.dp, color = cardBorder, shape = TvShape),
                             ) {
                                 if (cover != null || !file.directory) {

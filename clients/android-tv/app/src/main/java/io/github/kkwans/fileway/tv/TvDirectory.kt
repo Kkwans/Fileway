@@ -1,6 +1,7 @@
 package io.github.kkwans.fileway.tv
 
 import android.view.KeyEvent
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,27 +56,25 @@ internal fun TvDirectoryPreviewSlot(files: List<ResourceRef>, current: State<Int
 @Composable
 internal fun Modifier.tvDirectoryPane(): Modifier {
     val dark = LocalTvRibbonDark.current
+    val roles = LocalTvSurfaces.current
     val spec = LocalTvDisplay.current.resolvedOverlaySpec()
-    val panel = remember(dark, spec.alpha, spec.borderAlpha, spec.sheenAlpha) {
-        val shape = RoundedCornerShape(18.dp)
-        val a = if (spec.alpha < 0.94f) spec.alpha else if (dark) 0.92f else 0.94f
-        val shades = if (dark) listOf(Color(0xFF213235).copy(alpha = a), Color(0xFF101B1E).copy(alpha = a))
-        else listOf(Color.White.copy(alpha = a), Color(0xFFF5F9F9).copy(alpha = a))
-        Modifier.clip(shape)
-            .background(Brush.linearGradient(shades))
-            .then(
-                if (spec.sheenAlpha > 0f) {
-                    Modifier.background(
-                        Brush.verticalGradient(
-                            0f to Color.White.copy(alpha = spec.sheenAlpha),
-                            0.25f to Color.Transparent,
-                        ),
-                    )
-                } else Modifier,
-            )
-            .border(.75.dp, Color.White.copy(alpha = if (dark) spec.borderAlpha else .15f), shape)
-    }
-    return then(panel)
+    val shape = RoundedCornerShape(18.dp)
+    val a = if (spec.alpha < 0.94f) spec.alpha else if (dark) 0.88f else 0.94f
+    val borderColor = if (dark) Color.White.copy(alpha = maxOf(spec.borderAlpha, 0.105f)) else roles.outline
+    return clip(shape)
+        .background(roles.chrome.copy(alpha = a), shape)
+        .then(
+            if (dark) {
+                Modifier.background(
+                    Brush.verticalGradient(
+                        0f to Color.White.copy(alpha = maxOf(spec.sheenAlpha, 0.04f)),
+                        0.26f to Color.Transparent,
+                    ),
+                    shape,
+                )
+            } else Modifier,
+        )
+        .border(.75.dp, borderColor, shape)
 }
 
 @Composable
@@ -323,8 +323,21 @@ internal fun TvDirectoryRow(
 
 @Composable
 internal fun TvDirectoryPreview(
-    model: TvModel, file: ResourceRef, modifier: Modifier, preview: FocusRequester, enabled: Boolean, details: FocusRequester,
-    onOpen: () -> Unit, onDetails: () -> Unit, onLeft: () -> Unit,
+    model: TvModel,
+    file: ResourceRef,
+    modifier: Modifier,
+    preview: FocusRequester,
+    enabled: Boolean,
+    details: FocusRequester,
+    favorite: Boolean,
+    favoriteEnabled: Boolean,
+    markedAlbum: Boolean,
+    onOpen: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onToggleMarkedAlbum: () -> Unit,
+    onDetails: () -> Unit,
+    onLeft: () -> Unit,
+    onFocusStateChange: (Boolean) -> Unit = {},
 ) {
     val dark = LocalTvRibbonDark.current
     val colors = LocalTvPalette.current
@@ -343,138 +356,187 @@ internal fun TvDirectoryPreview(
         file.name.substringAfterLast('.', "").takeIf { !file.directory && it.isNotEmpty() }?.uppercase(),
         file.modified.takeIf { it.isNotEmpty() }?.let { tvDate(it).take(10) },
     ).joinToString("  ·  ")
-    BoxWithConstraints(modifier) {
-        val compact = maxHeight < 305.dp || maxWidth < 245.dp
-        val maxImageHeight = (maxHeight - if (compact) 136.dp else 188.dp).coerceAtLeast(110.dp)
-        val previewShape = RoundedCornerShape(12.dp)
-        val innerWidth = (maxWidth - 24.dp).coerceAtLeast(120.dp)
-        val knownRatio = if (file.previewWidth > 0 && file.previewHeight > 0) {
-            (file.previewWidth.toFloat() / file.previewHeight.toFloat()).coerceIn(0.45f, 2.4f)
-        } else null
-        val dynamicArtHeight = when {
-            file.directory -> minOf(148.dp, maxImageHeight)
-            knownRatio != null -> (innerWidth / knownRatio).coerceIn(132.dp, maxImageHeight)
-            kind == MediaKind.IMAGE -> maxImageHeight
-            else -> (innerWidth / (16f / 9f)).coerceIn(124.dp, maxImageHeight)
-        }
-        Column(
-            Modifier.fillMaxWidth().tvDirectoryPane(),
-            horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start,
-        ) {
-            Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 12.dp)) {
-                if (file.directory) {
-                    val bgBrush = remember(dark) {
-                        if (dark) Brush.linearGradient(
-                            listOf(Color(0xFF423B2D), Color(0xFF1F3035), Color(0xFF101E23))
-                        ) else Brush.linearGradient(
-                            listOf(Color(0xFFF6EFE0), Color(0xFFE7F0EE), Color(0xFFDCE8EA))
-                        )
-                    }
-                    Box(
-                        Modifier.fillMaxWidth().height(dynamicArtHeight)
-                            .clip(previewShape)
-                            .background(bgBrush)
-                            .border(.75.dp, Color.White.copy(alpha = if (dark) .10f else .45f), previewShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painterResource(Art.drawable.fileway_ic_folder_filled),
-                            null,
-                            Modifier.size(74.dp),
-                            tint = Color(if (dark) 0xFFEEC982 else 0xFFC58F2B),
-                        )
-                    }
-                } else {
-                    Box(
-                        Modifier.fillMaxWidth().height(dynamicArtHeight)
-                            .clip(previewShape)
-                            .background(Color(0xFF0A1014))
-                            .border(.75.dp, Color.White.copy(alpha = .08f), previewShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        TvThumbnail(
-                            model, file,
-                            Modifier.fillMaxSize(),
-                            shape = previewShape,
-                            large = true,
-                            contentScale = if (kind == MediaKind.IMAGE) ContentScale.Crop else ContentScale.Fit,
-                        )
-                    }
+    val scroll = rememberScrollState()
+    var hasFocus by remember { mutableStateOf(false) }
+    var measuredRatio by remember(file.mediaKey) { mutableStateOf<Float?>(null) }
+    val fallbackRatio = when {
+        file.previewWidth > 0 && file.previewHeight > 0 ->
+            (file.previewWidth.toFloat() / file.previewHeight.toFloat()).coerceIn(0.32f, 3.2f)
+        kind == MediaKind.IMAGE -> 4f / 3f
+        else -> 16f / 9f
+    }
+    val displayRatio = (measuredRatio ?: fallbackRatio).coerceIn(0.32f, 3.2f)
+    val previewShape = RoundedCornerShape(12.dp)
+    LaunchedEffect(file.mediaKey) { scroll.scrollTo(0) }
+    BackHandler(enabled = hasFocus) { onLeft() }
+    Column(
+        modifier
+            .fillMaxHeight()
+            .tvDirectoryPane()
+            .onFocusChanged {
+                hasFocus = it.hasFocus
+                onFocusStateChange(it.hasFocus)
+            }
+            .verticalScroll(scroll)
+            .padding(bottom = 16.dp),
+        horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start,
+    ) {
+        Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 12.dp)) {
+            if (file.directory) {
+                val bgBrush = remember(dark, colors.surface) {
+                    if (dark) Brush.linearGradient(
+                        listOf(Color(0xFF423B2D).copy(alpha = 0.72f), colors.surface, Color(0xFF0E131B))
+                    ) else Brush.linearGradient(
+                        listOf(Color(0xFFF6EFE0), Color(0xFFE7F0EE), Color(0xFFDCE8EA))
+                    )
+                }
+                Box(
+                    Modifier.fillMaxWidth().height(148.dp)
+                        .clip(previewShape)
+                        .background(bgBrush)
+                        .border(.75.dp, Color.White.copy(alpha = if (dark) .10f else .45f), previewShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painterResource(Art.drawable.fileway_ic_folder_filled),
+                        null,
+                        Modifier.size(72.dp),
+                        tint = Color(if (dark) 0xFFEEC982 else 0xFFC58F2B),
+                    )
+                }
+            } else {
+                // Full-width, unconstrained natural aspect ratio for both images and video covers.
+                Box(
+                    Modifier.fillMaxWidth()
+                        .aspectRatio(displayRatio)
+                        .clip(previewShape)
+                        .background(Color(0xFF0A1014))
+                        .border(.75.dp, Color.White.copy(alpha = .09f), previewShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    TvThumbnail(
+                        model,
+                        file,
+                        Modifier.fillMaxSize(),
+                        shape = previewShape,
+                        large = true,
+                        contentScale = ContentScale.FillWidth,
+                        preserveAspectRatio = true,
+                        onIntrinsicAspectRatio = { ratio ->
+                            if (ratio > 0f && ratio.isFinite()) measuredRatio = ratio.coerceIn(0.32f, 3.2f)
+                        },
+                    )
                 }
             }
-            Column(
-                Modifier.fillMaxWidth().padding(horizontal = if (compact) 10.dp else 16.dp, vertical = if (compact) 8.dp else 14.dp),
-                horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start,
-            ) {
+        }
+        Column(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp),
+            horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start,
+        ) {
+            Text(
+                displayTitle,
+                color = colors.text,
+                fontSize = 18.sp,
+                lineHeight = 24.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = if (centered) TextAlign.Center else TextAlign.Start,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (metaLine.isNotBlank()) {
                 Text(
-                    displayTitle,
-                    color = colors.text,
-                    fontSize = if (compact) 16.sp else 18.sp,
-                    lineHeight = if (compact) 21.sp else 24.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = if (centered) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start,
-                    maxLines = 2,
+                    metaLine,
+                    Modifier.padding(top = 5.dp),
+                    color = colors.secondary,
+                    fontSize = 12.5.sp,
+                    lineHeight = 17.sp,
+                    textAlign = if (centered) TextAlign.Center else TextAlign.Start,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (metaLine.isNotBlank()) {
-                    Text(
-                        metaLine,
-                        Modifier.padding(top = 5.dp),
-                        color = colors.secondary,
-                        fontSize = 12.5.sp,
-                        lineHeight = 17.sp,
-                        textAlign = if (centered) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (file.directory && file.path.isNotBlank()) {
-                    Text(
-                        file.path,
-                        Modifier.padding(top = 6.dp),
-                        fontSize = 12.sp,
-                        lineHeight = 16.sp,
-                        color = colors.secondary.copy(alpha = .78f),
-                        textAlign = if (centered) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start,
-                        maxLines = 1,
-                        overflow = TextOverflow.StartEllipsis,
-                    )
-                }
-                Row(
-                    Modifier.fillMaxWidth().padding(top = if (compact) 8.dp else 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+            }
+            if (file.directory && file.path.isNotBlank()) {
+                Text(
+                    file.path,
+                    Modifier.padding(top = 6.dp),
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    color = colors.secondary.copy(alpha = .78f),
+                    textAlign = if (centered) TextAlign.Center else TextAlign.Start,
+                    maxLines = 1,
+                    overflow = TextOverflow.StartEllipsis,
+                )
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(top = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                TvRibbonAction(
+                    onOpen,
+                    Modifier.weight(1.25f).focusRequester(preview).tvRemoteKeys {
+                        if (it.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) { onLeft(); true } else false
+                    },
+                    enabled,
+                    primary = true,
+                    fillWidth = true,
                 ) {
+                    Icon(
+                        painterResource(
+                            when {
+                                file.directory -> Art.drawable.fileway_ic_folder
+                                kind == MediaKind.VIDEO || kind == MediaKind.AUDIO -> Art.drawable.fileway_ic_play_arrow
+                                kind == MediaKind.IMAGE -> Art.drawable.fileway_ic_image
+                                else -> Art.drawable.fileway_ic_file
+                            },
+                        ),
+                        null,
+                        Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(label, fontSize = 14.sp, maxLines = 1)
+                }
+                TvRibbonAction(
+                    onToggleFavorite,
+                    Modifier.weight(1f),
+                    enabled && favoriteEnabled,
+                    selected = favorite,
+                    fillWidth = true,
+                ) {
+                    Icon(painterResource(Art.drawable.fileway_ic_bookmark), null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (favorite) "已收藏" else "收藏", fontSize = 14.sp, maxLines = 1)
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (file.directory) {
                     TvRibbonAction(
-                        onOpen,
-                        Modifier.weight(1.25f).focusRequester(preview).tvRemoteKeys {
+                        onToggleMarkedAlbum,
+                        Modifier.weight(1.25f).tvRemoteKeys {
                             if (it.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) { onLeft(); true } else false
                         },
                         enabled,
-                        primary = true,
+                        selected = markedAlbum,
                         fillWidth = true,
                     ) {
-                        if (!compact) {
-                            Icon(
-                                painterResource(
-                                    when {
-                                        file.directory -> Art.drawable.fileway_ic_folder
-                                        kind == MediaKind.VIDEO || kind == MediaKind.AUDIO -> Art.drawable.fileway_ic_play_arrow
-                                        kind == MediaKind.IMAGE -> Art.drawable.fileway_ic_image
-                                        else -> Art.drawable.fileway_ic_file
-                                    },
-                                ),
-                                null,
-                                Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(5.dp))
-                        }
-                        Text(label, fontSize = 14.sp, maxLines = 1)
-                    }
-                    TvRibbonAction(onDetails, Modifier.weight(1f).focusRequester(details), enabled, fillWidth = true) {
-                        Icon(painterResource(Art.drawable.fileway_ic_info), null, Modifier.size(16.dp))
+                        Icon(painterResource(Art.drawable.fileway_ic_image), null, Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("详情", fontSize = 14.sp, maxLines = 1)
+                        Text(if (markedAlbum) "已标相册" else "标为相册", fontSize = 14.sp, maxLines = 1)
                     }
+                }
+                TvRibbonAction(
+                    onDetails,
+                    Modifier.weight(1f).focusRequester(details).tvRemoteKeys {
+                        if (!file.directory && it.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) { onLeft(); true } else false
+                    },
+                    enabled,
+                    fillWidth = true,
+                ) {
+                    Icon(painterResource(Art.drawable.fileway_ic_info), null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("更多信息", fontSize = 14.sp, maxLines = 1)
                 }
             }
         }

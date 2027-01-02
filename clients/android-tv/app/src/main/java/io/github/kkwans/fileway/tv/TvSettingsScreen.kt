@@ -95,15 +95,6 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit, initialSection: 
     val host by model.remote.state.collectAsStateWithLifecycle()
     val interactive = LocalTvInteractive.current
     var section by rememberSaveable { mutableStateOf(initialSection) }
-    var cacheInput by remember { mutableStateOf((cache.limitBytes / TvVideoCache.MIB).toString()) }
-    val cacheLimitMib = cacheInput.toLongOrNull()
-    val cacheLimitValid = cacheLimitMib != null && cacheLimitMib in TvVideoCache.MIN_MIB..TvVideoCache.MAX_MIB
-    val cacheLimitError = when {
-        cacheInput.isBlank() -> "请输入缓存容量"
-        cacheLimitMib == null -> "请输入有效数字"
-        !cacheLimitValid -> "容量需在 ${TvVideoCache.MIN_MIB}–${TvVideoCache.MAX_MIB} MB 之间"
-        else -> null
-    }
     val body = remember { FocusRequester() }
     val navigation = remember { TvSettingsSection.entries.associateWith { FocusRequester() } }
     val scope = rememberCoroutineScope()
@@ -144,7 +135,6 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit, initialSection: 
         }
     }
 
-    LaunchedEffect(cache.limitBytes) { cacheInput = (cache.limitBytes / TvVideoCache.MIB).toString() }
     if (logoutConfirm) {
         val overlaySpec = LocalTvDisplay.current.resolvedOverlaySpec()
         val cancelFocus = remember { FocusRequester() }
@@ -456,129 +446,248 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit, initialSection: 
                         when (current) {
                             TvSettingsSection.CACHE -> {
                                 item(key = "capacity", contentType = "capacity") {
-                                    TvSettingsGroup("视频预缓冲") {
-                                        val ratio = if (cache.limitBytes > 0L) {
-                                            (cache.usedBytes.toDouble() / cache.limitBytes).toFloat().coerceIn(0f, 1f)
-                                        } else 0f
-                                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                            Text("已使用 ${tvSize(cache.usedBytes)} / ${tvSize(cache.limitBytes)}",
-                                                Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                                            Text("${(ratio * 100).toInt()}%", style = tvTextStyle(14, 20, FontWeight.Medium),
-                                                color = MaterialTheme.colorScheme.primary)
-                                        }
-                                        Box(Modifier.fillMaxWidth().height(5.dp).clip(CircleShape)
-                                            .background(LocalTvSurfaces.current.outline.copy(alpha = .45f))) {
-                                            Box(Modifier.fillMaxWidth(ratio).height(5.dp)
-                                                .background(MaterialTheme.colorScheme.primary, CircleShape))
-                                        }
-                                        TvSettingsChoices("缓存容量", listOf(500 to "500 MB", 1024 to "1 GB", 2048 to "2 GB", 4096 to "4 GB")
-                                            .map { (mib, label) -> label to (cache.limitBytes == mib * TvVideoCache.MIB) }) { label ->
-                                            val mib = when (label) {
-                                                "500 MB" -> 500L
-                                                "1 GB" -> 1024L
-                                                "2 GB" -> 2048L
-                                                else -> 4096L
+                                    val limitMib = (cache.limitBytes / TvVideoCache.MIB).coerceAtLeast(TvVideoCache.MIN_MIB)
+                                    val ratio = if (cache.limitBytes > 0L) {
+                                        (cache.usedBytes.toDouble() / cache.limitBytes).toFloat().coerceIn(0f, 1f)
+                                    } else 0f
+                                    Column(Modifier.fillMaxWidth().preferencePanel().padding(vertical = 8.dp)) {
+                                        Column(
+                                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    "缓存容量",
+                                                    Modifier.weight(1f),
+                                                    style = tvTextStyle(16, 22, FontWeight.Medium),
+                                                )
+                                                Text(
+                                                    "${tvSize(cache.usedBytes)} / ${tvSize(cache.limitBytes)}",
+                                                    style = tvTextStyle(14, 20),
+                                                    color = LocalTvSurfaces.current.secondaryText,
+                                                )
+                                                Spacer(Modifier.width(10.dp))
+                                                Text(
+                                                    "${(ratio * 100).toInt()}%",
+                                                    style = tvTextStyle(14, 20, FontWeight.SemiBold),
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                )
                                             }
-                                            cacheOperation { model.media.cache.setLimitConfirmed(mib) }
+                                            Box(
+                                                Modifier.fillMaxWidth().height(6.dp).clip(CircleShape)
+                                                    .background(LocalTvSurfaces.current.outline.copy(alpha = .45f)),
+                                            ) {
+                                                Box(
+                                                    Modifier.fillMaxWidth(ratio).height(6.dp)
+                                                        .background(MaterialTheme.colorScheme.primary, CircleShape),
+                                                )
+                                            }
                                         }
-                                        TvField("自定义容量（MB）", cacheInput, { cacheInput = it }, options = KeyboardOptions(keyboardType = KeyboardType.Number))
-                                        cacheLimitError?.let { message ->
-                                            Text(message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
-                                        }
-                                        TvButton("应用容量", { cacheLimitMib?.let { mib ->
-                                            cacheOperation { model.media.cache.setLimitConfirmed(mib) }
-                                        } }, enabled = cacheLimitValid)
+                                        val selectedPreset = TvCacheCapacityPreset.entries.firstOrNull { it.mib == limitMib }
+                                            ?: TvCacheCapacityPreset.CUSTOM_NONE
+                                        PreferenceChoices(
+                                            choices = TvCacheCapacityPreset.labels,
+                                            selected = selectedPreset,
+                                            selectedFocus = remember { FocusRequester() },
+                                            title = "预设上限",
+                                            divider = true,
+                                            onSelect = { preset ->
+                                                cacheOperation { model.media.cache.setLimitConfirmed(preset.mib) }
+                                            },
+                                        )
+                                        PreferenceSlider(
+                                            label = "自定义上限",
+                                            value = limitMib.toInt().coerceIn(500, 8000),
+                                            range = 500..8000 step 250,
+                                            unit = " MB",
+                                            done = {},
+                                            save = { mib ->
+                                                cacheOperation { model.media.cache.setLimitConfirmed(mib.toLong()) }
+                                            },
+                                            format = { mib ->
+                                                when {
+                                                    mib >= 1024 && mib % 1024 == 0 -> "${mib / 1024} GB"
+                                                    mib >= 1000 && mib % 1000 == 0 -> "${mib / 1000} GB"
+                                                    else -> "$mib MB"
+                                                }
+                                            },
+                                        )
                                     }
                                 }
                                 cache.retention?.let { retention ->
-                                    item(key = "rewind-retention", contentType = "rewind-retention") {
-                                        TvSettingsGroup("播放中回退保护") {
-                                            FlowRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                listOf(1, 2, 5, 10).forEach { minutes ->
-                                                    CacheChoice("$minutes 分钟", !retention.rewindForever && retention.rewindMinutes == minutes) {
-                                                        cacheOperation { model.media.cache.setRetentionConfirmed(rewindMinutes = minutes) }
+                                    item(key = "retention", contentType = "retention") {
+                                        Column(Modifier.fillMaxWidth().preferencePanel().padding(vertical = 4.dp)) {
+                                            val rewindChoice = when {
+                                                retention.rewindForever -> TvRewindPreset.FOREVER
+                                                else -> TvRewindPreset.entries.firstOrNull { it.minutes == retention.rewindMinutes }
+                                                    ?: TvRewindPreset.MIN_2
+                                            }
+                                            PreferenceChoices(
+                                                choices = TvRewindPreset.labels,
+                                                selected = rewindChoice,
+                                                selectedFocus = remember { FocusRequester() },
+                                                title = "回退保护",
+                                                onSelect = { choice ->
+                                                    cacheOperation {
+                                                        if (choice.minutes == null) model.media.cache.setRetentionConfirmed(rewindForever = true)
+                                                        else model.media.cache.setRetentionConfirmed(rewindMinutes = choice.minutes)
                                                     }
-                                                }
-                                                CacheChoice("永久", retention.rewindForever) {
-                                                    cacheOperation { model.media.cache.setRetentionConfirmed(rewindForever = true) }
-                                                }
+                                                },
+                                            )
+                                            val exitChoice = when {
+                                                retention.exitForever -> TvExitPreset.FOREVER
+                                                else -> TvExitPreset.entries.firstOrNull { it.minutes == retention.exitMinutes }
+                                                    ?: TvExitPreset.MIN_30
                                             }
-                                            Text("默认保护最近 2 分钟。缓存满时只清理保护期外已看完的片段，未看或跳过的片段保留。永久保护不自动清理，空间不足时预缓冲会等待。",
-                                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            TvCacheMinutesRow("自定义回退时间", retention.rewindMinutes, 30, retention.rewindForever) { minutes ->
-                                                cacheOperation { model.media.cache.setRetentionConfirmed(rewindMinutes = minutes) }
-                                            }
-                                        }
-                                    }
-                                    item(key = "exit-retention", contentType = "exit-retention") {
-                                        TvSettingsGroup("退出后保留") {
-                                            FlowRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                                verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                for (minutes in listOf(0, 30)) {
-                                                    val selected = !retention.exitForever && retention.exitMinutes == minutes
-                                                    CacheChoice(if (minutes == 0) "立即到期" else "30 分钟", selected) {
-                                                        if (!selected) saveExit(minutes)
-                                                    }
+                                            PreferenceChoices(
+                                                choices = TvExitPreset.labels,
+                                                selected = exitChoice,
+                                                selectedFocus = remember { FocusRequester() },
+                                                title = "退出后保留",
+                                                divider = true,
+                                                onSelect = { choice -> saveExit(choice.minutes) },
+                                            )
+                                            if (delayedBusy(savingExit)) {
+                                                Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                                                    TvLoadingLabel("正在保存", Modifier.fillMaxWidth(), inline = true)
                                                 }
-                                                CacheChoice("永久", retention.exitForever) {
-                                                    if (!retention.exitForever) saveExit(null)
-                                                }
+                                            } else exitError?.let {
+                                                Text(
+                                                    it,
+                                                    Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.error,
+                                                )
                                             }
-                                            Text(if (retention.exitForever)
-                                                "永久不按时间清理。缓存满时，仍会为正在播放的新视频腾出空间。"
-                                            else "默认 30 分钟。从退出播放开始计时，重开后再次退出时重新计时。",
-                                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            TvCacheMinutesRow("自定义退出保留时间", retention.exitMinutes, 43200, retention.exitForever) { saveExit(it) }
-                                            if (delayedBusy(savingExit)) TvLoadingLabel("正在保存退出保留时间", Modifier.fillMaxWidth(), inline = true)
-                                            else exitError?.let { Text(it, style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.error) }
                                         }
                                     }
                                 }
                                 item(key = "maintenance", contentType = "maintenance") {
-                                    TvSettingsGroup("缓存维护") {
-                                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            TvButton("清理视频缓存", { clearConfirm = true }, enabled = !cache.clearing)
-                                            if (cache.prefetchPaused) TvButton("恢复预缓冲", {
+                                    Row(
+                                        Modifier.fillMaxWidth().preferencePanel().padding(horizontal = 16.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text("缓存维护", style = tvTextStyle(16, 22, FontWeight.Medium))
+                                            val statusText = when {
+                                                delayedBusy(cache.clearing) -> "正在清理视频缓存…"
+                                                cacheError != null || cache.error != null -> cacheError ?: cache.error.orEmpty()
+                                                cache.prefetchPaused -> "后台预缓冲已暂停"
+                                                else -> "当前占用 ${tvSize(cache.usedBytes)}"
+                                            }
+                                            Text(
+                                                statusText,
+                                                style = tvTextStyle(13, 18),
+                                                color = if (cacheError != null || cache.error != null) MaterialTheme.colorScheme.error
+                                                else LocalTvSurfaces.current.secondaryText,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        if (cache.prefetchPaused) {
+                                            TvButton("恢复预缓冲", {
                                                 cacheOperation { model.media.cache.resumePrefetch() }
                                             })
                                         }
-                                        if (delayedBusy(cache.clearing)) TvLoadingLabel("正在清理视频缓存", Modifier.fillMaxWidth(), inline = true)
-                                        else (cacheError ?: cache.feedback)?.let { message ->
-                                            Text(message, style = MaterialTheme.typography.bodyMedium,
-                                                color = if (cache.error != null) MaterialTheme.colorScheme.error else LocalTvSurfaces.current.secondaryText)
-                                        }
+                                        TvButton("清理视频缓存", { clearConfirm = true }, enabled = !cache.clearing)
                                     }
                                 }
                             }
                             TvSettingsSection.REMOTE -> {
-                                item(key = "remote", contentType = "remote") {
-                                    TvSettingsGroup("配对手机") {
-                                        val status = if (controllers.isEmpty()) "尚未配对手机" else "已配对 ${controllers.size} 台手机"
-                                        val error = host.error?.takeIf { it.isNotBlank() }
-                                        TvOptionRow("连接手机", model.remote::requestPairing,
-                                            supporting = error ?: "打开配对二维码或配对码 · $status",
-                                            value = if (error != null) status else null,
-                                            icon = Art.drawable.fileway_ic_phone,
-                                            destination = true, dense = true)
-                                        if (controllers.isEmpty()) {
-                                            Text("配对后可在手机端控制播放、进度条、音量增益和字幕设置。",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = LocalTvSurfaces.current.secondaryText)
-                                        } else {
+                                item(key = "remote-pair", contentType = "remote-pair") {
+                                    val status = if (controllers.isEmpty()) "尚未配对设备" else "已配对 ${controllers.size} 台设备"
+                                    val deviceName = host.device?.name?.takeIf { it.isNotBlank() }
+                                    val error = host.error?.takeIf { it.isNotBlank() }
+                                    val palette = LocalTvPalette.current
+                                    Row(
+                                        Modifier.fillMaxWidth().preferencePanel().padding(horizontal = 20.dp, vertical = 18.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                    ) {
+                                        Box(
+                                            Modifier.size(48.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(palette.accent.copy(alpha = 0.14f))
+                                                .border(1.dp, palette.accent.copy(alpha = 0.28f), RoundedCornerShape(14.dp)),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                painterResource(Art.drawable.fileway_ic_phone),
+                                                null,
+                                                Modifier.size(24.dp),
+                                                tint = palette.accent,
+                                            )
+                                        }
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text("配对手机", style = tvTextStyle(17, 23, FontWeight.SemiBold))
+                                            Text(
+                                                error ?: listOfNotNull(status, deviceName).joinToString("  ·  "),
+                                                style = tvTextStyle(13.5f, 19f),
+                                                color = if (error != null) MaterialTheme.colorScheme.error
+                                                else LocalTvSurfaces.current.secondaryText,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        TvRibbonAction(
+                                            onClick = model.remote::requestPairing,
+                                            primary = true,
+                                        ) {
+                                            Icon(painterResource(Art.drawable.fileway_ic_phone), null, Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("连接手机", style = tvTextStyle(14.5f, 20f, FontWeight.Medium))
+                                        }
+                                    }
+                                }
+                                if (controllers.isNotEmpty()) {
+                                    item(key = "remote-devices", contentType = "remote-devices") {
+                                        val palette = LocalTvPalette.current
+                                        Column(
+                                            Modifier.fillMaxWidth().preferencePanel().padding(horizontal = 20.dp, vertical = 14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            Text(
+                                                "已配对设备",
+                                                style = tvTextStyle(13, 18, FontWeight.Medium),
+                                                color = LocalTvSurfaces.current.secondaryText,
+                                            )
                                             controllers.forEachIndexed { index, controller ->
                                                 key(controller.id) {
-                                                    if (index > 0) Box(Modifier.fillMaxWidth().height(.75.dp)
-                                                        .background(LocalTvSurfaces.current.outline.copy(alpha = .4f)))
-                                                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                                    if (index > 0) Box(
+                                                        Modifier.fillMaxWidth().height(0.75.dp)
+                                                            .background(LocalTvSurfaces.current.outline.copy(alpha = .4f)),
+                                                    )
+                                                    Row(
+                                                        Modifier.fillMaxWidth().padding(vertical = 4.dp),
                                                         verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                                        Icon(painterResource(Art.drawable.fileway_ic_phone), null,
-                                                            Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
-                                                        Text(controller.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge,
-                                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                        TvButton("解除配对", { model.remote.revokeController(controller.id) },
-                                                            Modifier.semantics { contentDescription = "解除与${controller.name}的配对" })
+                                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                    ) {
+                                                        Box(
+                                                            Modifier.size(36.dp)
+                                                                .clip(RoundedCornerShape(10.dp))
+                                                                .background(Color.White.copy(alpha = 0.06f)),
+                                                            contentAlignment = Alignment.Center,
+                                                        ) {
+                                                            Icon(
+                                                                painterResource(Art.drawable.fileway_ic_phone),
+                                                                null,
+                                                                Modifier.size(18.dp),
+                                                                tint = palette.accent,
+                                                            )
+                                                        }
+                                                        Text(
+                                                            controller.name,
+                                                            Modifier.weight(1f),
+                                                            style = tvTextStyle(15.5f, 21f, FontWeight.Medium),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                        TvButton(
+                                                            "解除配对",
+                                                            { model.remote.revokeController(controller.id) },
+                                                            Modifier.semantics { contentDescription = "解除与${controller.name}的配对" },
+                                                        )
                                                     }
                                                 }
                                             }
@@ -782,12 +891,44 @@ private fun TvSettingsSidebarItem(
     }
 }
 
-@Composable private fun TvSettingsChoices(title: String, choices: List<Pair<String, Boolean>>, onChoose: (String) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(title, style = MaterialTheme.typography.bodyLarge)
-        FlowRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            choices.forEach { (label, selected) -> CacheChoice(label, selected) { onChoose(label) } }
-        }
+private enum class TvCacheCapacityPreset(val mib: Long, val label: String) {
+    MB_500(500L, "500 MB"),
+    GB_1(1024L, "1 GB"),
+    GB_2(2048L, "2 GB"),
+    GB_4(4096L, "4 GB"),
+    CUSTOM_NONE(-1L, "自定义");
+
+    companion object {
+        val labels = linkedMapOf(
+            MB_500 to MB_500.label,
+            GB_1 to GB_1.label,
+            GB_2 to GB_2.label,
+            GB_4 to GB_4.label,
+        )
+    }
+}
+
+private enum class TvRewindPreset(val minutes: Int?, val label: String) {
+    MIN_1(1, "1 分钟"),
+    MIN_2(2, "2 分钟"),
+    MIN_5(5, "5 分钟"),
+    MIN_10(10, "10 分钟"),
+    FOREVER(null, "永久");
+
+    companion object {
+        val labels = entries.associateWith { it.label }
+    }
+}
+
+private enum class TvExitPreset(val minutes: Int?, val label: String) {
+    NOW(0, "立即"),
+    MIN_30(30, "30 分钟"),
+    HOUR_2(120, "2 小时"),
+    HOUR_24(1440, "24 小时"),
+    FOREVER(null, "永久");
+
+    companion object {
+        val labels = entries.associateWith { it.label }
     }
 }
 
@@ -800,60 +941,6 @@ private fun TvKeyValueRow(label: String, value: String) {
             color = LocalTvSurfaces.current.secondaryText)
         Text(value, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge,
             maxLines = 2, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-@Composable
-private fun CacheChoice(label: String, checked: Boolean, choose: () -> Unit) {
-    TvRibbonAction(choose, selected = checked, quiet = true) {
-        if (checked) {
-            Icon(painterResource(Art.drawable.fileway_ic_check), null, Modifier.size(16.dp))
-            Spacer(Modifier.width(4.dp))
-        }
-        Text(label, style = MaterialTheme.typography.labelLarge)
-    }
-}
-
-@Composable private fun TvCacheMinutesRow(label: String, value: Int, maximum: Int, forever: Boolean = false, save: (Int) -> Unit) {
-    var editing by rememberSaveable { mutableStateOf(false) }
-    TvOptionRow(label, { editing = true }, value = if (forever) "永久" else "$value 分钟", destination = true)
-    if (editing) TvCacheMinutesDialog(label, value, maximum, forever, onDismiss = { editing = false }) { minutes ->
-        editing = false
-        save(minutes)
-    }
-}
-
-@Composable private fun TvCacheMinutesDialog(label: String, value: Int, maximum: Int, forever: Boolean, onDismiss: () -> Unit, save: (Int) -> Unit) {
-    var input by remember { mutableStateOf(value.toString()) }
-    val draft = input.toIntOrNull()?.takeIf { it in 0..maximum }
-    val canSave = draft != null && (forever || draft != value)
-    val decrease = remember { FocusRequester() }
-    val confirm = remember { FocusRequester() }
-    Dialog(onDismissRequest = onDismiss) {
-        TvRemoteDialogKeys(onDismiss)
-        Surface(shape = TvShape) {
-            Column(Modifier.widthIn(max = 420.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(label, style = MaterialTheme.typography.titleLarge)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TvButton("减小", { input = ((draft ?: value) - 1).coerceAtLeast(0).toString() },
-                        Modifier.focusRequester(decrease).focusProperties { if (canSave) down = confirm })
-                    Text(draft?.let { "$it 分钟" } ?: "—", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                    TvButton("增大", { input = ((draft ?: value) + 1).coerceAtMost(maximum).toString() },
-                        Modifier.focusProperties { if (canSave) down = confirm })
-                }
-                TvField("分钟（0–$maximum）", input, { input = it.filter(Char::isDigit) },
-                    options = KeyboardOptions(keyboardType = KeyboardType.Number))
-                if (draft == null) Text("请输入 0–$maximum 分钟", style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                    TvButton("取消", onDismiss)
-                    TvButton("保存", { draft?.let(save) }, Modifier.focusRequester(confirm), enabled = canSave)
-                }
-            }
-        }
-        LaunchedEffect(Unit) { withFrameNanos {}; decrease.requestFocus() }
     }
 }
 

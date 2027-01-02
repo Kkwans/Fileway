@@ -674,7 +674,7 @@ private fun PreferenceSwitch(
 }
 
 @Composable
-private fun PreferenceSlider(
+internal fun PreferenceSlider(
     label: String, value: Int, range: IntProgression, unit: String, done: () -> Unit,
     save: (Int) -> Unit, format: ((Int) -> String)? = null,
 ) {
