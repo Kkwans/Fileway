@@ -116,7 +116,7 @@ func (service *videoSpriteService) loadOrCreate(ctx context.Context, target vide
 }
 
 func describeVideoSprite(ctx context.Context, target videoSpriteTarget) (videoSpriteResponse, error) {
-	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	probeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	probe, err := defaultMediaProbe(probeCtx, target.RealPath, false)
 	if err != nil {

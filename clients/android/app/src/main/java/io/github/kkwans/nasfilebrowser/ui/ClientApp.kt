@@ -227,6 +227,12 @@ import java.util.Locale
     if (!isAuxiliaryOverlayTab) {
         lastShellTab = state.tab
     }
+    var lastSettingsDestination by remember(state.previewScope) {
+        mutableStateOf(ClientDestination.SETTINGS)
+    }
+    if (state.destination.isSettingsEntry) {
+        lastSettingsDestination = state.destination
+    }
     val overlayKind = when {
         !supportsUnifiedFileSplit && state.image != null -> ClientOverlayKind.IMAGE
         !supportsUnifiedFileSplit && documentEdit.file != null -> ClientOverlayKind.DOCUMENT_EDIT
@@ -519,10 +525,11 @@ import java.util.Locale
                             LibraryTheme { AppUpdatesScreen(model, onBack = ::requestBack) }
                         }
                         ClientOverlayKind.SETTINGS -> FilewayHazeContainer {
-                            pageState.SaveableStateProvider(state.destination.settingsPageKey(settingsVisits)) {
+                            val settingsDestination = if (state.destination.isSettingsEntry) state.destination else lastSettingsDestination
+                            pageState.SaveableStateProvider(settingsDestination.settingsPageKey(settingsVisits)) {
                                 LibraryTheme {
                                     SettingsScreen(model, state,
-                                        initialCategory = state.destination.initialSettingsCategory, onBack = ::requestBack)
+                                        initialCategory = settingsDestination.initialSettingsCategory, onBack = ::requestBack)
                                 }
                             }
                         }

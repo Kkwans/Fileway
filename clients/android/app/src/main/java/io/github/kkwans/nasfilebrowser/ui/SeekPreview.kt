@@ -46,19 +46,24 @@ import kotlin.math.roundToInt
     dragging: Boolean,
     preloadReady: Boolean = false,
 ): Pair<VideoSprite, Bitmap>? {
-    var requested by remember(file, generation) { mutableStateOf(false) }
+    var attempt by remember(file, generation) { mutableIntStateOf(0) }
+    var loading by remember(file, generation) { mutableStateOf(false) }
     var asset by remember(file, generation) { mutableStateOf<Pair<VideoSprite, Bitmap>?>(null) }
-    LaunchedEffect(dragging, file, generation) { if (dragging) requested = true }
+    LaunchedEffect(dragging, file, generation) {
+        if (dragging && asset == null && !loading) attempt += 1
+    }
     LaunchedEffect(preloadReady, file, generation) {
-        if (preloadReady && !requested) {
+        if (preloadReady && attempt == 0) {
             delay(800L)
-            requested = true
+            if (attempt == 0) attempt = 1
         }
     }
-    LaunchedEffect(requested, file, generation) {
-        if (!requested) return@LaunchedEffect
+    LaunchedEffect(attempt, file, generation) {
+        if (attempt == 0 || asset != null) return@LaunchedEffect
+        loading = true
         try { asset = model.videoSprite(file) }
         catch (error: Exception) { if (error is CancellationException) throw error }
+        finally { loading = false }
     }
     return asset
 }
