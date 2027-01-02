@@ -86,11 +86,12 @@ internal fun TvDirectoryHeader(
 ) {
     val dark = LocalTvRibbonDark.current
     val palette = LocalTvPalette.current
+    val surfaces = LocalTvSurfaces.current
     val buttonStyle = LocalTvDisplay.current.buttonStyle
     val barShape = RoundedCornerShape(10.dp)
     val barBg = when (buttonStyle) {
-        TvButtonStyle.SOFT -> if (dark) Color(0xFF132227).copy(alpha = 0.72f) else Color.White.copy(alpha = 0.78f)
-        TvButtonStyle.SOLID -> if (dark) Color(0xFF17262B).copy(alpha = 0.94f) else Color.White.copy(alpha = 0.96f)
+        TvButtonStyle.SOFT -> if (dark) surfaces.chrome.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.78f)
+        TvButtonStyle.SOLID -> if (dark) palette.surface.copy(alpha = 0.95f) else Color.White.copy(alpha = 0.96f)
         TvButtonStyle.MINIMAL -> if (dark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.04f)
     }
     val barBorder = when (buttonStyle) {

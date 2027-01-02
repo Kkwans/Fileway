@@ -60,6 +60,9 @@ import io.github.kkwans.fileway.design.R as Art
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 
+internal val TvSettingsHeaderHeight = 48.dp
+internal val TvSettingsHeaderGap = 14.dp
+
 internal enum class TvSettingsSection(val title: String, val icon: Int, val subtitle: String) {
     INTERFACE("显示与布局", Art.drawable.fileway_ic_monitor, ""),
     MOTION("动效与焦点", Art.drawable.fileway_ic_sliders, ""),
@@ -301,7 +304,7 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit, initialSection: 
     Row(
         Modifier.fillMaxSize().padding(
             start = layout.horizontal,
-            top = (layout.contentTop - 12.dp).coerceAtLeast(layout.vertical + 52.dp),
+            top = (layout.contentTop - 4.dp).coerceAtLeast(layout.vertical + 60.dp),
             end = layout.horizontal,
             bottom = layout.vertical,
         ).then(
@@ -311,10 +314,10 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit, initialSection: 
         horizontalArrangement = Arrangement.spacedBy(gap),
     ) {
         if (!compact || !showBody) Column(Modifier.width(categoryWidth)) {
-            Box(Modifier.height(36.dp).padding(start = 6.dp), contentAlignment = Alignment.CenterStart) {
-                Text("设置", style = MaterialTheme.typography.titleLarge)
+            Box(Modifier.height(TvSettingsHeaderHeight).padding(start = 6.dp), contentAlignment = Alignment.CenterStart) {
+                Text("设置", style = tvTextStyle(22, 30, FontWeight.Medium))
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(TvSettingsHeaderGap))
             val groups = listOf(
                 "观影与显示" to listOf(
                     TvSettingsSection.INTERFACE, TvSettingsSection.MOTION,
@@ -329,7 +332,7 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit, initialSection: 
                 Modifier.fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .preferencePanel()
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 groups.forEachIndexed { groupIndex, (groupTitle, sections) ->
@@ -338,14 +341,14 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit, initialSection: 
                             Modifier.fillMaxWidth()
                                 .padding(horizontal = 6.dp, vertical = 6.dp)
                                 .height(0.5.dp)
-                                .background(Color.White.copy(alpha = 0.09f)),
+                                .background(Color.White.copy(alpha = 0.08f)),
                         )
                     }
                     Text(
                         groupTitle,
                         Modifier.padding(start = 10.dp, top = 2.dp, bottom = 4.dp),
                         style = tvTextStyle(11f, 14f, FontWeight.Medium),
-                        color = LocalTvSurfaces.current.secondaryText.copy(alpha = 0.72f),
+                        color = LocalTvSurfaces.current.secondaryText.copy(alpha = 0.58f),
                     )
                     sections.forEach { category ->
                         TvSettingsSidebarItem(
@@ -435,14 +438,15 @@ private fun SettingsContent(model: TvModel, onBack: () -> Unit, initialSection: 
                         true
                     }
                 }.focusProperties { canFocus = interactive }.focusable() else Modifier
-                Column(panel, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(Modifier.heightIn(min = 38.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(panel) {
+                    Row(Modifier.fillMaxWidth().height(TvSettingsHeaderHeight), verticalAlignment = Alignment.CenterVertically) {
                         if (detail != null || compact) {
                             TvButton("返回", ::returnToMenu, Modifier.focusRequester(backButton))
                             Spacer(Modifier.width(12.dp))
                         }
                         TvSettingsHeader(current)
                     }
+                    Spacer(Modifier.height(TvSettingsHeaderGap))
                     LazyColumn(
                         Modifier.fillMaxWidth().weight(1f).focusRequester(body).then(reading),
                         state = list,
@@ -723,7 +727,7 @@ private fun TvSettingsSidebarItem(
         onClick = onClick,
         enabled = active,
         interactionSource = interaction,
-        modifier = modifier.heightIn(min = if (compact) 34.dp else 38.dp)
+        modifier = modifier.heightIn(min = if (compact) 33.dp else 36.dp)
             .tvTouch(onClick, active, interaction)
             .hoverable(interaction, enabled = active)
             .semantics {
@@ -765,10 +769,7 @@ private fun TvSettingsSidebarItem(
 }
 
 @Composable private fun TvSettingsHeader(section: TvSettingsSection) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(section.title, style = MaterialTheme.typography.titleLarge)
-        if (section.subtitle.isNotEmpty()) Text(section.subtitle, style = MaterialTheme.typography.bodyMedium, color = LocalTvSurfaces.current.secondaryText)
-    }
+    Text(section.title, style = tvTextStyle(21, 29, FontWeight.Medium))
 }
 
 @Composable internal fun TvSettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {

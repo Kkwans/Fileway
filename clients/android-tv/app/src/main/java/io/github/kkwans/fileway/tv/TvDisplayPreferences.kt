@@ -38,6 +38,17 @@ enum class TvButtonStyle(internal val key: String, val label: String) {
     MINIMAL("minimal", "极简轻盈"),
 }
 
+enum class TvBackdropTheme(
+    internal val key: String,
+    val label: String,
+    val swatchHex: Long,
+) {
+    OBSIDIAN("obsidian", "星夜深蓝", 0xFF141E30),
+    PINE("pine", "松烟墨绿", 0xFF1C3A40),
+    AMETHYST("amethyst", "暮夜暗紫", 0xFF221C35),
+    CARBON("carbon", "纯黑影院", 0xFF14161A),
+}
+
 enum class TvOverlayStyle(internal val key: String, val label: String) {
     SOLID("solid", "深邃不透明"),
     TRANSLUCENT("translucent", "轻盈透光"),
@@ -109,6 +120,7 @@ data class TvDisplayPreferences(
     val buttonStyle: TvButtonStyle = TvButtonStyle.SOFT,
     val homeMediaSource: TvMediaSource = TvMediaSource.FILEWAY,
     val libraryMediaSource: TvMediaSource = TvMediaSource.FILEWAY,
+    val backdropTheme: TvBackdropTheme = TvBackdropTheme.OBSIDIAN,
 ) {
     internal fun resolvedOverlaySpec(): TvOverlaySurfaceSpec {
         val scrim = backdropScrimMode.alpha
@@ -167,6 +179,7 @@ data class TvDisplayPreferences(
             buttonStyle = buttonStyle,
             homeMediaSource = homeMediaSource,
             libraryMediaSource = libraryMediaSource,
+            backdropTheme = backdropTheme,
         )
 
     internal fun saveTo(store: SharedPreferences) {
@@ -201,6 +214,7 @@ data class TvDisplayPreferences(
             .putString(BUTTON_STYLE, buttonStyle.key)
             .putString(HOME_MEDIA_SOURCE, homeMediaSource.key)
             .putString(LIBRARY_MEDIA_SOURCE, libraryMediaSource.key)
+            .putString(BACKDROP_THEME, backdropTheme.key)
             .apply()
     }
 
@@ -235,6 +249,7 @@ data class TvDisplayPreferences(
         private const val BUTTON_STYLE = "ui_button_style"
         private const val HOME_MEDIA_SOURCE = "ui_home_media_source"
         private const val LIBRARY_MEDIA_SOURCE = "ui_library_media_source"
+        private const val BACKDROP_THEME = "ui_backdrop_theme"
 
         fun restore(values: Map<String, *>): TvDisplayPreferences {
             val defaults = TvDisplayPreferences()
@@ -285,6 +300,8 @@ data class TvDisplayPreferences(
                     ?: defaults.homeMediaSource,
                 libraryMediaSource = TvMediaSource.entries.find { it.key == values[LIBRARY_MEDIA_SOURCE] }
                     ?: defaults.libraryMediaSource,
+                backdropTheme = TvBackdropTheme.entries.find { it.key == values[BACKDROP_THEME] }
+                    ?: defaults.backdropTheme,
             ).normalized()
         }
     }

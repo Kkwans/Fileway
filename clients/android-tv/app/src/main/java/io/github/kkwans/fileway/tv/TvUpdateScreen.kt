@@ -115,11 +115,8 @@ internal fun TvUpdatePane(
         }
     }
 
-    Column(
-        modifier,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 38.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
+    Column(modifier) {
+        Row(Modifier.fillMaxWidth().height(TvSettingsHeaderHeight), horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically) {
             if (compact && onBack != null) TvToolbarAction("返回设置", Art.drawable.fileway_ic_arrow_back, onBack)
             Text("应用更新", Modifier.weight(1f), style = if (compact) MaterialTheme.typography.titleLarge else tvTextStyle(21, 29, FontWeight.Medium))
@@ -148,6 +145,7 @@ internal fun TvUpdatePane(
                 Modifier.focusRequester(bodyFocus),
             )
         }
+        Spacer(Modifier.height(TvSettingsHeaderGap))
         LazyColumn(
             Modifier.fillMaxWidth().weight(1f),
             verticalArrangement = Arrangement.spacedBy(12.dp),

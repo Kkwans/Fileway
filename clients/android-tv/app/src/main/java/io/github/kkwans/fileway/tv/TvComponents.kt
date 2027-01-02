@@ -88,9 +88,11 @@ private val TvTypography = Typography(
 
 @Composable fun TvTheme(dark: Boolean, media: Boolean = false, content: @Composable () -> Unit) {
     val immersive = dark || media
-    val focusAccent = LocalTvDisplay.current.focusAccent
-    val palette = TvRibbonColors.palette(immersive, focusAccent)
-    val surfaces = if (immersive) TvRibbonColors.darkSurfaces else TvRibbonColors.lightSurfaces
+    val display = LocalTvDisplay.current
+    val focusAccent = display.focusAccent
+    val backdrop = display.backdropTheme
+    val palette = TvRibbonColors.palette(immersive, focusAccent, backdrop)
+    val surfaces = TvRibbonColors.surfaces(immersive, backdrop)
     val base = if (immersive) darkColorScheme() else lightColorScheme()
     val colors = base.copy(
         primary = palette.focus, onPrimary = palette.onAccent,

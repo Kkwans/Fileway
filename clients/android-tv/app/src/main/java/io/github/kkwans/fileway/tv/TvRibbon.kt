@@ -76,8 +76,9 @@ internal fun TvRibbon(
         .padding(top = layout.vertical).height(43.dp)) {
         val tabWidth = ((maxWidth - 282.dp) / 5).coerceIn(46.dp, 63.dp)
         val palette = LocalTvPalette.current
+        val surfaces = LocalTvSurfaces.current
         val tint = if (dark) Color.White else TvRibbonColors.lightText
-        val pill = if (dark) Brush.linearGradient(listOf(Color(0x871C2A2D), Color(0x6B0B161C)))
+        val pill = if (dark) Brush.linearGradient(listOf(surfaces.raised.copy(alpha = .72f), palette.canvas.copy(alpha = .74f)))
             else Brush.linearGradient(listOf(Color(0xDDFFFFFF), Color(0xBBDCEBE8)))
         val narrow = maxWidth < tabWidth * 5 + 265.dp
         if (!narrow) {

@@ -47,21 +47,21 @@ internal object TvRibbonColors {
     val ink = Color(0xFF0D1D1A)
     val paper = Color(0xFFF2FBF7)
     val accent = Color(0xFFCBF2DF)
-    val background = Color(0xFF081114)
-    val surface = Color(0xFF172428)
-    val secondary = Color(0xFFCAD6D6)
-    val text = Color(0xFFF7F9F8)
+    val background = Color(0xFF080C12)
+    val surface = Color(0xFF121822)
+    val secondary = Color(0xFFC7D0DC)
+    val text = Color(0xFFF5F7FA)
     val lightBackground = Color(0xFFECF3F2)
     val lightText = Color(0xFF102228)
     val lightSecondary = Color(0xFF405759)
     val lightAccent = Color(0xFF165D51)
 
     val dark = FilewayMediaPalette.dark.copy(
-        canvas = background, surface = surface, raised = Color(0xFF26383B),
+        canvas = background, surface = surface, raised = Color(0xFF1C2533),
         text = text, secondary = secondary, focus = Color(0xFFE6FFF5),
-        accent = accent, score = Color(0xFFFFDA94), selected = Color(0xFF304844),
+        accent = accent, score = Color(0xFFFFDA94), selected = Color(0xFF28423F),
         onAccent = ink, play = Color(0xFFEFF8F3), onPlay = Color(0xFF0E1816),
-        scrim = Color(0xFF03090C),
+        scrim = Color(0xFF04070C),
     )
     val light = FilewayMediaPalette.light.copy(
         canvas = lightBackground, surface = Color.White, raised = Color(0xFFE1ECE9),
@@ -69,17 +69,55 @@ internal object TvRibbonColors {
         accent = lightAccent, selected = Color(0xFFD0E8DF),
         play = Color(0xFF153739), onPlay = Color(0xFFF5FBFB),
     )
-    val darkSurfaces = TvSurfaceRoles(Color(0xFF121F23).copy(alpha = .88f), dark.raised, secondary,
-        Color.White.copy(alpha = .145f))
+    val darkSurfaces = TvSurfaceRoles(Color(0xFF111720).copy(alpha = .90f), dark.raised, secondary,
+        Color.White.copy(alpha = .115f))
     val lightSurfaces = TvSurfaceRoles(Color.White.copy(alpha = .78f), light.raised, lightSecondary,
         Color(0xFF38515D).copy(alpha = .15f))
 
-    fun palette(darkMode: Boolean, focusAccent: TvFocusAccent): io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayMediaColorRoles {
+    fun surfaces(darkMode: Boolean, backdrop: TvBackdropTheme = TvBackdropTheme.OBSIDIAN): TvSurfaceRoles {
+        if (!darkMode) return lightSurfaces
+        return when (backdrop) {
+            TvBackdropTheme.OBSIDIAN -> darkSurfaces
+            TvBackdropTheme.PINE -> TvSurfaceRoles(
+                Color(0xFF101C20).copy(alpha = .92f), Color(0xFF223539), Color(0xFFCAD6D6),
+                Color.White.copy(alpha = .13f),
+            )
+            TvBackdropTheme.AMETHYST -> TvSurfaceRoles(
+                Color(0xFF131320).copy(alpha = .91f), Color(0xFF222136), Color(0xFFC9C8DA),
+                Color.White.copy(alpha = .12f),
+            )
+            TvBackdropTheme.CARBON -> TvSurfaceRoles(
+                Color(0xFF111318).copy(alpha = .94f), Color(0xFF1D2027), Color(0xFFC5C9D0),
+                Color.White.copy(alpha = .11f),
+            )
+        }
+    }
+
+    fun palette(
+        darkMode: Boolean,
+        focusAccent: TvFocusAccent,
+        backdrop: TvBackdropTheme = TvBackdropTheme.OBSIDIAN,
+    ): io.github.kkwans.nasfilebrowser.ui.designsystem.FilewayMediaColorRoles {
         return if (darkMode) {
             val f = Color(focusAccent.focusColorHex)
             val a = Color(focusAccent.accentColorHex)
             val s = Color(focusAccent.selectedBgHex)
-            dark.copy(focus = f, accent = a, selected = s, play = f)
+            val base = when (backdrop) {
+                TvBackdropTheme.OBSIDIAN -> dark
+                TvBackdropTheme.PINE -> dark.copy(
+                    canvas = Color(0xFF081114), surface = Color(0xFF142226), raised = Color(0xFF223539),
+                    scrim = Color(0xFF03090C), secondary = Color(0xFFCAD6D6), text = Color(0xFFF7F9F8),
+                )
+                TvBackdropTheme.AMETHYST -> dark.copy(
+                    canvas = Color(0xFF090910), surface = Color(0xFF151523), raised = Color(0xFF222136),
+                    scrim = Color(0xFF05050A), secondary = Color(0xFFC9C8DA), text = Color(0xFFF6F6FA),
+                )
+                TvBackdropTheme.CARBON -> dark.copy(
+                    canvas = Color(0xFF060709), surface = Color(0xFF121419), raised = Color(0xFF1D2027),
+                    scrim = Color(0xFF020304), secondary = Color(0xFFC5C9D0), text = Color(0xFFF6F7F9),
+                )
+            }
+            base.copy(focus = f, accent = a, selected = s, play = f)
         } else {
             val (fHex, aHex, sHex) = when (focusAccent) {
                 TvFocusAccent.MINT -> Triple(0xFF166452L, 0xFF165D51L, 0xFFD0E8DFL)
@@ -97,28 +135,89 @@ internal val LocalTvPalette = staticCompositionLocalOf { TvRibbonColors.dark }
 internal val LocalTvRibbonDark = staticCompositionLocalOf { true }
 internal val TvRibbonEasing = CubicBezierEasing(.2f, .72f, .17f, 1f)
 
-// This is a soft light field, with no text, contours or artwork. Rasterize it once
-// at 384 × 216 (324 KiB) instead of recomputing three full-screen gradients for
-// every frame of every focus transition. All destinations share the same pixels.
-private val ribbonLightField by lazy {
+// This is a soft light field, with no text, contours or artwork. Rasterize each
+// backdrop theme once at 384 × 216 (324 KiB) instead of recomputing three full-screen
+// gradients on every frame of every focus transition.
+private val ribbonLightFields = mutableMapOf<TvBackdropTheme, ImageBitmap>()
+
+private fun ribbonLightField(theme: TvBackdropTheme): ImageBitmap = ribbonLightFields.getOrPut(theme) {
     val bitmap = ImageBitmap(384, 216)
     CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(bitmap), Size(384f, 216f)) {
-        val sky = Brush.radialGradient(listOf(Color(0xFF2E5D63).copy(alpha = .66f), Color.Transparent),
-            center = Offset(size.width * .73f, size.height * -.03f), radius = (size.width * .68f).coerceAtLeast(1f))
-        val moss = Brush.radialGradient(listOf(Color(0xFF203632).copy(alpha = .56f), Color.Transparent),
-            center = Offset(size.width * .15f, size.height * .6f), radius = (size.width * .55f).coerceAtLeast(1f))
-        val shade = Brush.linearGradient(listOf(Color(0x66051114), Color.Transparent, Color(0x99061115)))
-        drawRect(Color(0xFF081013))
-        drawRect(sky)
-        drawRect(moss)
-        drawRect(shade)
+        when (theme) {
+            TvBackdropTheme.OBSIDIAN -> {
+                val topGlow = Brush.radialGradient(
+                    listOf(Color(0xFF1F3352).copy(alpha = .38f), Color.Transparent),
+                    center = Offset(size.width * .76f, size.height * -.06f),
+                    radius = (size.width * .62f).coerceAtLeast(1f),
+                )
+                val bottomGlow = Brush.radialGradient(
+                    listOf(Color(0xFF141D2E).copy(alpha = .34f), Color.Transparent),
+                    center = Offset(size.width * .14f, size.height * .68f),
+                    radius = (size.width * .52f).coerceAtLeast(1f),
+                )
+                val shade = Brush.linearGradient(listOf(Color(0x6604070C), Color.Transparent, Color(0x9904070C)))
+                drawRect(Color(0xFF070B10))
+                drawRect(topGlow)
+                drawRect(bottomGlow)
+                drawRect(shade)
+            }
+            TvBackdropTheme.PINE -> {
+                val sky = Brush.radialGradient(
+                    listOf(Color(0xFF2E5D63).copy(alpha = .52f), Color.Transparent),
+                    center = Offset(size.width * .73f, size.height * -.03f),
+                    radius = (size.width * .68f).coerceAtLeast(1f),
+                )
+                val moss = Brush.radialGradient(
+                    listOf(Color(0xFF203632).copy(alpha = .46f), Color.Transparent),
+                    center = Offset(size.width * .15f, size.height * .6f),
+                    radius = (size.width * .55f).coerceAtLeast(1f),
+                )
+                val shade = Brush.linearGradient(listOf(Color(0x66051114), Color.Transparent, Color(0x99061115)))
+                drawRect(Color(0xFF081013))
+                drawRect(sky)
+                drawRect(moss)
+                drawRect(shade)
+            }
+            TvBackdropTheme.AMETHYST -> {
+                val topGlow = Brush.radialGradient(
+                    listOf(Color(0xFF2E2650).copy(alpha = .40f), Color.Transparent),
+                    center = Offset(size.width * .75f, size.height * -.05f),
+                    radius = (size.width * .62f).coerceAtLeast(1f),
+                )
+                val bottomGlow = Brush.radialGradient(
+                    listOf(Color(0xFF18172E).copy(alpha = .35f), Color.Transparent),
+                    center = Offset(size.width * .15f, size.height * .66f),
+                    radius = (size.width * .54f).coerceAtLeast(1f),
+                )
+                val shade = Brush.linearGradient(listOf(Color(0x6605050A), Color.Transparent, Color(0x9905050A)))
+                drawRect(Color(0xFF08080F))
+                drawRect(topGlow)
+                drawRect(bottomGlow)
+                drawRect(shade)
+            }
+            TvBackdropTheme.CARBON -> {
+                val glow = Brush.radialGradient(
+                    listOf(Color(0xFF1B202A).copy(alpha = .24f), Color.Transparent),
+                    center = Offset(size.width * .74f, size.height * -.04f),
+                    radius = (size.width * .58f).coerceAtLeast(1f),
+                )
+                val shade = Brush.linearGradient(listOf(Color(0x66020304), Color.Transparent, Color(0x99020304)))
+                drawRect(Color(0xFF050608))
+                drawRect(glow)
+                drawRect(shade)
+            }
+        }
     }
     bitmap
 }
 
-internal fun Modifier.tvRibbonBackdrop(dark: Boolean): Modifier =
+@Composable
+internal fun Modifier.tvRibbonBackdrop(
+    dark: Boolean,
+    backdrop: TvBackdropTheme = LocalTvDisplay.current.backdropTheme,
+): Modifier =
     if (!dark) background(TvRibbonColors.lightBackground) else drawBehind {
-        drawImage(ribbonLightField, dstSize = IntSize(size.width.toInt(), size.height.toInt()))
+        drawImage(ribbonLightField(backdrop), dstSize = IntSize(size.width.toInt(), size.height.toInt()))
     }
 
 /** The outer surface owns focus, semantics and touch. Only the visible pill moves. */
@@ -132,6 +231,7 @@ internal fun TvRibbonAction(
     val active = enabled && LocalTvInteractive.current
     val dark = LocalTvRibbonDark.current
     val colors = LocalTvPalette.current
+    val surfaces = LocalTvSurfaces.current
     val display = LocalTvDisplay.current
     val buttonStyle = display.buttonStyle
     val accentColor = colors.accent
@@ -152,8 +252,8 @@ internal fun TvRibbonAction(
         label = "action-scale",
     )
     val restingFill = when (buttonStyle) {
-        TvButtonStyle.SOFT -> if (dark) Color(0xFF132227).copy(alpha = 0.72f) else Color.White.copy(alpha = 0.78f)
-        TvButtonStyle.SOLID -> if (dark) Color(0xFF17262B).copy(alpha = 0.94f) else Color.White.copy(alpha = 0.96f)
+        TvButtonStyle.SOFT -> if (dark) surfaces.chrome.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.78f)
+        TvButtonStyle.SOLID -> if (dark) colors.surface.copy(alpha = 0.95f) else Color.White.copy(alpha = 0.96f)
         TvButtonStyle.MINIMAL -> if (dark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.04f)
     }
     val restingBorder = when (buttonStyle) {
@@ -169,7 +269,7 @@ internal fun TvRibbonAction(
             primary -> if (dark) {
                 if (hovered) accentColor.copy(alpha = 0.34f) else accentColor.copy(alpha = 0.24f)
             } else colors.play
-            hovered -> if (dark) Color(0xFF21363D).copy(alpha = 0.88f) else colors.raised
+            hovered -> if (dark) colors.raised.copy(alpha = 0.92f) else colors.raised
             selected -> colors.selected
             quiet -> Color.Transparent
             else -> restingFill

@@ -45,12 +45,23 @@ import kotlin.math.roundToInt
 
 @Composable
 internal fun Modifier.preferencePanel(): Modifier {
+    val dark = LocalTvRibbonDark.current
     val roles = LocalTvSurfaces.current
     val spec = LocalTvDisplay.current.resolvedOverlaySpec()
     val alpha = if (spec.alpha < 0.94f) spec.alpha else roles.chrome.alpha
-    return clip(panelShape)
-        .background(roles.chrome.copy(alpha = alpha))
-        .border(.75.dp, Color.White.copy(alpha = spec.borderAlpha), panelShape)
+    val borderColor = if (dark) Color.White.copy(alpha = maxOf(spec.borderAlpha, 0.115f)) else roles.outline
+    val base = clip(panelShape).background(roles.chrome.copy(alpha = alpha), panelShape)
+    val sheen = if (dark) {
+        base.background(
+            Brush.verticalGradient(
+                0f to Color.White.copy(alpha = 0.048f),
+                0.24f to Color.White.copy(alpha = 0.01f),
+                1f to Color.Transparent,
+            ),
+            panelShape,
+        )
+    } else base
+    return sheen.border(1.dp, borderColor, panelShape)
 }
 
 private val panelShape = RoundedCornerShape(18.dp)
@@ -119,6 +130,7 @@ internal fun TvPreferencesPanel(
                     homeColumns = defaults.display.homeColumns,
                     themeMode = defaults.display.themeMode,
                     focusAccent = defaults.display.focusAccent,
+                    backdropTheme = defaults.display.backdropTheme,
                     posterSubtitleMode = defaults.display.posterSubtitleMode,
                     photoColumns = defaults.display.photoColumns,
                     fileShowInspector = defaults.display.fileShowInspector,
@@ -163,8 +175,8 @@ internal fun TvPreferencesPanel(
             PreferencePreview(model, state, section, previewHeight)
         }
     }
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 38.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(modifier) {
+        Row(Modifier.fillMaxWidth().height(TvSettingsHeaderHeight), verticalAlignment = Alignment.CenterVertically) {
             if (compact) TvToolbarAction("返回分类", Art.drawable.fileway_ic_arrow_back, done)
             Text(section.title, Modifier.weight(1f).semantics { heading() },
                 style = tvTextStyle(21, 29, FontWeight.Medium))
@@ -174,7 +186,11 @@ internal fun TvPreferencesPanel(
                 Text("恢复默认", style = MaterialTheme.typography.labelMedium)
             }
         }
-        if (!scrollPreview) preview()
+        Spacer(Modifier.height(TvSettingsHeaderGap))
+        if (!scrollPreview) {
+            preview()
+            Spacer(Modifier.height(10.dp))
+        }
         val scroll = rememberScrollState()
         val bodyHorizontal = if (layout.contentWidth >= 1000.dp) 16.dp else 10.dp
         Column(Modifier.weight(1f, fill = false).fillMaxWidth().preferencePanel()
@@ -191,12 +207,16 @@ internal fun TvPreferencesPanel(
                         model.setDisplayPreferences(display.copy(themeMode = it))
                         model.setDark(it != TvThemeMode.LIGHT)
                     }
+                    val backdropLabels = remember { TvBackdropTheme.entries.associateWith { it.label } }
+                    PreferenceChoices(backdropLabels, display.backdropTheme, remember { FocusRequester() }, title = "背景色调", divider = true) {
+                        model.setDisplayPreferences(display.copy(backdropTheme = it))
+                    }
                     val accentLabels = remember { TvFocusAccent.entries.associateWith { it.label } }
-                    PreferenceChoices(accentLabels, display.focusAccent, remember { FocusRequester() }, title = "焦点高亮色") {
+                    PreferenceChoices(accentLabels, display.focusAccent, remember { FocusRequester() }, title = "焦点高亮色", divider = true) {
                         model.setDisplayPreferences(display.copy(focusAccent = it))
                     }
                     val castAvatarStyle = if (display.castAvatarCircle) TvCastAvatarStyle.CIRCLE else TvCastAvatarStyle.RECT
-                    PreferenceChoices(castAvatarLabels, castAvatarStyle, remember { FocusRequester() }, title = "演职人员头像") {
+                    PreferenceChoices(castAvatarLabels, castAvatarStyle, remember { FocusRequester() }, title = "演职人员头像", divider = true) {
                         model.setDisplayPreferences(display.copy(castAvatarCircle = it.circle))
                     }
                     PreferenceSlider("界面字号", display.fontPercent, 90..115 step 5, "%", done, save = {
@@ -210,7 +230,7 @@ internal fun TvPreferencesPanel(
                             TvPosterSubtitleMode.YEAR_ONLY to "仅年份",
                         )
                     }
-                    PreferenceChoices(posterSubLabels, display.posterSubtitleMode, remember { FocusRequester() }, title = "海报副信息") {
+                    PreferenceChoices(posterSubLabels, display.posterSubtitleMode, remember { FocusRequester() }, title = "海报副信息", divider = true) {
                         model.setDisplayPreferences(display.copy(posterSubtitleMode = it))
                     }
                     PreferenceSlider("文件网格列数", state.gridColumns, 2..6, " 列", done, model::setColumns)
@@ -222,7 +242,7 @@ internal fun TvPreferencesPanel(
                     }
                     val gridAlignLabels = remember { mapOf(TvGridAlignChoice.CENTER to "居中对齐", TvGridAlignChoice.START to "左对齐") }
                     val gridAlignValue = if (display.fileGridTitleCenter) TvGridAlignChoice.CENTER else TvGridAlignChoice.START
-                    PreferenceChoices(gridAlignLabels, gridAlignValue, remember { FocusRequester() }, title = "网格名称对齐") {
+                    PreferenceChoices(gridAlignLabels, gridAlignValue, remember { FocusRequester() }, title = "网格名称对齐", divider = true) {
                         model.setDisplayPreferences(display.copy(fileGridTitleCenter = it == TvGridAlignChoice.CENTER))
                     }
                     PreferenceSlider("片库海报列数", if (display.libraryColumns == 0) 3 else display.libraryColumns, 3..8, " 列", done,
@@ -232,10 +252,10 @@ internal fun TvPreferencesPanel(
                         save = { model.setDisplayPreferences(display.copy(homeColumns = if (it == 4) 0 else it)) },
                         format = { if (it == 4) "自动" else "$it 列" })
                     val mediaSourceLabels = remember { TvMediaSource.entries.associateWith { it.label } }
-                    PreferenceChoices(mediaSourceLabels, display.homeMediaSource, remember { FocusRequester() }, title = "首页数据源") {
+                    PreferenceChoices(mediaSourceLabels, display.homeMediaSource, remember { FocusRequester() }, title = "首页数据源", divider = true) {
                         model.setDisplayPreferences(display.copy(homeMediaSource = it))
                     }
-                    PreferenceChoices(mediaSourceLabels, display.libraryMediaSource, remember { FocusRequester() }, title = "默认片库") {
+                    PreferenceChoices(mediaSourceLabels, display.libraryMediaSource, remember { FocusRequester() }, title = "默认片库", divider = true) {
                         model.setDisplayPreferences(display.copy(libraryMediaSource = it))
                     }
                     TvOptionRow("校准屏幕边界", calibrate, Modifier.preferenceRule().focusRequester(calibration),
@@ -322,7 +342,7 @@ private fun PreferencePreview(model: TvModel, state: TvState, section: TvSetting
     val motion = section == TvSettingsSection.MOTION
     val title = when {
         motion -> modeLabels.getValue(prefs.motionMode)
-        dark -> "深色外观"
+        dark -> "深色外观 · ${prefs.backdropTheme.label}"
         else -> "浅色外观"
     }
     val summary = if (motion) {
@@ -516,8 +536,8 @@ internal fun <T : Enum<T>> PreferenceChoices(
         Row(
             Modifier.weight(1f).heightIn(min = 40.dp)
                 .clip(trackShape)
-                .background(if (dark) Color(0x550A1316) else colors.canvas.copy(alpha = .55f))
-                .border(.75.dp, LocalTvSurfaces.current.outline.copy(alpha = .45f), trackShape)
+                .background(if (dark) colors.canvas.copy(alpha = .72f) else colors.canvas.copy(alpha = .55f))
+                .border(.75.dp, Color.White.copy(alpha = if (dark) .085f else .15f), trackShape)
                 .padding(3.dp)
                 .onFocusChanged { if (!it.hasFocus) onPreview?.invoke(null) }
                 .selectableGroup().focusGroup(),
@@ -582,6 +602,13 @@ internal fun <T : Enum<T>> PreferenceChoices(
                                     .clip(CircleShape)
                                     .background(Color(mode.focusColorHex))
                                     .border(.75.dp, if (focused) Color(0x550E1A1D) else Color.White.copy(alpha = .32f), CircleShape),
+                            )
+                        } else if (mode is TvBackdropTheme) {
+                            Box(
+                                Modifier.size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(mode.swatchHex))
+                                    .border(.75.dp, if (focused) Color(0x550E1A1D) else Color.White.copy(alpha = .38f), CircleShape),
                             )
                         }
                         Text(

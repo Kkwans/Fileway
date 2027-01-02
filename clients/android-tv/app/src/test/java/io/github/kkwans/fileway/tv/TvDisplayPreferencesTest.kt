@@ -75,6 +75,7 @@ class TvDisplayPreferencesTest {
         assertEquals(TvThemeMode.DARK, defaults.themeMode)
         assertEquals(TvFocusAccent.MINT, defaults.focusAccent)
         assertEquals(TvButtonStyle.SOFT, defaults.buttonStyle)
+        assertEquals(TvBackdropTheme.OBSIDIAN, defaults.backdropTheme)
 
         val custom = TvDisplayPreferences.restore(mapOf(
             "ui_overlay_style" to "custom",
@@ -88,6 +89,7 @@ class TvDisplayPreferencesTest {
             "ui_button_style" to "minimal",
             "ui_home_media_source" to "ugreen",
             "ui_library_media_source" to "ugreen",
+            "ui_backdrop_theme" to "amethyst",
         ))
         assertEquals(TvOverlayStyle.CUSTOM, custom.overlayStyle)
         assertEquals(55, custom.overlayOpacityPercent)
@@ -101,6 +103,7 @@ class TvDisplayPreferencesTest {
         assertEquals(TvButtonStyle.MINIMAL, custom.buttonStyle)
         assertEquals(TvMediaSource.UGREEN, custom.homeMediaSource)
         assertEquals(TvMediaSource.UGREEN, custom.libraryMediaSource)
+        assertEquals(TvBackdropTheme.AMETHYST, custom.backdropTheme)
 
         val reset = custom.resetMotion()
         assertEquals(TvOverlayStyle.SOLID, reset.overlayStyle)
@@ -112,5 +115,6 @@ class TvDisplayPreferencesTest {
         assertEquals(TvButtonStyle.MINIMAL, reset.buttonStyle)
         assertEquals(TvMediaSource.UGREEN, reset.homeMediaSource)
         assertEquals(TvMediaSource.UGREEN, reset.libraryMediaSource)
+        assertEquals(TvBackdropTheme.AMETHYST, reset.backdropTheme)
     }
 }
