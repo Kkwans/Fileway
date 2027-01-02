@@ -398,7 +398,7 @@ internal fun TaskDetailStage(
 ) {
     val colors = MaterialTheme.colorScheme
     val toneColor = taskStatusToneColor(statusTone)
-    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val navBottom = filewayContentBottomClearance()
     Box(
         modifier.fillMaxSize().padding(start = 20.dp, top = 12.dp, end = 20.dp, bottom = 12.dp + navBottom),
         contentAlignment = Alignment.TopCenter,

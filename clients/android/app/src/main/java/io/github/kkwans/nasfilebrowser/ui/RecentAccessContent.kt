@@ -81,7 +81,7 @@ Column(Modifier.fillMaxSize()) {
                 }
             }
             key(state.scope) {
-                val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                val navBottom = filewayContentBottomClearance()
                 LazyColumn(Modifier.weight(1f).fillMaxWidth().semantics { contentDescription = "服务端最近访问列表" },
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp + navBottom), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(entries, key = { it.id }) { entry ->
@@ -151,7 +151,7 @@ Column(Modifier.fillMaxSize()) {
 }
 
 @Composable private fun ColumnScope.RecentAccessMessage(title: String, message: String, action: String, onAction: () -> Unit) {
-    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val navBottom = filewayContentBottomClearance()
     FilewayCenteredEmptyStage(
         icon = R.drawable.ic_history,
         title = title,

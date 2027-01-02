@@ -113,7 +113,7 @@ Column(Modifier.fillMaxSize()) {
         }
         state.error?.let { Text(formatTransferFailure(it, "上传"), Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error) }
         FilewayToast(state.notice)
-        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val navBottom = filewayContentBottomClearance()
         if (items.isEmpty()) {
             FilewayCenteredEmptyStage(
                 icon = R.drawable.ic_upload,

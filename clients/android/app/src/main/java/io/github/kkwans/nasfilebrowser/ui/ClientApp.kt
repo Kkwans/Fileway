@@ -87,10 +87,18 @@ import java.util.Locale
     val uiState by model.state.collectAsStateWithLifecycle()
     val windowLayout = LocalFilewayWindowLayout.current
     val rootHaze = rememberHazeState()
+    val navContext = androidx.compose.ui.platform.LocalContext.current
+    val navAppearance by remember(navContext) {
+        io.github.kkwans.nasfilebrowser.data.NavBarAppearancePreference.observe(navContext)
+    }.collectAsStateWithLifecycle()
     val bottomBarVisible = uiState.connected && !windowLayout.useNavigationRail &&
         uiState.destination.main != null && !uiState.searchDisplayed &&
         uiState.destination.main != ClientMainDestination.MEDIA
-    val toastBottomClearance = if (bottomBarVisible) 84.dp else 16.dp
+    val toastBottomClearance = when {
+        !bottomBarVisible -> 16.dp
+        navAppearance.navBarStyle == io.github.kkwans.nasfilebrowser.data.FilewayNavBarStyle.FLOATING_PILL -> 94.dp
+        else -> 80.dp
+    }
     CompositionLocalProvider(LocalPredictiveBackEnabled provides predictive, LocalFilewayHazeState provides rootHaze) {
         Box(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().hazeSource(rootHaze)) {
@@ -905,7 +913,7 @@ private fun MediaCatalogDestination(model: ClientModel, onPlaybackSettings: () -
                         if (showRecentPlaybackBusy && recent.isNotEmpty()) {
                             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp); Spacer(Modifier.width(12.dp)); Text(state.stage, modifier = Modifier.weight(1f)); FilewayTextButton(onClick = model::cancel) { Text("取消") } }
                         }
-                        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                        val navBottom = filewayContentBottomClearance()
                         if (showRecentPlaybackSkeleton && recent.isEmpty()) {
                             FileListSkeleton(modifier = Modifier.weight(1f).fillMaxWidth(), count = 8)
                         } else if (recent.isEmpty() && !state.busy) {

@@ -88,7 +88,7 @@ private fun favoriteColor(value: String, fallback: Color): Color = try { Color(a
                 FilewayTextButton(onClick = model.favorites::refresh, enabled = enabled) { Text("刷新") }
             } }
             FilewayToast(state.notice)
-            val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            val navBottom = filewayContentBottomClearance()
             if (state.loaded && items.isEmpty() && !state.loading && state.error == null) {
                 FilewayCenteredEmptyStage(
                     icon = R.drawable.ic_bookmark,

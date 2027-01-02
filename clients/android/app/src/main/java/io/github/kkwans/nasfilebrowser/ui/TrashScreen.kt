@@ -118,7 +118,7 @@ import io.github.kkwans.nasfilebrowser.ui.designsystem.FilewaySettingsCard
                 }
             }
         }
-        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val navBottom = filewayContentBottomClearance()
         if (state.loaded && displayed.isEmpty() && !state.loading && state.error == null) {
             FilewayCenteredEmptyStage(
                 icon = R.drawable.ic_trash,

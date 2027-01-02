@@ -43,6 +43,13 @@ import dev.chrisbanes.haze.blur.hazeBlur
 internal val LocalFilewayPageActive = staticCompositionLocalOf { true }
 internal val LocalSkipBottomNavigation = staticCompositionLocalOf { false }
 internal val LocalFilewayBottomBarClearance = staticCompositionLocalOf { 0.dp }
+
+@Composable
+internal fun filewayContentBottomClearance(): androidx.compose.ui.unit.Dp =
+    maxOf(
+        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+        LocalFilewayBottomBarClearance.current,
+    )
 internal val LocalFilewayDrawer = staticCompositionLocalOf<() -> Unit> { {} }
 internal val LocalFilewayBack = staticCompositionLocalOf<(() -> Unit)?> { null }
 internal val LocalFilewaySessionModel = staticCompositionLocalOf<ClientModel?> { null }

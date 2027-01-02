@@ -65,9 +65,9 @@ import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
 
-internal enum class FileRisk(val label: String, val icon: Int) {
-    HIGH("高风险", R.drawable.ic_lock),
-    MEDIUM("中风险", R.drawable.ic_info),
+internal enum class FileRisk(val label: String, val shortLabel: String, val icon: Int) {
+    HIGH("高风险", "高危", R.drawable.ic_lock),
+    MEDIUM("中风险", "注意", R.drawable.ic_info),
 }
 
 @Composable
@@ -77,80 +77,69 @@ internal fun FileRiskBadge(
     compactIconOnly: Boolean = false,
 ) {
     val colors = FilewayTheme.colors
-    val status = FilewayTheme.status
     val light = colors.surface.luminance() > 0.5f
     val high = risk == FileRisk.HIGH
-    val tint = if (high) colors.error else status.warning
-    val background = tint.copy(alpha = if (light) 0.11f else 0.18f)
-    val border = tint.copy(alpha = if (light) 0.24f else 0.32f)
-    val foreground = if (high) colors.error else if (light) status.onWarningContainer else status.warning
-    val badgeShape = RoundedCornerShape(6.dp)
+    val dotColor = if (high) androidx.compose.ui.graphics.Color(0xFFE5484D) else androidx.compose.ui.graphics.Color(0xFFE59400)
+    val background = dotColor.copy(alpha = if (light) 0.10f else 0.18f)
+    val foreground = if (high) {
+        if (light) androidx.compose.ui.graphics.Color(0xFFB42318) else androidx.compose.ui.graphics.Color(0xFFFFA3A6)
+    } else {
+        if (light) androidx.compose.ui.graphics.Color(0xFF9A5B00) else androidx.compose.ui.graphics.Color(0xFFFFCC70)
+    }
     if (compactIconOnly) {
         Box(
             modifier
-                .size(20.dp)
-                .background(background, badgeShape)
-                .border(0.5.dp, border, badgeShape)
+                .size(18.dp)
+                .background(background, CircleShape)
                 .clearAndSetSemantics { text = AnnotatedString(risk.label) },
             contentAlignment = Alignment.Center,
         ) {
-            FilewayIcon(risk.icon, null, Modifier.size(11.dp), tint = foreground)
+            Box(Modifier.size(7.dp).background(dotColor, CircleShape))
         }
         return
     }
     val style = MaterialTheme.typography.labelSmall.copy(
-        fontSize = 11.sp,
-        lineHeight = 14.sp,
-        fontWeight = FontWeight.SemiBold,
+        fontSize = 10.sp,
+        lineHeight = 12.sp,
+        fontWeight = FontWeight.Medium,
     )
-    val label = rememberTextMeasurer().measure(risk.label, style = style, softWrap = false)
-    BoxWithConstraints(modifier.clearAndSetSemantics { text = AnnotatedString(risk.label) }) {
-        // Reserve both insets, glyph and gap. Never clip a level at a large font scale.
-        val fits = with(LocalDensity.current) {
-            label.size.width + 2 * 5.dp.roundToPx() + 11.dp.roundToPx() + 3.dp.roundToPx() <= constraints.maxWidth &&
-                label.size.height + 2 * 2.dp.roundToPx() <= constraints.maxHeight
-        }
-        Row(
-            Modifier.background(background, badgeShape)
-                .border(0.5.dp, border, badgeShape)
-                .padding(horizontal = if (fits) 5.dp else 4.dp, vertical = if (fits) 2.dp else 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            FilewayIcon(risk.icon, null, Modifier.size(11.dp), tint = foreground)
-            if (fits) Text(risk.label, style = style, color = foreground, maxLines = 1)
-        }
+    Row(
+        modifier
+            .background(background, CircleShape)
+            .padding(horizontal = 6.dp, vertical = 3.dp)
+            .clearAndSetSemantics { text = AnnotatedString(risk.label) },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(Modifier.size(5.dp).background(dotColor, CircleShape))
+        Text(risk.shortLabel, style = style, color = foreground, maxLines = 1)
     }
 }
 
-/** Web-inspired risk emblem overlaid inside the folder silhouette with zero text and zero extra space. */
+/** Whisper-quiet circular status dot tucked into the folder icon's top-right shoulder (no text, no giant lock). */
 @Composable
 internal fun FolderRiskOverlayGlyph(
     risk: FileRisk,
     iconSize: androidx.compose.ui.unit.Dp,
+    ringColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.surface,
     modifier: Modifier = Modifier,
 ) {
-    val light = MaterialTheme.colorScheme.surface.luminance() > 0.5f
-    val circleColor = when (risk) {
-        FileRisk.HIGH -> if (light) androidx.compose.ui.graphics.Color(0xFFC4323A).copy(alpha = 0.88f)
-        else androidx.compose.ui.graphics.Color(0xFF9F2A32).copy(alpha = 0.90f)
-        FileRisk.MEDIUM -> if (light) androidx.compose.ui.graphics.Color(0xFFB4690E).copy(alpha = 0.88f)
-        else androidx.compose.ui.graphics.Color(0xFF92550A).copy(alpha = 0.90f)
+    val dotColor = if (risk == FileRisk.HIGH) {
+        androidx.compose.ui.graphics.Color(0xFFE5484D)
+    } else {
+        androidx.compose.ui.graphics.Color(0xFFE59400)
     }
-    val glyphColor = androidx.compose.ui.graphics.Color.White
-    val badgeSize = (iconSize * 0.42f).coerceIn(16.dp, 24.dp)
-    val glyphSize = (badgeSize * 0.60f).coerceIn(10.dp, 14.dp)
+    val dotSize = if (iconSize >= 52.dp) 9.dp else if (iconSize >= 36.dp) 8.dp else 7.dp
+    val ringWidth = if (iconSize >= 36.dp) 1.5.dp else 1.25.dp
     Box(
         modifier = modifier
-            .offset(y = iconSize * 0.08f)
-            .size(badgeSize)
-            .background(circleColor, CircleShape)
-            .border(1.dp, androidx.compose.ui.graphics.Color.White.copy(alpha = 0.82f), CircleShape)
+            .offset(x = (-1).dp, y = iconSize * 0.08f)
+            .size(dotSize + ringWidth * 2)
+            .background(ringColor, CircleShape)
+            .padding(ringWidth)
+            .background(dotColor, CircleShape)
             .semantics { contentDescription = risk.label },
-        contentAlignment = Alignment.Center,
-    ) {
-        FilewayIcon(risk.icon, null, Modifier.size(glyphSize), tint = glyphColor)
-    }
+    )
 }
 
 /** Shared file card for directory and verified search results. */
@@ -178,8 +167,8 @@ internal fun FolderRiskOverlayGlyph(
     val badge = risk.takeIf { riskDisplayMode == RiskDisplayMode.ICON_BADGE }
     val folderRisk = risk.takeIf { file.directory && riskDisplayMode == RiskDisplayMode.FOLDER_COLOR }
     val riskColor = when (folderRisk) {
-        FileRisk.HIGH -> colors.error
-        FileRisk.MEDIUM -> FilewayTheme.status.warning
+        FileRisk.HIGH -> androidx.compose.ui.graphics.Color(0xFFD1434B)
+        FileRisk.MEDIUM -> androidx.compose.ui.graphics.Color(0xFFD98A2B)
         null -> null
     }
     val tintFolderByRisk = folderRisk != null
@@ -198,6 +187,8 @@ internal fun FolderRiskOverlayGlyph(
             .semantics { if (!singleTapOpen) customActions = listOf(androidx.compose.ui.semantics.CustomAccessibilityAction("打开") { open(); true }) })
         .then(if (enabled && selected == null) Modifier.secondaryClick(moreAction) else Modifier)
     val centered = layout == FileLayout.COVER || layout == FileLayout.COMPACT || layout == FileLayout.UNBOUNDED
+    val selectionColors = filewaySelectionColors(selected = selected == true, focused = focused)
+    val cardContainerColor = selectionColors.containerColor
     @Composable fun preview(modifier: Modifier) {
         if (remoteArtwork != null && file.mediaKind() in setOf(MediaKind.IMAGE, MediaKind.VIDEO, MediaKind.AUDIO)) {
             MaterialTheme(colorScheme = colors) {
@@ -247,11 +238,14 @@ internal fun FolderRiskOverlayGlyph(
                         FolderRiskOverlayGlyph(
                             risk = overlayRisk,
                             iconSize = resolvedIconSize,
+                            ringColor = cardContainerColor,
+                            modifier = Modifier.align(Alignment.TopEnd),
                         )
                     } else {
                         FolderRiskOverlayGlyph(
                             risk = overlayRisk,
                             iconSize = resolvedIconSize,
+                            ringColor = cardContainerColor,
                             modifier = Modifier.align(Alignment.BottomEnd),
                         )
                     }
@@ -315,7 +309,6 @@ internal fun FolderRiskOverlayGlyph(
             }
         }
     }
-    val selectionColors = filewaySelectionColors(selected = selected == true, focused = focused)
     Surface(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).then(action),
         shape = RoundedCornerShape(12.dp), color = selectionColors.containerColor,
         border = selectionColors.border) {
@@ -366,12 +359,12 @@ internal fun FolderRiskOverlayGlyph(
                 }
             }
         }
-        // Concentric top-right card anchor (12dp outer - 6dp inset = 6dp badge radius). Never overlaps centered folders.
+        // Concentric top-right card anchor for soft pill text badge mode.
         if (badge != null && centered) {
             FileRiskBadge(
                 risk = badge,
                 compactIconOnly = layout == FileLayout.COMPACT || !file.directory,
-                modifier = Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp),
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp),
             )
         }
         }

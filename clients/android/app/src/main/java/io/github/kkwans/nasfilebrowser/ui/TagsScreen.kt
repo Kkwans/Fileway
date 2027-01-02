@@ -73,7 +73,7 @@ internal fun metadataColor(value: String, fallback: Color): Color = try { Color(
             }
         }
         LibraryMessage(state.error ?: client.error, state.notice, state.loading || state.changing, model.tags::refresh)
-        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val navBottom = filewayContentBottomClearance()
         if (state.loaded && state.items.isEmpty() && !state.loading && state.error == null) {
             FilewayCenteredEmptyStage(
                 icon = R.drawable.ic_tag,

@@ -127,7 +127,7 @@ import kotlinx.coroutines.withContext
     var clearSelected by remember(filter) { mutableStateOf(false) }
     val windowLayout = LocalFilewayWindowLayout.current
     val useDual = io.github.kkwans.nasfilebrowser.ui.adaptive.LocalTabletLayoutConfig.current.useWorkspaceDualPane(windowLayout)
-    val navBottomPadding = if (LocalSkipBottomNavigation.current) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 0.dp
+    val navBottomPadding = if (LocalSkipBottomNavigation.current) filewayContentBottomClearance() else 0.dp
     LaunchedEffect(useDual, fileRecords) {
         if (useDual && fileItems.isNotEmpty()) {
             val validFile = detailsId != null && fileRecords.any { it.id == detailsId }

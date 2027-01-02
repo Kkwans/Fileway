@@ -81,7 +81,7 @@ private fun cleanable(report: JSONObject, group: JSONObject): Boolean {
         }
         if (useDual || state.reportId == null) FilewayIconButton({ scan = true }, enabled = enabled && state.permissions.download) { FilewayIcon(R.drawable.ic_add, "新建扫描", Modifier.size(24.dp)) }
     }) {
-        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val navBottom = filewayContentBottomClearance()
         @Composable fun ToolsOverviewList(modifier: Modifier) {
             Column(modifier) {
                 FilewaySubTabBar(

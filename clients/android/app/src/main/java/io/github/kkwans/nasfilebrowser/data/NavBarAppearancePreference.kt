@@ -109,7 +109,7 @@ internal object FilewayGlassConfig {
         val borderColor = if (isDark) {
             Color.White.copy(alpha = 0.16f)
         } else {
-            Color.White.copy(alpha = 0.62f)
+            Color(0xFF0F172A).copy(alpha = 0.09f)
         }
         return FilewayGlassSpec(
             blurEnabled = true,

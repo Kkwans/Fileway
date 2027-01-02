@@ -150,9 +150,9 @@ import kotlinx.coroutines.launch
                     .fillMaxWidth()
                     .height(62.dp)
                     .shadow(
-                        elevation = 14.dp,
+                        elevation = 10.dp,
                         shape = shape,
-                        ambientColor = Color.Black.copy(alpha = if (isDark) 0.45f else 0.12f),
+                        ambientColor = Color.Black.copy(alpha = if (isDark) 0.45f else 0.14f),
                         spotColor = Color.Black.copy(alpha = if (isDark) 0.52f else 0.16f),
                     )
                     .clip(shape)
@@ -1087,8 +1087,8 @@ private fun DirectoryRiskSettingsGroup(context: android.content.Context) {
                         )
                         Text(
                             when (option) {
-                                RiskDisplayMode.FOLDER_OVERLAY -> "图标上叠加微标，无文字且不占空间"
-                                RiskDisplayMode.ICON_BADGE -> "右上角显示带文字的风险角标"
+                                RiskDisplayMode.FOLDER_OVERLAY -> "文件夹右上角叠加极简圆点，无文字不占空间"
+                                RiskDisplayMode.ICON_BADGE -> "右上角显示低饱和文字胶囊"
                                 RiskDisplayMode.FOLDER_COLOR -> "高风险文件夹显示为红色，中风险显示为黄色"
                                 RiskDisplayMode.OFF -> "隐藏列表中的风险标识，仍保留危险操作确认"
                             },
@@ -1105,25 +1105,34 @@ private fun DirectoryRiskSettingsGroup(context: android.content.Context) {
 @Composable
 private fun RiskFolderPreview(mode: RiskDisplayMode) {
     val colors = MaterialTheme.colorScheme
+    val previewBg = colors.surfaceContainerHighest.copy(alpha = 0.45f)
     Box(
         Modifier
             .size(48.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(colors.surfaceContainerHighest.copy(alpha = 0.45f))
+            .background(previewBg)
             .clearAndSetSemantics {},
         contentAlignment = Alignment.Center,
     ) {
-        FileTypeIcon(
-            name = "", directory = true, modifier = Modifier.size(30.dp),
-            folderTint = colors.error.takeIf { mode == RiskDisplayMode.FOLDER_COLOR },
-        )
-        if (mode == RiskDisplayMode.FOLDER_OVERLAY) {
-            FolderRiskOverlayGlyph(FileRisk.HIGH, iconSize = 30.dp)
-        } else if (mode == RiskDisplayMode.ICON_BADGE) {
+        Box(contentAlignment = Alignment.Center) {
+            FileTypeIcon(
+                name = "", directory = true, modifier = Modifier.size(30.dp),
+                folderTint = androidx.compose.ui.graphics.Color(0xFFD1434B).takeIf { mode == RiskDisplayMode.FOLDER_COLOR },
+            )
+            if (mode == RiskDisplayMode.FOLDER_OVERLAY) {
+                FolderRiskOverlayGlyph(
+                    risk = FileRisk.HIGH,
+                    iconSize = 30.dp,
+                    ringColor = colors.surfaceContainerHighest,
+                    modifier = Modifier.align(Alignment.TopEnd),
+                )
+            }
+        }
+        if (mode == RiskDisplayMode.ICON_BADGE) {
             FileRiskBadge(
                 FileRisk.HIGH,
                 compactIconOnly = true,
-                modifier = Modifier.align(Alignment.TopEnd).padding(top = 3.dp, end = 3.dp),
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 4.dp),
             )
         }
     }

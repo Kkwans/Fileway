@@ -106,7 +106,7 @@ Column(Modifier.fillMaxSize()) {
 
         }
         LibraryMessage(state.error, state.notice, state.loading || state.changing) { model.tasks.refresh() }
-        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val navBottom = filewayContentBottomClearance()
         if (state.items.isEmpty() && !state.loading && state.error == null) {
             val hasFilter = state.filter.text.isNotBlank() ||
                 state.filter.view != TaskView.ALL ||

@@ -3,6 +3,7 @@ package io.github.kkwans.nasfilebrowser.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -19,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
@@ -158,7 +160,8 @@ internal fun AppearanceNavBarGlassGroup() {
     val liveBl = io.github.kkwans.nasfilebrowser.data.FilewayGlassConfig.effectiveBlurDp(navState.glassStyle, navState.customBlur)
     val isCustom = navState.customOpacity in io.github.kkwans.nasfilebrowser.data.FilewayGlassConfig.MIN_OPACITY..io.github.kkwans.nasfilebrowser.data.FilewayGlassConfig.MAX_OPACITY ||
         navState.customBlur in io.github.kkwans.nasfilebrowser.data.FilewayGlassConfig.MIN_BLUR_DP..io.github.kkwans.nasfilebrowser.data.FilewayGlassConfig.MAX_BLUR_DP
-    val previewBarColor = colors.surface.copy(alpha = (liveOp / 100f).coerceIn(0.25f, 1f))
+    val isFloating = navState.navBarStyle == io.github.kkwans.nasfilebrowser.data.FilewayNavBarStyle.FLOATING_PILL
+    val canReset = isCustom || liveOp != defOp || liveBl != defBl
 
     SettingsGroup("底部导航栏与材质") {
         Column(
@@ -175,7 +178,9 @@ internal fun AppearanceNavBarGlassGroup() {
                         NavBarStylePreviewCard(
                             style = style,
                             floating = style == io.github.kkwans.nasfilebrowser.data.FilewayNavBarStyle.FLOATING_PILL,
-                            barColor = previewBarColor,
+                            glassStyle = navState.glassStyle,
+                            opacityPct = liveOp,
+                            blurDp = liveBl,
                             selected = navState.navBarStyle == style,
                             modifier = Modifier.weight(1f),
                             onClick = { io.github.kkwans.nasfilebrowser.data.NavBarAppearancePreference.setNavBarStyle(context, style) },
@@ -200,6 +205,7 @@ internal fun AppearanceNavBarGlassGroup() {
                         else io.github.kkwans.nasfilebrowser.data.FilewayGlassConfig.defaultBlurDp(style)
                         GlassMaterialPreviewCard(
                             style = style,
+                            floating = isFloating,
                             selected = active,
                             opacityPct = previewOp,
                             blurDp = previewBl,
@@ -227,10 +233,19 @@ internal fun AppearanceNavBarGlassGroup() {
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text("自定义材质参数", style = MaterialTheme.typography.labelLarge, color = colors.onSurface)
-                            FilewayTextButton(
-                                enabled = isCustom || liveOp != defOp || liveBl != defBl,
-                                onClick = { io.github.kkwans.nasfilebrowser.data.NavBarAppearancePreference.resetCustomParams(context) },
-                            ) { Text("恢复默认") }
+                            Text(
+                                "恢复默认",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                color = if (canReset) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.45f),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .then(
+                                        if (canReset) Modifier.clickable {
+                                            io.github.kkwans.nasfilebrowser.data.NavBarAppearancePreference.resetCustomParams(context)
+                                        } else Modifier,
+                                    )
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -274,10 +289,107 @@ internal fun AppearanceNavBarGlassGroup() {
 }
 
 @Composable
+private fun MiniFrostedNavBarPreview(
+    floating: Boolean,
+    glassStyle: io.github.kkwans.nasfilebrowser.data.FilewayGlassStyle,
+    opacityPct: Int,
+    blurDp: Int,
+    height: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val isDark = colors.surface.luminance() < 0.5f
+    val spec = remember(glassStyle, colors.surface, colors.outlineVariant, isDark, opacityPct, blurDp) {
+        io.github.kkwans.nasfilebrowser.data.FilewayGlassConfig.specFor(
+            style = glassStyle,
+            surfaceColor = colors.surface,
+            outlineColor = colors.outlineVariant,
+            isDark = isDark,
+            customOpacity = opacityPct,
+            customBlur = blurDp,
+        )
+    }
+    val miniBlur = (blurDp * 0.28f).dp
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .clip(RoundedCornerShape(10.dp))
+            .background(colors.surfaceContainerLow)
+            .border(0.5.dp, colors.outlineVariant.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        // Sharp mini content behind the upper area
+        Row(
+            Modifier.fillMaxSize().padding(horizontal = 7.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(5.dp)).background(colors.primary.copy(alpha = if (isDark) 0.42f else 0.34f)))
+            Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(5.dp)).background(colors.onSurface.copy(alpha = if (isDark) 0.34f else 0.26f)))
+        }
+        // Mini 5-tab navigation bar (floating capsule or docked full-width bar)
+        val barShape = if (floating) CircleShape else RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = 10.dp, bottomEnd = 10.dp)
+        Box(
+            modifier = Modifier
+                .then(
+                    if (floating) Modifier.padding(bottom = 5.dp).fillMaxWidth(0.88f).height(20.dp)
+                    else Modifier.fillMaxWidth().height(21.dp),
+                )
+                .clip(barShape),
+        ) {
+            if (spec.blurEnabled) {
+                Row(
+                    Modifier.fillMaxSize().blur(miniBlur).padding(horizontal = if (floating) 2.dp else 7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Box(Modifier.weight(1f).fillMaxHeight().background(colors.primary.copy(alpha = if (isDark) 0.56f else 0.48f)))
+                    Box(Modifier.weight(1f).fillMaxHeight().background(colors.onSurface.copy(alpha = if (isDark) 0.52f else 0.42f)))
+                }
+            }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(spec.tintColor)
+                    .then(
+                        if (floating) Modifier.border(0.6.dp, spec.borderColor, barShape)
+                        else Modifier.drawBehind {
+                            drawLine(
+                                color = spec.borderColor,
+                                start = androidx.compose.ui.geometry.Offset(0f, 0f),
+                                end = androidx.compose.ui.geometry.Offset(size.width, 0f),
+                                strokeWidth = 1f,
+                            )
+                        },
+                    ),
+            )
+            Row(
+                Modifier.fillMaxSize().padding(horizontal = 7.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                repeat(5) { idx ->
+                    Box(
+                        Modifier
+                            .size(if (idx == 0) 6.dp else 4.5.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (idx == 0) colors.primary
+                                else colors.onSurfaceVariant.copy(alpha = 0.40f),
+                            ),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun NavBarStylePreviewCard(
     style: io.github.kkwans.nasfilebrowser.data.FilewayNavBarStyle,
     floating: Boolean,
-    barColor: Color,
+    glassStyle: io.github.kkwans.nasfilebrowser.data.FilewayGlassStyle,
+    opacityPct: Int,
+    blurDp: Int,
     selected: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
@@ -301,41 +413,13 @@ private fun NavBarStylePreviewCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(58.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(colors.surfaceContainerLow)
-                    .border(0.5.dp, colors.outlineVariant.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
-                contentAlignment = Alignment.BottomCenter,
-            ) {
-                Row(
-                    Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Box(Modifier.weight(1f).height(32.dp).clip(RoundedCornerShape(6.dp)).background(colors.primary.copy(alpha = 0.16f)))
-                    Box(Modifier.weight(1f).height(32.dp).clip(RoundedCornerShape(6.dp)).background(colors.onSurface.copy(alpha = 0.10f)))
-                }
-                Row(
-                    Modifier
-                        .then(
-                            if (floating) Modifier.padding(bottom = 6.dp).fillMaxWidth(0.86f).clip(CircleShape)
-                                .border(0.5.dp, colors.outline.copy(alpha = 0.35f), CircleShape)
-                            else Modifier.fillMaxWidth().border(0.5.dp, colors.outline.copy(alpha = 0.25f)),
-                        )
-                        .height(19.dp)
-                        .background(barColor)
-                        .padding(horizontal = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceAround,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.size(6.dp).clip(CircleShape).background(colors.primary))
-                    Box(Modifier.size(5.dp).clip(CircleShape).background(colors.onSurfaceVariant.copy(alpha = 0.38f)))
-                    Box(Modifier.size(5.dp).clip(CircleShape).background(colors.onSurfaceVariant.copy(alpha = 0.38f)))
-                    Box(Modifier.size(5.dp).clip(CircleShape).background(colors.onSurfaceVariant.copy(alpha = 0.38f)))
-                }
-            }
+            MiniFrostedNavBarPreview(
+                floating = floating,
+                glassStyle = glassStyle,
+                opacityPct = opacityPct,
+                blurDp = blurDp,
+                height = 58.dp,
+            )
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
                     style.label,
@@ -352,6 +436,7 @@ private fun NavBarStylePreviewCard(
 @Composable
 private fun GlassMaterialPreviewCard(
     style: io.github.kkwans.nasfilebrowser.data.FilewayGlassStyle,
+    floating: Boolean,
     selected: Boolean,
     opacityPct: Int,
     blurDp: Int,
@@ -360,17 +445,6 @@ private fun GlassMaterialPreviewCard(
 ) {
     val colors = MaterialTheme.colorScheme
     val isDark = colors.surface.luminance() < 0.5f
-    val spec = remember(style, colors.surface, colors.outlineVariant, isDark, opacityPct, blurDp) {
-        io.github.kkwans.nasfilebrowser.data.FilewayGlassConfig.specFor(
-            style = style,
-            surfaceColor = colors.surface,
-            outlineColor = colors.outlineVariant,
-            isDark = isDark,
-            customOpacity = opacityPct,
-            customBlur = blurDp,
-        )
-    }
-    val miniBlur = (blurDp * 0.30f).dp
     Surface(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
@@ -388,58 +462,13 @@ private fun GlassMaterialPreviewCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(60.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(colors.surfaceContainerLow)
-                    .border(0.5.dp, colors.outlineVariant.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
-            ) {
-                Column(
-                    Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    Box(Modifier.fillMaxWidth(0.72f).height(4.dp).clip(CircleShape).background(colors.onSurface.copy(alpha = 0.52f)))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Box(Modifier.weight(1f).height(24.dp).clip(RoundedCornerShape(5.dp)).background(colors.primary.copy(alpha = 0.42f)))
-                        Box(Modifier.weight(1f).height(24.dp).clip(RoundedCornerShape(5.dp)).background(colors.onSurface.copy(alpha = 0.45f)))
-                    }
-                }
-                val sheetShape = RoundedCornerShape(topStart = 9.dp, topEnd = 9.dp, bottomStart = 6.dp, bottomEnd = 6.dp)
-                Box(
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(3.dp)
-                        .fillMaxWidth()
-                        .height(28.dp)
-                        .clip(sheetShape),
-                ) {
-                    if (spec.blurEnabled) {
-                        Row(
-                            Modifier.fillMaxSize().blur(miniBlur).padding(horizontal = 3.dp, vertical = 2.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(colors.primary.copy(alpha = 0.55f)))
-                            Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(colors.onSurface.copy(alpha = 0.62f)))
-                        }
-                    }
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .background(spec.tintColor)
-                            .border(spec.borderWidth, spec.borderColor, sheetShape),
-                    )
-                    Box(
-                        Modifier
-                            .align(Alignment.Center)
-                            .fillMaxWidth(0.58f)
-                            .height(3.5.dp)
-                            .clip(CircleShape)
-                            .background(colors.onSurface.copy(alpha = 0.32f)),
-                    )
-                }
-            }
+            MiniFrostedNavBarPreview(
+                floating = floating,
+                glassStyle = style,
+                opacityPct = opacityPct,
+                blurDp = blurDp,
+                height = 56.dp,
+            )
             Text(
                 style.label,
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),

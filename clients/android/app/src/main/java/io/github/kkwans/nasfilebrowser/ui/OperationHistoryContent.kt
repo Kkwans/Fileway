@@ -103,7 +103,7 @@ Column(Modifier.fillMaxSize()) {
         if (state.showingPreviousFilter) Text("筛选结果尚未更新，以下保留上次读取的记录。", Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         FilewayToast(state.notice)
-        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val navBottom = filewayContentBottomClearance()
         if (state.items.isEmpty() && state.loaded && state.error == null && !state.loading) {
             FilewayCenteredEmptyStage(
                 icon = R.drawable.ic_history,
