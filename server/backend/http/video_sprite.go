@@ -13,7 +13,9 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"time"
@@ -354,6 +356,14 @@ func resolveCatalogSpriteTarget(r *http.Request, d *data, libraryID, itemID, edi
 		_ = opened.Close()
 		return videoSpriteTarget{}, http.StatusNotFound, fmt.Errorf("无法读取片源文件")
 	}
+	realPath := opened.File.Name()
+	if resolved, linkErr := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", opened.File.Fd())); linkErr == nil && resolved != "" {
+		realPath = resolved
+	}
+	displayName := filepath.Base(realPath)
+	if displayName == "" || displayName == "." || displayName == "/" {
+		displayName = mediaDisplayName(evidence.Locator)
+	}
 	params := url.Values{}
 	params.Set("libraryId", library.ID)
 	params.Set("itemId", itemID)
@@ -362,8 +372,8 @@ func resolveCatalogSpriteTarget(r *http.Request, d *data, libraryID, itemID, edi
 	params.Set("bindingId", evidence.Binding.BindingID)
 	return videoSpriteTarget{
 		KeyPath:  "/@catalog/" + library.ID + "/" + evidence.VariantID,
-		RealPath: opened.File.Name(),
-		Name:     info.Name(),
+		RealPath: realPath,
+		Name:     displayName,
 		Size:     info.Size(),
 		ModTime:  info.ModTime(),
 		Query:    params.Encode(),
