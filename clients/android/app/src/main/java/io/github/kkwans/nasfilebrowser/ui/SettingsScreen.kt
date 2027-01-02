@@ -22,7 +22,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.blur.hazeBlur
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -90,7 +96,13 @@ import kotlinx.coroutines.launch
 @Composable internal fun LibraryTheme(content: @Composable () -> Unit) = content()
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable internal fun ClientNavigation(model: ClientModel, selected: String, activeOverride: ClientMainDestination? = null) {
+@Composable internal fun ClientNavigation(
+    model: ClientModel,
+    selected: String,
+    activeOverride: ClientMainDestination? = null,
+    hazeState: HazeState? = null,
+    modifier: Modifier = Modifier,
+) {
     if (LocalSkipBottomNavigation.current) return
     val state by model.state.collectAsStateWithLifecycle()
     val active = activeOverride ?: state.destination.main ?: ClientDestination.forRoute(selected)?.main
@@ -99,53 +111,177 @@ import kotlinx.coroutines.launch
     val mediaIconStyle by remember(context) {
         io.github.kkwans.nasfilebrowser.data.MediaTabIconPreference.observe(context)
     }.collectAsStateWithLifecycle()
+    val navAppearance by remember(context) {
+        io.github.kkwans.nasfilebrowser.data.NavBarAppearancePreference.observe(context)
+    }.collectAsStateWithLifecycle()
+    val colors = MaterialTheme.colorScheme
+    val isDark = colors.surface.luminance() < 0.5f
+    val glassSpec = remember(navAppearance, colors.surface, colors.outlineVariant, isDark) {
+        io.github.kkwans.nasfilebrowser.data.FilewayGlassConfig.specFor(
+            style = navAppearance.glassStyle,
+            surfaceColor = colors.surface,
+            outlineColor = colors.outlineVariant,
+            isDark = isDark,
+            customOpacity = navAppearance.customOpacity,
+            customBlur = navAppearance.customBlur,
+        )
+    }
+    val useHaze = glassSpec.blurEnabled && hazeState != null
     val labelStyle = MaterialTheme.typography.labelMedium
-    val canvasColor = MaterialTheme.colorScheme.background
+    val entries = listOf(
+        Triple(ClientMainDestination.FILES, "文件", R.drawable.ic_nav_files_077),
+        Triple(ClientMainDestination.RECENT, "最近", R.drawable.ic_nav_history_077),
+        Triple(ClientMainDestination.MEDIA, "影视", mediaIconStyle.drawableRes),
+        Triple(ClientMainDestination.LIBRARY, "资料", R.drawable.ic_library),
+        Triple(ClientMainDestination.TASKS, "任务", R.drawable.ic_tasks),
+    )
+
     CompositionLocalProvider(LocalFilewayIconFamily provides FilewayIconFamily.MATERIAL_ROUNDED, LocalRippleConfiguration provides null) {
-        Surface(
-            color = canvasColor,
-            tonalElevation = 0.dp,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            NavigationBar(
-                containerColor = Color.Transparent,
-                tonalElevation = 0.dp,
-                windowInsets = WindowInsets(0, 0, 0, 0),
-                modifier = Modifier
+        if (navAppearance.navBarStyle == io.github.kkwans.nasfilebrowser.data.FilewayNavBarStyle.FLOATING_PILL) {
+            Box(
+                modifier = modifier
+                    .fillMaxWidth()
                     .navigationBarsPadding()
-                    .height(68.dp),
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 12.dp),
             ) {
-                listOf(
-                    Triple(ClientMainDestination.FILES, "文件", R.drawable.ic_nav_files_077),
-                    Triple(ClientMainDestination.RECENT, "最近", R.drawable.ic_nav_history_077),
-                    Triple(ClientMainDestination.MEDIA, "影视", mediaIconStyle.drawableRes),
-                    Triple(ClientMainDestination.LIBRARY, "资料", R.drawable.ic_library),
-                    Triple(ClientMainDestination.TASKS, "任务", R.drawable.ic_tasks),
-                ).forEach { (tab, label, icon) ->
-                    NavigationBarItem(
-                        selected = active == tab,
-                        onClick = {
-                            navigationPulse?.let { it.value = tab.name to (it.value.second + 1) }
-                            model.navigateMain(tab)
+                val shape = CircleShape
+                val surfaceModifier = Modifier
+                    .fillMaxWidth()
+                    .height(62.dp)
+                    .shadow(
+                        elevation = 14.dp,
+                        shape = shape,
+                        ambientColor = Color.Black.copy(alpha = if (isDark) 0.45f else 0.12f),
+                        spotColor = Color.Black.copy(alpha = if (isDark) 0.52f else 0.16f),
+                    )
+                    .clip(shape)
+                    .then(
+                        if (useHaze) {
+                            val blurStyle = remember(glassSpec) {
+                                io.github.kkwans.nasfilebrowser.data.FilewayGlassConfig.toHazeBlurStyle(glassSpec)
+                            }
+                            Modifier.hazeBlur(HazeInput.Sources(hazeState), blurStyle)
+                        } else {
+                            Modifier.background(
+                                color = if (navAppearance.glassStyle == io.github.kkwans.nasfilebrowser.data.FilewayGlassStyle.SOLID) glassSpec.tintColor else glassSpec.fallbackColor,
+                                shape = shape,
+                            )
                         },
-                        modifier = Modifier.semantics { contentDescription = "${label}导航" },
-                        icon = {
+                    )
+                    .border(BorderStroke(glassSpec.borderWidth, glassSpec.borderColor), shape)
+                Box(modifier = surfaceModifier) {
+                    if (glassSpec.blurEnabled) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .align(Alignment.TopCenter)
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(
+                                            Color.Transparent,
+                                            Color.White.copy(alpha = if (isDark) 0.20f else 0.72f),
+                                            Color.Transparent,
+                                        ),
+                                    ),
+                                ),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        entries.forEach { (tab, label, icon) ->
+                            val isSelected = active == tab
+                            val tint = if (isSelected) colors.primary else colors.onSurfaceVariant
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        navigationPulse?.let { it.value = tab.name to (it.value.second + 1) }
+                                        model.navigateMain(tab)
+                                    }
+                                    .semantics { contentDescription = "${label}导航" },
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                            ) {
+                                FilewayIcon(
+                                    icon,
+                                    null,
+                                    Modifier.size(23.dp),
+                                    tint = tint,
+                                    eventKey = if (isSelected && navigationPulse?.value?.first == tab.name) navigationPulse.value.second else 0,
+                                )
+                                Text(
+                                    label,
+                                    style = labelStyle.copy(fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium),
+                                    color = tint,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            val barModifier = modifier
+                .fillMaxWidth()
+                .then(
+                    if (useHaze) {
+                        val blurStyle = remember(glassSpec) {
+                            io.github.kkwans.nasfilebrowser.data.FilewayGlassConfig.toHazeBlurStyle(glassSpec)
+                        }
+                        Modifier.hazeBlur(HazeInput.Sources(hazeState), blurStyle)
+                    } else {
+                        Modifier.background(
+                            if (navAppearance.glassStyle == io.github.kkwans.nasfilebrowser.data.FilewayGlassStyle.SOLID) glassSpec.tintColor else glassSpec.fallbackColor,
+                        )
+                    },
+                )
+            Column(modifier = barModifier) {
+                HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.6f))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .height(66.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    entries.forEach { (tab, label, icon) ->
+                        val isSelected = active == tab
+                        val tint = if (isSelected) colors.primary else colors.onSurfaceVariant
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clickable {
+                                    navigationPulse?.let { it.value = tab.name to (it.value.second + 1) }
+                                    model.navigateMain(tab)
+                                }
+                                .semantics { contentDescription = "${label}导航" },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+                        ) {
                             FilewayIcon(
                                 icon,
                                 null,
                                 Modifier.size(24.dp),
-                                eventKey = if (active == tab && navigationPulse?.value?.first == tab.name) navigationPulse.value.second else 0,
+                                tint = tint,
+                                eventKey = if (isSelected && navigationPulse?.value?.first == tab.name) navigationPulse.value.second else 0,
                             )
-                        },
-                        label = { Text(label, style = labelStyle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        colors = NavigationBarItemDefaults.colors(
-                            indicatorColor = Color.Transparent,
-                            selectedIconColor = MaterialTheme.colorScheme.primary,
-                            selectedTextColor = MaterialTheme.colorScheme.primary,
-                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        ),
-                    )
+                            Text(
+                                label,
+                                style = labelStyle.copy(fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium),
+                                color = tint,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -188,7 +324,7 @@ internal fun SettingsScreen(
                 selected = null
             } else onBack()
         }
-        FilewayBackHandler(enabled = !showNetworkDiagnostics && localBack && !imeVisible, onBack = goBack)
+        // Single-pane subpage back is owned by its FilewayPredictiveBackContainer to avoid competing handlers.
 
         val rootTitle = if (state.connected) "设置" else "本机设置"
         val directory: @Composable () -> Unit = {
@@ -249,7 +385,7 @@ internal fun SettingsScreen(
                         if (targetState != null && initialState == null) {
                             (fadeIn(tween(210)) + slideInHorizontally(tween(230)) { it / 8 }) togetherWith fadeOut(tween(150))
                         } else if (targetState == null && initialState != null) {
-                            fadeIn(tween(150)) togetherWith (fadeOut(tween(180)) + slideOutHorizontally(tween(210)) { it / 8 })
+                            fadeIn(tween(150)) togetherWith (fadeOut(tween(180)) + slideOutHorizontally(tween(200)) { it / 6 })
                         } else {
                             fadeIn(tween(180)) togetherWith fadeOut(tween(150))
                         }
@@ -359,6 +495,7 @@ private fun SettingsDetail(
                 }
                 SettingsCategory.APPEARANCE -> {
                     item("themes") { AppearanceThemeSettingsGroup(model) }
+                    item("navbar-glass") { AppearanceNavBarGlassGroup() }
                     item("typography") { AppearanceReadingAndDensityGroup(showDensityControl = !showTabletControls) }
                     item("motion") { PredictiveBackSettingsGroup(context, LocalPredictiveBackEnabled.current) }
                     item("toast") { ToastPreferencesSettingsGroup(context) }
@@ -950,7 +1087,8 @@ private fun DirectoryRiskSettingsGroup(context: android.content.Context) {
                         )
                         Text(
                             when (option) {
-                                RiskDisplayMode.ICON_BADGE -> "高风险用锁形角标，中风险用信息角标"
+                                RiskDisplayMode.FOLDER_OVERLAY -> "图标上叠加微标，无文字且不占空间"
+                                RiskDisplayMode.ICON_BADGE -> "右上角显示带文字的风险角标"
                                 RiskDisplayMode.FOLDER_COLOR -> "高风险文件夹显示为红色，中风险显示为黄色"
                                 RiskDisplayMode.OFF -> "隐藏列表中的风险标识，仍保留危险操作确认"
                             },
@@ -979,7 +1117,9 @@ private fun RiskFolderPreview(mode: RiskDisplayMode) {
             name = "", directory = true, modifier = Modifier.size(30.dp),
             folderTint = colors.error.takeIf { mode == RiskDisplayMode.FOLDER_COLOR },
         )
-        if (mode == RiskDisplayMode.ICON_BADGE) {
+        if (mode == RiskDisplayMode.FOLDER_OVERLAY) {
+            FolderRiskOverlayGlyph(FileRisk.HIGH, iconSize = 30.dp)
+        } else if (mode == RiskDisplayMode.ICON_BADGE) {
             FileRiskBadge(
                 FileRisk.HIGH,
                 compactIconOnly = true,

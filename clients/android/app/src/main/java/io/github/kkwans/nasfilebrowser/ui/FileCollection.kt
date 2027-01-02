@@ -109,7 +109,13 @@ private val anchorSaver = listSaver<CollectionAnchor, Any>(
             TabletContentDensity.COMPACT -> 146.dp
         }
         val area = modifier.background(FilewayTheme.colors.background).semantics { contentDescription = description }
-        val padding = PaddingValues(horizontal = gridSpacing, vertical = gridSpacing)
+        val bottomBarClearance = LocalFilewayBottomBarClearance.current
+        val padding = PaddingValues(
+            start = gridSpacing,
+            top = gridSpacing,
+            end = gridSpacing,
+            bottom = gridSpacing + bottomBarClearance,
+        )
         when (layout) {
             FileLayout.UNBOUNDED -> BoxWithConstraints(area) {
                 val cells = if (maxWidth < 600.dp && densityPref != TabletContentDensity.COMPACT) {

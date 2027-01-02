@@ -130,7 +130,7 @@ private suspend fun reservePreviewCommand() = previewWire.withLock {
             }
         }
     }
-    BackHandler(state.pages.size > 1 && !state.busy) { state.pages = state.pages.dropLast(1); state.error = null }
+    BackHandler(state.pages.size > 1 && !state.busy, animate = false) { state.pages = state.pages.dropLast(1); state.error = null }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {

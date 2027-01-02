@@ -85,6 +85,7 @@ internal class FilewayBackMotion {
     val progress = Animatable(0f)
     var edge by mutableIntStateOf(BackEventCompat.EDGE_LEFT)
     var owner by androidx.compose.runtime.mutableStateOf<Any?>(null)
+    var committed by androidx.compose.runtime.mutableStateOf(false)
 }
 
 private val LocalMotion = staticCompositionLocalOf<FilewayBackMotion?> { null }
@@ -122,20 +123,27 @@ internal fun FilewayBackHandler(
     PredictiveBackHandler(enabled = active) { events ->
         val target = motion?.takeIf { useMotion && android.animation.ValueAnimator.areAnimatorsEnabled() }
         var started = false
+        var completed = false
         try {
             events.collect { event ->
                 if (target != null && stillActive) {
                     started = true
+                    target.committed = false
                     target.owner = token
                     target.edge = event.swipeEdge
                     target.progress.snapTo(event.progress.coerceIn(0f, 1f))
                 }
             }
-            if (stillActive) callback()
+            if (stillActive) {
+                completed = true
+                if (target != null && started) target.committed = true
+                callback()
+            }
         } finally {
-            if (target != null && started && target.owner === token) {
+            // Only spring back to 0 when the gesture was cancelled; never snap back on a committed exit.
+            if (target != null && started && !completed && target.owner === token) {
                 scope.launch {
-                    if (target.owner === token) target.progress.animateTo(0f, spring(
+                    if (target.owner === token && !target.committed) target.progress.animateTo(0f, spring(
                         dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium,
                     ))
                 }
@@ -159,8 +167,16 @@ internal fun FilewayBackHost(
     content: @Composable () -> Unit,
 ) {
     val motion = remember { FilewayBackMotion() }
+    LaunchedEffect(active) {
+        if (active && motion.committed) {
+            motion.committed = false
+            motion.progress.snapTo(0f)
+        }
+    }
     LaunchedEffect(active, motion.owner) {
-        if (!active || motion.owner == null) motion.progress.snapTo(0f)
+        if (!motion.committed && (!active || motion.owner == null)) {
+            motion.progress.snapTo(0f)
+        }
     }
     CompositionLocalProvider(LocalMotion provides motion, LocalFilewayPageActive provides active) {
         Box(modifier.fillMaxSize().filewayBackMotion(motion)) { content() }

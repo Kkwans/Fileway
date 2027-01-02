@@ -202,7 +202,8 @@ import java.util.Locale
         try { localVideoPicker.launch(arrayOf("video/*")) }
         catch (_: Exception) { localVideoSelection = null; model.localVideoPickerFailed() }
     }
-    BackHandler(state.connected || state.image != null || state.selected != null || state.tab != "files", animate = !imeVisible) { requestBack() }
+    // Same-level root actions (parent directory, tab switch, exit) never animate the whole shell.
+    BackHandler(state.connected || state.image != null || state.selected != null || state.tab != "files", animate = false) { requestBack() }
     BackHandler(state.startupPending) { model.cancel() }
     if (state.connected) LibraryTheme { FileTransferSheet(model); CreateDirectoryDialog(model); FolderDownloadDialog(model); UploadSelectionDialog(model)
         CreateFileDialog(model.documentEdits, model::verifyDocumentDirectory)

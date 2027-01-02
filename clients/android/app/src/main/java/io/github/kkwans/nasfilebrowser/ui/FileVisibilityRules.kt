@@ -38,7 +38,8 @@ internal enum class RiskDisplayMode(
     val shortTitle: String,
     val shortSummary: String,
 ) {
-    ICON_BADGE("图标角标提示（默认）", "在文件夹图标右上角叠加黄色/红色警示圆点，不占列表空间", "图标角标", "角标圆点提示"),
+    FOLDER_OVERLAY("图标内嵌（默认）", "在文件夹图标上叠加简洁微标，无文字且不占额外空间", "图标内嵌", "内嵌微标"),
+    ICON_BADGE("文字角标", "在卡片右上角显示带文字的风险角标", "文字角标", "卡片文字角标"),
     FOLDER_COLOR("文件夹颜色区分", "用黄色/红色直接着色风险目录图标（与角标二选一，不重复显示）", "文件夹着色", "着色风险目录"),
     OFF("关闭风险提示", "不在文件列表中额外显示目录风险标识", "关闭提示", "不显示标识"),
 }
@@ -65,7 +66,7 @@ internal object FileVisibilityRules {
 
     private val modeFlow = MutableStateFlow(FileVisibilityMode.FOLD)
     private val folderColorFlow = MutableStateFlow(true)
-    private val riskDisplayModeFlow = MutableStateFlow(RiskDisplayMode.ICON_BADGE)
+    private val riskDisplayModeFlow = MutableStateFlow(RiskDisplayMode.FOLDER_OVERLAY)
     @Volatile private var loaded = false
 
     fun mode(context: Context): StateFlow<FileVisibilityMode> {
@@ -124,8 +125,8 @@ internal object FileVisibilityRules {
             val saved = prefs.getString(KEY_MODE, FileVisibilityMode.FOLD.name)
             modeFlow.value = FileVisibilityMode.entries.firstOrNull { it.name == saved } ?: FileVisibilityMode.FOLD
             folderColorFlow.value = prefs.getBoolean(KEY_FOLDER_COLOR, true)
-            val savedRisk = prefs.getString(KEY_RISK_DISPLAY_MODE, RiskDisplayMode.ICON_BADGE.name)
-            riskDisplayModeFlow.value = RiskDisplayMode.entries.firstOrNull { it.name == savedRisk } ?: RiskDisplayMode.ICON_BADGE
+            val savedRisk = prefs.getString(KEY_RISK_DISPLAY_MODE, RiskDisplayMode.FOLDER_OVERLAY.name)
+            riskDisplayModeFlow.value = RiskDisplayMode.entries.firstOrNull { it.name == savedRisk } ?: RiskDisplayMode.FOLDER_OVERLAY
             loaded = true
         }
     }

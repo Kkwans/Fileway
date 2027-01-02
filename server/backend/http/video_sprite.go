@@ -68,10 +68,17 @@ type videoSpriteService struct {
 	cache       FileCache
 	coordinator *previewCoordinator
 	workers     chan struct{}
+	probeMu     sync.Mutex
+	probeCache  map[string]videoSpriteResponse
 }
 
 func newVideoSpriteService(cache FileCache) *videoSpriteService {
-	return &videoSpriteService{cache: cache, coordinator: newPreviewCoordinator(), workers: make(chan struct{}, 1)}
+	return &videoSpriteService{
+		cache:       cache,
+		coordinator: newPreviewCoordinator(),
+		workers:     make(chan struct{}, 1),
+		probeCache:  make(map[string]videoSpriteResponse),
+	}
 }
 
 func spriteTileGeometry(width, height int) (int, int) {
@@ -104,11 +111,44 @@ func videoSpriteKey(target videoSpriteTarget, meta videoSpriteResponse) string {
 	return "sprite:" + hex.EncodeToString(digest[:])
 }
 
+func (service *videoSpriteService) describeTarget(ctx context.Context, target videoSpriteTarget) (videoSpriteResponse, error) {
+	cacheKey := fmt.Sprintf("%s|%d|%d", target.KeyPath, target.Size, target.ModTime.UnixNano())
+	service.probeMu.Lock()
+	if cached, ok := service.probeCache[cacheKey]; ok {
+		service.probeMu.Unlock()
+		return cached, nil
+	}
+	service.probeMu.Unlock()
+
+	probeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 25*time.Second)
+	defer cancel()
+	probe, err := defaultMediaProbe(probeCtx, target.RealPath, false)
+	if err != nil {
+		return videoSpriteResponse{}, err
+	}
+	width, height := spriteTileGeometry(probe.Width, probe.Height)
+	interval, number := spriteSampling(probe.Duration)
+	columns := min(spriteColumns, number)
+	meta := videoSpriteResponse{Path: target.KeyPath, Number: number, Column: columns, Width: width, Height: height, Interval: interval}
+	meta.HDR = probe.VideoTransfer == "smpte2084"
+
+	service.probeMu.Lock()
+	if service.probeCache == nil {
+		service.probeCache = make(map[string]videoSpriteResponse)
+	}
+	if len(service.probeCache) >= 512 {
+		clear(service.probeCache)
+	}
+	service.probeCache[cacheKey] = meta
+	service.probeMu.Unlock()
+	return meta, nil
+}
+
 func (service *videoSpriteService) loadOrCreate(ctx context.Context, target videoSpriteTarget) (videoSpriteResponse, []byte, error) {
 	if service.cache == nil {
 		return videoSpriteResponse{}, nil, fmt.Errorf("雪碧图缓存未配置")
 	}
-	meta, err := describeVideoSprite(ctx, target)
+	meta, err := service.describeTarget(ctx, target)
 	if err != nil {
 		return videoSpriteResponse{}, nil, err
 	}
@@ -388,7 +428,7 @@ func (service *videoSpriteService) metaHandler() handleFunc {
 			return status, err
 		}
 		defer target.close()
-		meta, err := describeVideoSprite(r.Context(), target)
+		meta, err := service.describeTarget(r.Context(), target)
 		if err != nil {
 			return http.StatusInternalServerError, err
 		}

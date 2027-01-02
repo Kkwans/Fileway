@@ -42,6 +42,7 @@ import dev.chrisbanes.haze.blur.hazeBlur
 
 internal val LocalFilewayPageActive = staticCompositionLocalOf { true }
 internal val LocalSkipBottomNavigation = staticCompositionLocalOf { false }
+internal val LocalFilewayBottomBarClearance = staticCompositionLocalOf { 0.dp }
 internal val LocalFilewayDrawer = staticCompositionLocalOf<() -> Unit> { {} }
 internal val LocalFilewayBack = staticCompositionLocalOf<(() -> Unit)?> { null }
 internal val LocalFilewaySessionModel = staticCompositionLocalOf<ClientModel?> { null }
@@ -278,11 +279,27 @@ internal fun FilewayAppShell(
                     }
                 } else if (state.connected && state.destination.main != null && !state.searchDisplayed) {
                     val destination = state.destination.main!!
-                    Column(Modifier.fillMaxSize()) {
-                        Box(Modifier.weight(1f).fillMaxWidth().consumeWindowInsets(WindowInsets.navigationBars)) {
-                            CompositionLocalProvider(LocalSkipBottomNavigation provides true, LocalFilewayPageActive provides true) { content(destination) }
+                    val navAppearance by remember(context) {
+                        io.github.kkwans.nasfilebrowser.data.NavBarAppearancePreference.observe(context)
+                    }.collectAsStateWithLifecycle()
+                    val navHazeState = rememberHazeState()
+                    val navBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                    val bottomClearance = (if (navAppearance.navBarStyle == io.github.kkwans.nasfilebrowser.data.FilewayNavBarStyle.FLOATING_PILL) 88.dp else 68.dp) + navBottomInset
+                    Box(Modifier.fillMaxSize()) {
+                        Box(Modifier.fillMaxSize().hazeSource(navHazeState)) {
+                            CompositionLocalProvider(
+                                LocalSkipBottomNavigation provides true,
+                                LocalFilewayPageActive provides true,
+                                LocalFilewayBottomBarClearance provides bottomClearance,
+                            ) { content(destination) }
                         }
-                        ClientNavigation(model, destination.route, activeOverride = destination)
+                        ClientNavigation(
+                            model = model,
+                            selected = destination.route,
+                            activeOverride = destination,
+                            hazeState = navHazeState,
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                        )
                     }
                 } else CompositionLocalProvider(LocalSkipBottomNavigation provides (!state.connected || windowLayout.useNavigationRail)) { content(null) }
             }

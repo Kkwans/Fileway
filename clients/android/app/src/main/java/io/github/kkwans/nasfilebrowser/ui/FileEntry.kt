@@ -123,6 +123,36 @@ internal fun FileRiskBadge(
     }
 }
 
+/** Web-inspired risk emblem overlaid inside the folder silhouette with zero text and zero extra space. */
+@Composable
+internal fun FolderRiskOverlayGlyph(
+    risk: FileRisk,
+    iconSize: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier,
+) {
+    val light = MaterialTheme.colorScheme.surface.luminance() > 0.5f
+    val circleColor = when (risk) {
+        FileRisk.HIGH -> if (light) androidx.compose.ui.graphics.Color(0xFFC4323A).copy(alpha = 0.88f)
+        else androidx.compose.ui.graphics.Color(0xFF9F2A32).copy(alpha = 0.90f)
+        FileRisk.MEDIUM -> if (light) androidx.compose.ui.graphics.Color(0xFFB4690E).copy(alpha = 0.88f)
+        else androidx.compose.ui.graphics.Color(0xFF92550A).copy(alpha = 0.90f)
+    }
+    val glyphColor = androidx.compose.ui.graphics.Color.White
+    val badgeSize = (iconSize * 0.42f).coerceIn(16.dp, 24.dp)
+    val glyphSize = (badgeSize * 0.60f).coerceIn(10.dp, 14.dp)
+    Box(
+        modifier = modifier
+            .offset(y = iconSize * 0.08f)
+            .size(badgeSize)
+            .background(circleColor, CircleShape)
+            .border(1.dp, androidx.compose.ui.graphics.Color.White.copy(alpha = 0.82f), CircleShape)
+            .semantics { contentDescription = risk.label },
+        contentAlignment = Alignment.Center,
+    ) {
+        FilewayIcon(risk.icon, null, Modifier.size(glyphSize), tint = glyphColor)
+    }
+}
+
 /** Shared file card for directory and verified search results. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun FileEntry(model: ClientModel?, file: ResourceRef, layout: FileLayout, enabled: Boolean,
@@ -144,6 +174,7 @@ internal fun FileRiskBadge(
         "medium" -> FileRisk.MEDIUM
         else -> null
     }
+    val overlayRisk = risk.takeIf { riskDisplayMode == RiskDisplayMode.FOLDER_OVERLAY }
     val badge = risk.takeIf { riskDisplayMode == RiskDisplayMode.ICON_BADGE }
     val folderRisk = risk.takeIf { file.directory && riskDisplayMode == RiskDisplayMode.FOLDER_COLOR }
     val riskColor = when (folderRisk) {
@@ -201,14 +232,31 @@ internal fun FileRiskBadge(
                 FileLayout.DETAIL -> 52.dp
                 FileLayout.LIST -> 40.dp
             }
-            FileTypeIcon(
-                name = file.name,
-                directory = file.directory,
-                type = file.type,
-                modifier = Modifier.size(if (layout == FileLayout.UNBOUNDED && !file.directory) 48.dp else iconSize)
-                    .then(if (folderRisk != null) Modifier.semantics { text = AnnotatedString(folderRisk.label) } else Modifier),
-                folderTint = if (file.directory && (folderColorEnabled || tintFolderByRisk)) folderAccent else null,
-            )
+            val resolvedIconSize = if (layout == FileLayout.UNBOUNDED && !file.directory) 48.dp else iconSize
+            Box(contentAlignment = Alignment.Center) {
+                FileTypeIcon(
+                    name = file.name,
+                    directory = file.directory,
+                    type = file.type,
+                    modifier = Modifier.size(resolvedIconSize)
+                        .then(if (folderRisk != null) Modifier.semantics { text = AnnotatedString(folderRisk.label) } else Modifier),
+                    folderTint = if (file.directory && (folderColorEnabled || tintFolderByRisk)) folderAccent else null,
+                )
+                if (overlayRisk != null) {
+                    if (file.directory) {
+                        FolderRiskOverlayGlyph(
+                            risk = overlayRisk,
+                            iconSize = resolvedIconSize,
+                        )
+                    } else {
+                        FolderRiskOverlayGlyph(
+                            risk = overlayRisk,
+                            iconSize = resolvedIconSize,
+                            modifier = Modifier.align(Alignment.BottomEnd),
+                        )
+                    }
+                }
+            }
         }
     }
     @Composable fun artwork(modifier: Modifier) {
